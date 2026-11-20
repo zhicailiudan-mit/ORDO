@@ -116,13 +116,14 @@ export async function openCodexSession({ directory, context }, connect = openCod
         content: [{ type: 'input_text', text: 'ORDO 工作区已由用户编辑。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + context }],
       }] });
     },
-    async send(text, onDelta = () => {}, { outputSchema, model, effort, onProgress = () => {} } = {}) {
+    async send(text, onDelta = () => {}, { outputSchema, model, effort, images = [], onProgress = () => {} } = {}) {
       if (active) throw new Error('Codex 仍在处理上一条消息。');
       const completion = Promise.withResolvers();
       const run = active = { onDelta, report: onProgress, items: new Set(), tools: new Map(), ...completion };
       try {
         await Promise.all([rpc.request('turn/start', {
-          threadId, input: [{ type: 'text', text, text_elements: [] }], outputSchema, model, effort,
+          threadId, input: [{ type: 'text', text, text_elements: [] },
+            ...images.map((path) => ({ type: 'localImage', path }))], outputSchema, model, effort,
         }).then(({ turn }) => {
           run.turnId ??= turn?.id;
           settings = { model: model ?? settings.model, effort: effort ?? settings.effort };

@@ -5,33 +5,57 @@ import { StringDecoder } from 'node:string_decoder';
 const prefix = '\x1b[<';
 const report = /^\x1b\[<(\d{1,5});\d{1,5};\d{1,5}([Mm])/u;
 const partialReport = /^\x1b\[<(?:\d{1,5};){0,2}\d{0,5}$/u;
+const pasteStart = '\x1b[200~';
+const pasteEnd = '\x1b[201~';
 export const mouseOn = '\x1b[?1000h\x1b[?1006h';
 export const mouseOff = '\x1b[?1006l\x1b[?1000l';
 
 // SGR reports can share a read with keyboard input or be split across reads.
 // Strip them before readline so mouse coordinates never reach the editor.
-export function listenToTerminalInput(input, onWheel) {
+export function listenToTerminalInput(input, onWheel, onPaste) {
   const keys = new PassThrough();
   emitKeypressEvents(keys);
   keys.on('keypress', (...args) => input.emit('keypress', ...args));
   const decoder = new StringDecoder('utf8');
   let pending = '';
+  let pasted;
   let timer;
 
   function receive(chunk) {
     clearTimeout(timer);
     pending += decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     while (pending) {
-      const start = pending.indexOf(prefix);
-      if (start < 0) {
-        const hold = pending.endsWith('\x1b[') ? 2 : pending.endsWith('\x1b') ? 1 : 0;
+      if (pasted !== undefined) {
+        const end = pending.indexOf(pasteEnd);
+        if (end < 0) {
+          // Retain only a possible split end marker, not the entire accumulated block.
+          const hold = suffix(pending, [pasteEnd]);
+          pasted += pending.slice(0, pending.length - hold);
+          pending = pending.slice(pending.length - hold);
+          break;
+        }
+        const text = pasted + pending.slice(0, end);
+        pasted = undefined;
+        pending = pending.slice(end + pasteEnd.length);
+        onPaste?.(text);
+        continue;
+      }
+      const starts = [pending.indexOf(prefix), pending.indexOf(pasteStart)].filter((i) => i >= 0);
+      if (!starts.length) {
+        const hold = suffix(pending, [prefix, pasteStart]);
         keys.write(pending.slice(0, pending.length - hold));
         pending = pending.slice(pending.length - hold);
         if (hold) timer = setTimeout(() => { keys.write(pending); pending = ''; }, 40);
         break;
       }
+      const start = Math.min(...starts);
       if (start) keys.write(pending.slice(0, start));
       pending = pending.slice(start);
+      if (pending.startsWith(pasteStart)) {
+        pasted = '';
+        pending = pending.slice(pasteStart.length);
+        continue;
+      }
       const match = report.exec(pending);
       if (match) {
         pending = pending.slice(match[0].length);
@@ -48,4 +72,11 @@ export function listenToTerminalInput(input, onWheel) {
     input.off('data', receive);
     keys.destroy();
   };
+}
+
+function suffix(text, markers) {
+  for (let n = Math.min(5, text.length); n > 0; n--) {
+    if (markers.some((marker) => marker.startsWith(text.slice(-n)))) return n;
+  }
+  return 0;
 }

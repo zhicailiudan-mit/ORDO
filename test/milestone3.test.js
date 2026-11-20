@@ -177,9 +177,7 @@ test('终端显示审批后才接收单键，粘贴的 y 不保存', async () =>
   listener();
   input.emit('keypress', 'y', { name: 'y' });
   await new Promise(setImmediate);
-  input.emit('keypress', '', { name: 'paste-start' });
-  input.emit('keypress', 'y', { name: 'y' });
-  input.emit('keypress', '', { name: 'paste-end' });
+  input.write('\x1b[200~y\x1b[201~');
   assert.deepEqual(calls, []);
   input.emit('keypress', 'n', { name: 'n' });
   await task;

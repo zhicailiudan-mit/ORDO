@@ -487,16 +487,15 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
       delta('回到现场。');
       return '回到现场。';
     }, async refreshContext() {}, async close() {} };
-  }, async edit(target) {
+  }, async open(target) {
     edits.push(target);
-    return { async detach() {} };
   } };
   const presenter = await createPresenter(workspace, { ...options, initialModule: 'os' });
   try {
     assert.equal(sockets, 0);
     assert.equal(presenter.snapshot().quickStart, true);
     await presenter.quickKey('2');
-    assert.equal(edits[0].path, join(workspace, 'modules/os/note.md'));
+    assert.deepEqual(edits[0].paths, [join(workspace, 'modules/os/notes.md')]);
     assert.equal(presenter.snapshot().quickStart, true);
     assert.equal(questions.length, 0);
     await writeFile(join(workspace, 'modules/os/state.md'), 'STATUS: 已推进\n- 下一步：检查新断点。\n');

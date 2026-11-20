@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/codex-session.js';
-import { openEditorWindow } from '../adapters/editor-window.js';
+import { openInZed } from '../adapters/zed.js';
 import { openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
 import { openingPrompt, readCockpit } from './cockpit-data.js';
@@ -34,13 +34,12 @@ function takeAlerts(text, incidents) {
 }
 
 export async function createPresenter(workspace, { connect = openCodexSession, discover = readCodexModels,
-  edit = openEditorWindow, initialModule } = {}) {
+  open = openInZed, initialModule, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
   let core, pending, mounted, note = '', anchor = '', entries = [], notify = () => {};
   let asked = false, focus = await readFocus(), seenBrief = 0;
   let connected, defaults, preference;
-  let attachment, seenWorkspace, editorNotice, disposed = false;
-  const editors = new Set();
+  let seenWorkspace, disposed = false;
   const picker = createModelPicker(async () => {
     const result = connected?.models ? await connected.models() :
       await discover(read().modules.find(({ id }) => id === mounted)?.directory ?? workspace);
@@ -49,30 +48,6 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
   }, () => notify(), (choice) => { preference = choice; });
 
   function read() { return unpack(core.snapshot()); }
-
-  async function openEditor(target, module) {
-    let window;
-    window = await edit(target, (event) => {
-      if (disposed) return;
-      if (event.type === 'saved' || event.type === 'done') void core.reloadAfterEdit();
-      if (event.type === 'done') editors.delete(window);
-      if (event.error) editorNotice = event.error;
-      if (event.type === 'selection') {
-        const { path, first, last, text, modified } = event;
-        if (!module || mounted !== module) {
-          editorNotice = module ? `请先切回 ${module} 再附上这个窗口的选区。` : '请从目标模块打开文件后再附上选区。';
-        } else if (typeof path === 'string' && typeof text === 'string' && text && Buffer.byteLength(text) <= 32768 &&
-          Number.isSafeInteger(first) && Number.isSafeInteger(last) && first >= 1 && last >= first && last - first < 200) {
-          const nativePath = process.platform === 'win32' ? path.replace(/^\/([a-z])\//iu, '$1:/') : path;
-          attachment = { module, data: { path: nativePath, first, last, text, modified: Boolean(modified) } };
-          editorNotice = undefined;
-        }
-      }
-      notify();
-    });
-    if (disposed) await window.detach();
-    else editors.add(window);
-  }
 
   async function observedConnection(options) {
     const session = await connect(options);
@@ -131,7 +106,6 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       note = '';
       anchor = view.home ? '' : view.conversation;
       asked = false;
-      attachment = editorNotice = undefined;
     }
     if (seenBrief !== view.briefVersion) {
       seenBrief = view.briefVersion;
@@ -139,14 +113,17 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     }
     if (pending && view.activeInput !== undefined && !pending.prefix) {
       asked = true;
-      pending.message = view.activeInput;
+      pending.message = pending.display ?? view.activeInput;
+      if (pending.home && pending.display) pending.message = pending.display.replace(/^\s*@\S+\s+/u, '');
       pending.prefix = view.conversation;
     }
     notify();
   }
 
-  core = await openLobby(workspace, { connect: observedConnection, openEditor, describeModule: readCockpit, initialModule });
+  core = await openLobby(workspace, { connect: observedConnection, openFile: open, describeModule: readCockpit, initialModule });
   const dispose = core.listen(sync);
+  const watcher = refreshEvery > 0 && setInterval(() => { if (!pending) void core.checkWorkspace(); }, refreshEvery);
+  watcher?.unref?.();
   sync();
 
   async function settle(turn) {
@@ -155,9 +132,8 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       focus = await readFocus();
     }
     if (turn.prefix && view.text.startsWith(turn.prefix)) {
-      if (attachment === turn.attachment) attachment = undefined;
       const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length), view.incidentRecords.filter(({ id }) => !turn.oldIds.has(id)));
-      entries.push({ type: 'user', text: turn.message, attachment: turn.attachment?.data });
+      entries.push({ type: 'user', text: turn.message });
       if (tail.startsWith(agentStart)) {
         const body = tail.slice(agentStart.length);
         const extra = turn.reply && body.startsWith(turn.reply) ? body.slice(turn.reply.length) : '';
@@ -179,7 +155,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     notify();
   }
 
-  function submit(input, { first = false, quick } = {}) {
+  function submit(input, { first = false, quick, display, attachments, folded = false } = {}) {
     if (picker.menu || disposed) return;
     const view = read();
     if (pending) {
@@ -191,27 +167,27 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       }
       return;
     }
-    if (quick !== undefined && (asked || !view.mounted || view.approval || attachment)) return;
+    if (quick !== undefined && (asked || !view.mounted || view.approval)) return;
     if (!input.trim() && quick === undefined) return;
-    if (!first && !view.approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
-    if (quick === '2') input = '/edit note';
+    if (!first && !folded && !view.approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
+    if (quick === '2') input = '/open note';
     const opening = quick === 'enter' || quick === '1';
     const phase = (view.approval ? /^other\s+\S/u.test(input.trim()) : opening || first ||
       (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close(?:\s|$))/u.test(input))
       ? 'mounting' : undefined;
     const turn = { input, home: view.home, oldIds: new Set(view.incidentRecords.map(({ id }) => id)),
-      phase, at: performance.now(), attachment };
+      phase, at: performance.now(), display };
     pending = turn;
     note = '';
     notify();
     async function dispatch() {
       if (opening) {
-        await core.reloadAfterEdit();
+        await core.checkWorkspace();
         const latest = read();
         if (disposed || latest.editWarning) return;
         input = openingPrompt(latest.mounted, openIncidents(latest.incidentRecords), quick);
       }
-      return core.submit(input, { attachment: turn.attachment, asMessage: first || opening });
+      return core.submit(input, { attachments, asMessage: first || opening || folded });
     }
     turn.done = dispatch().then(() => settle(turn));
     return turn.done;
@@ -220,11 +196,11 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
   return {
     snapshot() {
       const view = read();
-      const live = pending?.prefix ? [{ type: 'user', text: pending.message, attachment: pending.attachment?.data },
+      const live = pending?.prefix ? [{ type: 'user', text: pending.message },
         ...(pending.reply ? [{ type: 'agent', text: pending.reply, elapsed: pending.elapsed, modelSettings: pending.modelSettings }] : [])] : [];
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
         quickStart: Boolean(view.mounted && !asked && !view.approval),
-        note: [note, editorNotice, view.editWarning].filter(Boolean).join('\n'), attachment: attachment?.data,
+        note: [note, view.editWarning].filter(Boolean).join('\n'),
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,
         entries: [...entries, ...live], busy: view.busy || Boolean(pending),
@@ -238,7 +214,6 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     submit,
     sendFirst: (input) => submit(input, { first: true }),
     quickKey: (key) => submit('', { quick: key }),
-    removeAttachment() { attachment = undefined; notify(); },
     modelKey: (name) => picker.key(name),
     interrupt() {
       if (!pending?.phase || pending.phase === 'checking' || pending.cancelled) return;
@@ -248,8 +223,8 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     },
     async shutdown() {
       disposed = true;
+      clearInterval(watcher);
       dispose();
-      await Promise.allSettled([...editors].map((window) => window.detach()));
       await core.shutdown();
     },
   };

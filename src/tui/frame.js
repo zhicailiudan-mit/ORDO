@@ -1,7 +1,7 @@
 import { hero } from './hero.js';
 import { quickStart, renderCockpit } from './cockpit.js';
 import { skillName } from './cockpit-data.js';
-import { attachmentLabel, editorFrame } from './editor.js';
+import { editorFrame } from './editor.js';
 import { canvas, center, clean, clip, pad, spaces, widthOf } from './layout.js';
 import { renderText, textViewport } from './markdown.js';
 import { modelPanel } from './model-picker.js';
@@ -123,7 +123,6 @@ function chat(view, width, offset, now, dual, onBrief) {
         ...tracked(entry.text, width, offset, { mark: '│', color: p.rail, textColor: p.body, markdown: true }, entry));
     } else if (entry.type === 'user') {
       lines.push('', ...tracked(entry.text, width, offset, { mark: '▌', color: p.ice, textColor: p.white }, entry));
-      if (entry.attachment) lines.push(clip(ink('  选区 · ' + attachmentLabel(entry.attachment), p.meta), width));
     } else if (entry.type === 'alert') {
       const tip = `${entry.id} · /incident list 查看 · 误报：/incident dismiss ${entry.id} <理由>`;
       lines.push('', ...tracked('▲ HYGIENE FLAG · ' + entry.text, width, offset,
@@ -176,23 +175,22 @@ export function terminalFrame(view, input, caret, scroll, columns, rows,
   const visible = body.slice(Math.max(0, length - offset - room), length - offset);
   while (visible.length < room) visible.push('');
   const lobbyHint = length > room ? ' · 滚轮翻阅' : '';
-  const inputHint = 'Enter 发送 · Ctrl+O 换行 · /edit 文件 · /model 选模型 · ';
-  const compactAttachment = !view.modelMenu && !view.approval && editorLimit === 1 && view.attachment;
+  const inputHint = 'Enter 发送 · /open 文件 · Alt+V 贴图 · Ctrl+O 换行';
   const firstSkill = view.cockpit?.skills[0];
   const quickOnScreen = visible.some((line) => line.includes('QUICK START')) &&
     visible.some((line) => line.includes('打开随手笔记'));
-  const shortcut = compactAttachment ? '已附 ' + attachmentLabel(compactAttachment) + ' · Esc 移除' :
-    view.modelMenu ? '↑/↓ 移动 · Enter 确认 · Esc 返回' :
+  const shortcut = view.modelMenu ? '↑/↓ 移动 · Enter 确认 · Esc 返回' :
+    view.inputNotice ? view.inputNotice :
     view.reviewOther ? '输入修订要求 · Enter 生成新版 · Ctrl+O 换行 · Esc 返回预览' :
       view.revising ? 'Esc 中止修订 · 原草案保留' : view.approval ? '滚轮 / PgUp/PgDn 翻阅' :
     view.home ? '编号 / /use 进入 · @模块 问题 · /incident 台账 · /quit 退出' + lobbyHint :
-    view.quickStart && !view.attachment && quickOnScreen ? '/brief 重读 · /use 切换 · /list 大厅 · Ctrl+O 换行' :
-    view.quickStart && !view.attachment ? '空 Enter 续播 · 1 ' +
+    view.quickStart && quickOnScreen ? '/brief 重读 · /use 切换 · /list 大厅 · Alt+V 贴图' :
+    view.quickStart ? '空 Enter 续播 · 1 ' +
       (firstSkill ? '[' + clean(skillName(firstSkill)).replace(/\n/gu, ' ') + ']' : '学习起点') + ' · 2 笔记 · /brief 简报' :
-    '/brief 简报 · /close 归档 · /list 大厅 · ' + inputHint + '滚轮翻阅 · Shift+←/→ 横移';
+    inputHint + ' · /brief 简报 · /close 归档 · /list 大厅 · /model 模型';
   const [top, bottom] = chrome ? [[rule(width), status(view, width), rule(width)],
     [rule(width), ...editor.lines, rule(width), center(clip(ink(shortcut, p.meta), width), width)]] :
-    [[compactAttachment ? clip(quiet(shortcut), width) : status(view, width)], editor.lines];
+    [[status(view, width)], editor.lines];
   return { lines: [...top, ...visible, ...bottom].map((line) => spaces(inset) + clip(line, width)),
     cursorRow: rows - (chrome ? 2 : 0) - editor.lines.length + 1 + editor.row,
     cursor: inset + editor.column, offset, length, room, animatedHero: artwork?.animated };

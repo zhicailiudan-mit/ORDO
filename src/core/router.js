@@ -23,9 +23,9 @@ export function routeInput(input, modules, activeModule) {
     const [command, ...args] = text.split(/\s+/);
     if (command === '/list' && !args.length) return { type: 'lobby' };
     if (command === '/quit' && !args.length) return { type: 'quit' };
-    if (command === '/edit') {
-      const target = /^\/edit[ \t]+([^\r\n]+)$/u.exec(text)?.[1]?.trim();
-      return target ? { type: 'edit', target } : { type: 'notice', text: '用法：/edit <文件别名或路径>' };
+    if (command === '/open') {
+      const target = /^\/open[ \t]+([^\r\n]+)$/u.exec(text)?.[1]?.trim();
+      return target ? { type: 'open', target } : { type: 'notice', text: '用法：/open <文件、目录或别名>' };
     }
     if (command === '/use' && args.length === 1) {
       const module = findModule(modules, args[0]);
@@ -39,7 +39,7 @@ export function routeInput(input, modules, activeModule) {
       return activeModule ? { type: 'close' } : { type: 'notice', text: '请先进入模块再用 /close。' };
     }
     if (command === '/incident') return incidentCommand(text, activeModule);
-    return { type: 'notice', text: '可用命令：/list、/use <模块>、/edit <文件>、/brief、/close、/incident、/quit。' };
+    return { type: 'notice', text: '可用命令：/list、/use <模块>、/open <目标>、/paste、/brief、/close、/incident、/quit。' };
   }
   if (activeModule) return { type: 'message', text: input };
   if (/^[0-9]+$/u.test(text)) {

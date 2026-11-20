@@ -1,19 +1,23 @@
 import { terminalFrame } from './frame.js';
 import { moveCaret } from './editor.js';
 import { listenToTerminalInput, mouseOff, mouseOn } from './input.js';
+import { clipboardUnits, pastedUnits, serializeDraft } from './attachments.js';
 import { canvas, clean, segments } from './layout.js';
 import { activityMs, breathMs } from './theme.js';
 export { terminalFrame } from './frame.js';
 
-export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion } = {}) {
+export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard } = {}) {
   const wait = Promise.withResolvers();
   const originalRaw = Boolean(input.isRaw);
   let buffer = [];
   let caret = 0;
   let scroll = 0;
   let horizontal = 0;
-  let paste = false;
-  let pasteCR = false;
+  let numbers = {};
+  let inputNotice = '';
+  let clipboardQueue = Promise.resolve();
+  let clipboardPending = 0;
+  let draftVersion = 0;
   let showingApproval = false;
   let reviewOther = false;
   let showingModule;
@@ -32,8 +36,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     if (view.approval !== showingApproval) {
       showingApproval = view.approval;
       reviewOther = false;
-      buffer = [];
-      caret = 0;
+      clearDraft();
       scroll = showingApproval ? Infinity : 0;
       horizontal = 0;
       preserveTop = false;
@@ -47,7 +50,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     const rows = Math.max(2, output.rows || 24);
     const columns = output.columns || 80;
     const sameSize = previous?.columns === columns && previous?.rows === rows;
-    const frame = terminalFrame({ ...view, reviewOther }, buffer, caret, scroll, columns, rows,
+    const frame = terminalFrame({ ...view, reviewOther, inputNotice }, buffer, caret, scroll, columns, rows,
       { horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
         previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
     showingBrief = view.briefVersion ?? 0;
@@ -76,10 +79,54 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     });
   }
 
-  function insert(text) {
-    const value = segments(clean(text));
+  function clearDraft() {
+    draftVersion++;
+    buffer = [];
+    caret = 0;
+    numbers = {};
+    inputNotice = '';
+  }
+
+  function insert(value) {
     buffer.splice(caret, 0, ...value);
     caret += value.length;
+  }
+
+  const nextNumber = (type) => (numbers[type] = (numbers[type] ?? 0) + 1);
+  const openArgument = () => buffer.every((unit) => typeof unit === 'string') && /^\s*\/open[ \t]+/u.test(buffer.join(''));
+  const allowsPaste = () => {
+    const view = lobby.snapshot();
+    return !view.modelMenu && (!view.approval || reviewOther);
+  };
+  function pasteText(raw) {
+    if (!allowsPaste()) return;
+    inputNotice = '';
+    insert(pastedUnits(raw, nextNumber, { files: !reviewOther && !openArgument() }));
+    redraw();
+  }
+
+  function pasteClipboard() {
+    if (!allowsPaste()) return;
+    if (!clipboard) { inputNotice = '系统剪贴板不可用，可直接拖入文件。'; return redraw(); }
+    const version = draftVersion;
+    clipboardPending++;
+    inputNotice = '正在读取剪贴板…';
+    clipboardQueue = clipboardQueue.then(async () => {
+      if (closed || version !== draftVersion) return;
+      const payload = await clipboard();
+      if (closed || version !== draftVersion || !allowsPaste()) return;
+      const value = openArgument() && payload.type === 'files' && payload.paths.length === 1
+        ? segments('"' + payload.paths[0] + '"')
+        : clipboardUnits(payload, nextNumber, { files: !reviewOther && !openArgument() });
+      insert(value);
+      inputNotice = value.length ? '' : '剪贴板没有可插入的内容。';
+    }).catch((error) => {
+      if (!closed && version === draftVersion) inputNotice = error.message;
+    }).finally(() => {
+      clipboardPending--;
+      redraw();
+    });
+    redraw();
   }
 
   function scrollBy(lines) {
@@ -91,8 +138,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   function afterSubmit(turn) {
     if (!turn) return;
     reviewOther = false;
-    buffer = [];
-    caret = 0;
+    clearDraft();
     const view = lobby.snapshot();
     if (!view.modelMenu) {
       scroll = 0;
@@ -104,51 +150,45 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
 
   function keypress(text, key = {}) {
     const name = key.name;
-    if (name === 'paste-start' || name === 'paste-end') {
-      paste = name === 'paste-start';
-      pasteCR = false;
-      return;
-    }
     if (key.ctrl && (name === 'c' || name === 'd')) return wait.resolve();
     const view = lobby.snapshot();
     if (view.modelMenu) {
-      if (!paste) lobby.modelKey?.(name);
+      lobby.modelKey?.(name);
       return;
     }
-    if (name === 'escape' && view.waiting && !paste) return lobby.interrupt?.();
-    if (name === 'escape' && reviewOther && !paste) {
+    if (name === 'escape' && view.waiting) return lobby.interrupt?.();
+    if (name === 'escape' && reviewOther) {
       reviewOther = false;
-      buffer = [];
-      caret = 0;
+      clearDraft();
       return redraw();
     }
-    if (name === 'escape' && view.attachment && !view.approval && !paste) return lobby.removeAttachment?.();
     const enter = name === 'return' || name === 'enter';
-    if (!enter) pasteCR = false;
     if (name === 'pageup' || name === 'pagedown') {
       const step = Math.max(1, (previous?.room ?? 1) - 1);
       return scrollBy(name === 'pageup' ? step : -step);
     } else if (key.shift && (name === 'left' || name === 'right') && !view.home) {
       horizontal = Math.max(0, horizontal + (name === 'right' ? 16 : -16));
     } else if (view.approval && !reviewOther) {
-      if (showingApproval && !view.busy && !paste && !key.ctrl && !key.meta) {
+      if (showingApproval && !view.busy && !key.ctrl && !key.meta) {
         if (text === 'y' || text === 'n') void lobby.submit(text)?.then(redraw);
         if (text === 'o') reviewOther = true;
       }
-    } else if (view.quickStart && !view.busy && !view.attachment && !paste && !buffer.length &&
+    } else if (key.sequence === '\x16' || key.sequence === '\x1bv' || name === 'v' && (key.ctrl || key.meta)) {
+      return pasteClipboard();
+    } else if (view.quickStart && !view.busy && !clipboardPending && !buffer.length &&
       !key.ctrl && !key.meta && !key.shift && (text === '1' || text === '2')) {
       afterSubmit(lobby.quickKey?.(text));
-    } else if (paste && enter) {
-      if (!pasteCR || key.sequence !== '\n') insert('\n');
-      pasteCR = key.sequence === '\r';
     } else if ((enter && (key.shift || key.sequence === '\n')) || (key.ctrl && (name === 'o' || name === 'j')) ||
-      key.sequence === '\x1b[13;2u') insert('\n');
+      key.sequence === '\x1b[13;2u') insert(['\n']);
     else if (enter) {
-      const message = buffer.join('');
-      if (view.busy && (reviewOther || message.trim() !== '/brief')) return;
-      if (reviewOther && !message.trim()) return;
-      const turn = view.quickStart && !view.attachment && !buffer.length ? lobby.quickKey?.('enter') :
-        lobby.submit(reviewOther ? 'other ' + message : message);
+      if (clipboardPending) return;
+      const draft = serializeDraft(buffer);
+      const folded = buffer.some((unit) => typeof unit !== 'string');
+      if (!reviewOther && !folded && draft.text.trim() === '/paste') { clearDraft(); return pasteClipboard(); }
+      if (view.busy && (reviewOther || folded || draft.text.trim() !== '/brief')) return;
+      if (reviewOther && !draft.text.trim()) return;
+      const turn = view.quickStart && !buffer.length ? lobby.quickKey?.('enter') : reviewOther
+        ? lobby.submit('other ' + draft.text) : lobby.submit(draft.text, folded ? { ...draft, folded } : undefined);
       afterSubmit(turn);
     } else if (name === 'left') caret = Math.max(0, caret - 1);
     else if (name === 'right') caret = Math.min(buffer.length, caret + 1);
@@ -157,7 +197,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     }
     else if (name === 'backspace' && caret) buffer.splice(--caret, 1);
     else if (name === 'delete') buffer.splice(caret, 1);
-    else if (text && !key.ctrl && !key.meta && !text.startsWith('\x1b')) insert(text);
+    else if (text && !key.ctrl && !key.meta && !text.startsWith('\x1b')) insert(segments(clean(text)));
     redraw();
   }
 
@@ -170,7 +210,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let stopInput;
   try {
     input.setRawMode(true);
-    stopInput = listenToTerminalInput(input, (direction) => { if (!paste) scrollBy(direction * 3); });
+    stopInput = listenToTerminalInput(input, (direction) => scrollBy(direction * 3), pasteText);
     input.resume();
     output.write('\x1b[?1049h\x1b[?2004h' + mouseOn + '\x1b[2J');
     paint();

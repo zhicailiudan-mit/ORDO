@@ -3,13 +3,14 @@ import { archivePreview, proposeArchive } from './archive.js';
 import { saveArchive } from './archive-files.js';
 import { loadModuleContext, readFocus } from './context.js';
 import { createDialogue } from './dialogue.js';
-import { resolveEditTarget } from './edit-target.js';
+import { resolveOpenTarget } from './open-target.js';
+import { workspaceStamp } from './workspace-refresh.js';
 import { readHygiene } from './hygiene.js';
 import { changeIncidents, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
 import { findModule, routeInput } from './router.js';
 
-export async function openLobby(workspace, { connect = openCodexSession, openEditor, describeModule, initialModule } = {}) {
+export async function openLobby(workspace, { connect = openCodexSession, openFile, describeModule, initialModule } = {}) {
   let modules;
   let incidents;
   let module;
@@ -23,7 +24,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
   let stopped = false;
   let onChange = () => {};
   let draft;
-  let mounted, workspaceUpdate, reloadRequested = false, editWarning, revising = false;
+  let mounted, workspaceUpdate, lastStamp, editWarning, revising = false;
   let activeInput, briefVersion = 0;
 
   function snapshot() {
@@ -59,18 +60,24 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
   }
 
   async function mount(target) {
+    const stamp = await workspaceStamp(workspace, modules, target);
     const next = await readMount(target);
     if (stopped) return;
     await release();
     if (stopped) return;
     module = target;
     mounted = next.visible;
+    lastStamp = stamp;
+    workspaceUpdate = { modules, incidents, focus: next.focus };
     dialogue = createDialogue({ directory: module.directory, context: next.context, connect });
     body = moduleWelcome(module, next);
     onChange();
   }
 
-  async function reloadEditedWorkspace() {
+  async function reloadWorkspace(force = false) {
+    const stamp = await workspaceStamp(workspace, modules, module);
+    if (!force && stamp === lastStamp) return;
+    lastStamp = stamp;
     const [nextModules, nextIncidents] = await readOverview(workspace);
     const current = module && nextModules.find(({ id }) => id === module.id);
     if (module && !current) throw new Error(`当前模块 ${module.id} 的 module.yaml 不可用。`);
@@ -84,6 +91,12 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     } else body = overview(modules, incidents);
     workspaceUpdate = { modules, incidents, focus };
     editWarning = undefined;
+  }
+
+  async function refreshIfChanged() {
+    try { await reloadWorkspace(); } catch (error) {
+      editWarning = `未刷新工作区：${error.message}`;
+    }
   }
 
   async function release() {
@@ -149,7 +162,9 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     await returnAfterArchive(`已保存：${approved.changes.map(({ file }) => file).join('、')}。${warning ?? ''}`);
   }
 
-  async function speak(input, attachment) {
+  async function speak(input, attachments) {
+    await refreshIfChanged();
+    if (stopped) return;
     const current = dialogue;
     activeInput = input;
     body += `\n\n你: ${input}`;
@@ -157,8 +172,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     onChange();
     let result;
     try {
-      result = await current.speak(input, (text) => { reply = text; onChange(); },
-        attachment?.module === module.id ? attachment.data : undefined);
+      result = await current.speak(input, (text) => { reply = text; onChange(); }, attachments);
       if (!result) return;
       body += result.text ? `\n\nCodex: ${result.text}` : '\n\nCodex 没有返回文本。';
     } catch (error) {
@@ -179,7 +193,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     onChange();
   }
 
-  async function act(input, attachment, asMessage) {
+  async function act(input, attachments, asMessage) {
     if (draft && input.trim() !== '/quit') return decide(input);
     const action = asMessage && module ? { type: 'message', text: input } : routeInput(input, modules, module);
     notice = '';
@@ -189,11 +203,12 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
         draft = undefined;
         await release();
         return;
-      case 'edit': {
-        if (!openEditor) throw new Error('/edit 需要交互式终端。');
-        const target = await resolveEditTarget(workspace, module, action.target);
-        await openEditor(target, module?.id);
-        notice = `已请求打开独立编辑窗口：${target.path}`;
+      case 'open': {
+        if (!openFile) throw new Error('/open 需要交互式终端。');
+        await refreshIfChanged();
+        const target = await resolveOpenTarget(workspace, module, action.target);
+        await openFile(target);
+        notice = target.repository ? '已交给 Zed 打开资料根。' : `已交给 Zed：${target.paths[0]}`;
         return;
       }
       case 'close': {
@@ -219,23 +234,27 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
         await release();
         module = undefined;
         mounted = undefined;
+        lastStamp = undefined;
         body = overview(modules, incidents);
         return;
       case 'brief':
-        await reloadEditedWorkspace();
+        await reloadWorkspace(true);
         briefVersion++;
         return;
       case 'mount':
         if (action.module.id !== module?.id) {
-          await mount(action.module);
+          await refreshIfChanged();
+          const latest = findModule(modules, action.module.id);
+          if (!latest) throw new Error('模块已移除，请用 /list 查看可用模块。');
+          await mount(latest);
           if (stopped) return;
         } else if (action.text === undefined) {
           notice = `已在 ${module.id} · ${module.name}，当前对话保留。`;
         }
-        if (action.text !== undefined) await speak(action.text, attachment);
+        if (action.text !== undefined) await speak(action.text, attachments);
         return;
       case 'message':
-        await speak(action.text, attachment);
+        await speak(action.text, attachments);
         return;
       case 'incident': {
         const updated = await changeIncidents(workspace, action);
@@ -255,14 +274,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
 
   function run(operation) {
     inFlight = Promise.resolve().then(operation).catch((error) => {
-      body += `\n\n错误：${error.message}`;
-    }).finally(async () => {
-      while (reloadRequested && !stopped) {
-        reloadRequested = false;
-        try { await reloadEditedWorkspace(); } catch (error) {
-          editWarning = `未刷新工作区：${error.message}`;
-        }
-      }
+      const message = '错误：' + error.message;
+      if (!module || draft) notice = message;
+      else body += '\n\n' + message;
+    }).finally(() => {
       busy = revising = reloading = false;
       activeInput = undefined;
       inFlight = undefined;
@@ -271,10 +286,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     return inFlight;
   }
 
-  function submit(input, { attachment, asMessage } = {}) {
+  function submit(input, { attachments, asMessage } = {}) {
     if (stopped || !input.trim()) return;
-    if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachment, asMessage })) : undefined;
-    return run(() => act(input, attachment, asMessage));
+    if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachments, asMessage })) : undefined;
+    return run(() => act(input, attachments, asMessage));
   }
 
   await refresh();
@@ -282,7 +297,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     const target = findModule(modules, initialModule);
     if (!target) throw new Error(`没有模块「${initialModule}」。可用模块：${modules.map(({ id }) => id).join('、') || '无'}。`);
     await mount(target);
-  } else body = overview(modules, incidents);
+  } else {
+    body = overview(modules, incidents);
+    lastStamp = await workspaceStamp(workspace, modules);
+  }
   return {
     snapshot,
     listen(listener) {
@@ -290,12 +308,11 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
       return () => { onChange = () => {}; };
     },
     submit,
-    reloadAfterEdit() {
+    checkWorkspace() {
       if (stopped) return;
-      reloadRequested = true;
       if (inFlight) return inFlight;
       reloading = true;
-      return run(() => {});
+      return run(refreshIfChanged);
     },
     async shutdown() {
       stopped = true;
