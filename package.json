@@ -1,0 +1,24 @@
+{
+  "name": "ordo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "ordo": "src/ordo.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "start:m2": "node src/tui/cli.js",
+    "test": "node --test test/milestone1.test.js test/milestone2.test.js test/milestone3.test.js test/milestone4.test.js test/hygiene.test.js test/edit.test.js",
+    "accept:m1": "node --test test/milestone1.test.js && node test/accept-m1.js",
+    "accept:m2": "node --test test/milestone1.test.js test/milestone2.test.js && node test/accept-m2.js",
+    "accept:m3": "node --test test/milestone1.test.js test/milestone2.test.js test/milestone3.test.js && node test/accept-m3.js",
+    "accept:m4": "npm test && node test/accept-m4.js"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1"
+  }
+}

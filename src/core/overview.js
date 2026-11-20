@@ -1,0 +1,45 @@
+import { openIncidents, readIncidents } from './incidents.js';
+import { scanModules } from './modules.js';
+
+export function readOverview(workspace) {
+  return Promise.all([scanModules(workspace), readIncidents(workspace)]);
+}
+
+export function incidentOverview(incidents, { audit = false } = {}) {
+  const active = openIncidents(incidents);
+  const summary = active.length ? [
+    '未闭环 Incident：',
+    ...active.map(({ id, description, source }) => `- ${id} · ${description}${audit ? `（${source === 'auto' ? '自动' : '人工'}）` : ''}`),
+  ].join('\n') : '无未闭环 Incident。';
+  if (!audit) return summary;
+  const dismissed = incidents.filter(({ status }) => status === 'dismissed');
+  return [summary, dismissed.length ? '已驳回（保留原记录）：' : '无已驳回记录。',
+    ...dismissed.map(({ id, description, dismissal }) => `- ${id} · ${description}；理由：${dismissal.reason}`),
+  ].join('\n');
+}
+
+export function overview(modules, incidents) {
+  return [
+    `已注册模块：${modules.length}`,
+    ...modules.map(({ id, name, status }) => `${id} · ${name}\n  ${status}`),
+    '',
+    incidentOverview(incidents),
+    '',
+    '直接提问「讲讲xv6调度器」，也可以说「进入xv6模块」。',
+    '/list 刷新 · /incident list 查看卫生台账 · /quit 退出。',
+  ].join('\n');
+}
+
+export function moduleWelcome({ id, name, resources }, { state, status }) {
+  const notes = state.split(/\r?\n/).slice(1)
+    .map((line) => line.trim().replace(/^(?:#{1,6}\s+|[-*+]\s+)/u, '')).filter(Boolean);
+  const next = notes.find((line) => /^(?:\*\*)?(?:下一步|接续点)\s*[：:]/u.test(line));
+  const titles = Object.keys(resources);
+  const entry = [
+    `已进入 ${id} · ${name}`,
+    `当前进度：${status.replace(/^STATUS:[ \t]*/, '')}`,
+    next ?? (notes.length === 1 ? notes[0] : ''),
+    titles.length ? `资料索引：${titles.join('、')}` : '',
+  ].filter(Boolean);
+  return [...entry, '', '直接提问；/close 归档 · /list 回大厅（不保存）。'].join('\n');
+}

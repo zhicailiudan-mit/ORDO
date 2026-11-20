@@ -1,0 +1,107 @@
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { withCodexCommand } from './codex.js';
+
+function launchPipe(directory) {
+  return withCodexCommand(['app-server', '--disable', 'hooks', '--disable', 'apps', '--stdio'],
+    (executable, args) => new Promise((resolve, reject) => {
+      const child = spawn(executable, args, { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'], shell: false });
+      child.once('spawn', () => resolve(child));
+      child.once('error', reject);
+    }));
+}
+
+function connect(child, onEvent, onFailure) {
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const pending = new Map();
+  let nextId = 0;
+  let failure;
+  let closing = false;
+  let stderr = '';
+
+  function fail(error) {
+    if (failure) return;
+    failure = error;
+    for (const reject of pending.values()) reject(undefined, error);
+    pending.clear();
+    onFailure(error);
+  }
+
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2048); });
+  child.stdin.on('error', fail);
+  child.stdout.on('error', fail);
+  child.on('error', fail);
+  const exited = new Promise((resolve) => child.once('close', (code, signal) => {
+    const detail = !closing && stderr.trim().split('\n').at(-1);
+    fail(new Error(`Codex 会话已退出（${signal ?? code}）${detail ? `：${detail}` : ''}。`));
+    resolve();
+  }));
+
+  function write(message) {
+    if (failure) throw failure;
+    child.stdin.write(JSON.stringify(message) + '\n');
+  }
+
+  lines.on('line', (line) => {
+    if (failure || !line.trim()) return;
+    try {
+      const message = JSON.parse(line);
+      if (message.method && Object.hasOwn(message, 'id')) {
+        // ORDO never grants approvals or runs client-side dynamic tools.
+        write({ id: message.id, error: { code: -32601, message: 'ORDO does not handle client requests' } });
+      } else if (Object.hasOwn(message, 'id')) {
+        pending.get(message.id)?.(message.result, message.error && new Error(message.error.message));
+      } else {
+        onEvent(message.method, message.params);
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+
+  function request(method, params) {
+    const id = ++nextId;
+    return new Promise((resolve, reject) => {
+      const settle = (result, error) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (error) reject(error);
+        else resolve(result);
+      };
+      const timer = setTimeout(() => settle(undefined, new Error(`Codex 未响应 ${method}。`)), 30_000);
+      pending.set(id, settle);
+      try {
+        write({ id, method, params });
+      } catch (error) {
+        settle(undefined, error);
+      }
+    });
+  }
+
+  async function close() {
+    if (closing) return exited;
+    closing = true;
+    child.stdin.end();
+    const timer = setTimeout(() => child.kill(), 5_000);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { request, notify: (method) => write({ method }), close };
+}
+
+export async function openCodexRpc(directory, onEvent = () => {}, onFailure = () => {}) {
+  const rpc = connect(await launchPipe(directory), onEvent, onFailure);
+  try {
+    await rpc.request('initialize', { clientInfo: { name: 'ordo', title: 'ORDO', version: '0.1.0' } });
+    rpc.notify('initialized');
+    return rpc;
+  } catch (error) {
+    await rpc.close();
+    throw error;
+  }
+}

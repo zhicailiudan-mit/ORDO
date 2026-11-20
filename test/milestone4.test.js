@@ -1,0 +1,492 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
+import test from 'node:test';
+import { openCodexSession, turnInterrupted } from '../src/adapters/codex-session.js';
+import { openLobby } from '../src/core/lobby.js';
+import { driveTerminal, terminalFrame } from '../src/tui/terminal.js';
+import { elapsedTime } from '../src/tui/frame.js';
+import { plain, widthOf, windowOf } from '../src/tui/layout.js';
+import { renderText } from '../src/tui/markdown.js';
+import { createPresenter } from '../src/tui/presenter.js';
+import { withWorkspace } from './workspace-fixture.js';
+
+const offline = { connect: () => assert.fail('Incident 操作不应调用 Codex') };
+
+test('显式记债、只在 ops 用回执结案；关闭一条债务不会误清其它债务', () => withWorkspace(async (workspace) => {
+  const index = join(workspace, 'global', 'incidents.json');
+  const read = async () => JSON.parse(await readFile(index, 'utf8'));
+  await writeFile(index, '[]\n');
+  const lobby = await openLobby(workspace, offline);
+  assert.match(lobby.snapshot().header, /HYGIENE: CLEAN$/);
+  await lobby.submit('/incident add 校验启动链路');
+  const [first] = await read();
+  assert.match(first.id, /^INC-[A-F0-9]{8}$/);
+  assert.equal(first.description, '校验启动链路');
+  assert.match(lobby.snapshot().header, /EXPLORE.*DIRTY \(1\)$/);
+  assert.ok(lobby.snapshot().body.includes(first.id));
+  await lobby.shutdown();
+
+  const resumed = await openLobby(workspace, offline);
+  assert.match(resumed.snapshot().header, /DIRTY \(1\)$/);
+  const evidence = join(workspace, 'modules', 'ops', 'evidence');
+  const proof = '命令：npm.cmd test\n结果：PASS\n';
+  await mkdir(evidence);
+  await writeFile(join(evidence, 'proof one.txt'), proof);
+  await writeFile(join(evidence, 'empty.txt'), '  \n');
+  await resumed.submit(`/incident close ${first.id} proof one.txt`);
+  assert.match(resumed.snapshot().body, /先用 \/use ops/);
+  assert.deepEqual(await read(), [first]);
+  await resumed.submit('/use ops');
+  assert.match(resumed.snapshot().header, /MODE: GATE.*DIRTY \(1\)$/);
+  assert.match(resumed.snapshot().body, /校验启动链路/);
+  for (const [name, message] of [
+    ['missing.txt', /未找到回执/],
+    ['empty.txt', /非空/],
+    ['../state.md', /不要传入目录或外部路径/],
+  ]) {
+    await resumed.submit(`/incident close ${first.id} ${name}`);
+    assert.match(resumed.snapshot().body, message);
+    assert.deepEqual(await read(), [first]);
+  }
+  await resumed.submit('/incident add 核对终端退出');
+  const [, second] = await read();
+  assert.match(resumed.snapshot().header, /MODE: GATE.*DIRTY \(2\)$/);
+  await resumed.submit(`/incident close ${first.id.toLowerCase()} proof one.txt`);
+  assert.deepEqual(await read(), [second]);
+  assert.match(resumed.snapshot().header, /MODE: GATE.*DIRTY \(1\)$/);
+  assert.match(resumed.snapshot().body, /回执：ops\/evidence\/proof one\.txt/);
+  await resumed.submit(`/incident close ${second.id} proof one.txt`);
+  assert.match(resumed.snapshot().header, /MODE: EXPLORE.*HYGIENE: CLEAN$/);
+  assert.deepEqual(await read(), []);
+  assert.equal(await readFile(join(evidence, 'proof one.txt'), 'utf8'), proof);
+  assert.ok(!(await readdir(join(workspace, 'global'))).some((file) => file.endsWith('.tmp')));
+  await resumed.shutdown();
+}, 'ordo-m4-'));
+
+test('保留原有字符串债务；外链回执和坏索引都不能被当作通过', () => withWorkspace(async (workspace) => {
+  const index = join(workspace, 'global', 'incidents.json');
+  const original = await readFile(index, 'utf8');
+  const lobby = await openLobby(workspace, offline);
+  assert.match(lobby.snapshot().body, /LEGACY-1.*INCIDENT_BODY_NOT_IN_CONTEXT/);
+  const external = join(workspace, 'outside-receipts');
+  await mkdir(external);
+  await writeFile(join(external, 'proof.txt'), 'PASS');
+  await symlink(external, join(workspace, 'modules', 'ops', 'evidence'), 'junction');
+  await lobby.submit('/use ops');
+  await lobby.submit('/incident close LEGACY-1 proof.txt');
+  assert.match(lobby.snapshot().body, /普通文件/);
+  assert.equal(await readFile(index, 'utf8'), original);
+  await writeFile(index, '{坏索引');
+  await lobby.submit('/incident add 不得覆盖旧索引');
+  assert.match(lobby.snapshot().body, /读取 incidents\.json 失败/);
+  assert.equal(await readFile(index, 'utf8'), '{坏索引');
+  await lobby.shutdown();
+}, 'ordo-m4-'));
+
+test('CLEAN/DIRTY 棱柱错位恰好四列，按字画实际尺寸横排、堆叠或降级', () => {
+  const view = {
+    home: true, module: 'lobby', mode: 'EXPLORE', count: 0,
+    modules: [{ id: 'os', name: '操作系统', status: 'STATUS: 中英Ａ混排' }],
+    focus: ['先读调度器', '验证 kernel/swtch.S', '记录实际结果'],
+  };
+  const frame = (size, data = view, now = 0) => terminalFrame(data, [], 0, Infinity, ...size, { now }).lines;
+  const full = frame([132, 39]).map(plain);
+  assert.match(full[1], /◈ ORDO +lobby · EXPLORE +· +Codex AUTO +● HYGIENE CLEAN$/u);
+  assert.match(full.join('\n'), /● 0 open incidents · 自动嗅探已挂载/u);
+  const axis = full.filter((line) => line.includes('│')).map((line) => widthOf(line.slice(0, line.indexOf('│'))));
+  assert.ok(axis.length >= 6);
+  assert.equal(new Set(axis).size, 1);
+  const dirty = { ...view, count: 1, incidents: [{ description: '代理重复故障未复查' }] };
+  const torn = frame([132, 39], dirty).map(plain);
+  assert.equal(torn.find((row) => row.includes('▀█▓▒░███')).indexOf('▀'), full.find((row) => row.includes('▀█▓▒░███')).indexOf('▀') + 4);
+  assert.match(torn.join('\n'), /░  ▲  ░[\s\S]*▲ HYGIENE DIRTY \(1\)  ·  ENTER ops TO RESOLVE[\s\S]*代理重复故障未复查/u);
+  assert.notDeepEqual(frame([132, 39], dirty), frame([132, 39], dirty, 1800));
+  assert.deepEqual(frame([132, 39], dirty).map(plain), frame([132, 39], dirty, 1800).map(plain));
+  for (const size of [[78, 49], [78, 24], [95, 26], [120, 25]]) {
+    const expected = frame(size).map(plain).join('\n');
+    assert.match(expected, /▄█▄[\s\S]*██╔═══██[\s\S]*▀█▀.*● HYGIENE CLEAN/u);
+    assert.doesNotMatch(expected, /O R D O/u);
+  }
+  const atMinimum = frame([72, 49], dirty).map(plain).join('\n');
+  assert.match(atMinimum, /▀█▀.*▲ HYGIENE DIRTY \(1\)\n\s+ENTER ops TO RESOLVE/u);
+  const stacked = frame([60, 44]).map(plain).join('\n');
+  assert.match(stacked, /▄█▄[\s\S]*▀█▀[\s\S]*██╔═══██[\s\S]*MODULES READY/u);
+  for (const size of [[60, 25], [120, 19], [32, 12]]) {
+    const compact = frame(size).map(plain);
+    assert.match(compact.join('\n'), /O R D O[\s\S]*MODULES \(1\)/);
+    assert.doesNotMatch(compact.join('\n'), /██╔═══██|│/u);
+    assert.ok(compact.every((line) => widthOf(line) < size[0]));
+  }
+  const borderline = frame([96, 26]).map(plain).join('\n');
+  assert.match(borderline, /██╔═══██/u);
+  assert.doesNotMatch(borderline, /│/u);
+  assert.match(frame([100, 26]).map(plain).join('\n'), /MODULES \(1\).*│.*CURRENT FOCUS/u);
+  assert.match(full.at(-3), /❯ $/u);
+});
+
+test('等待读秒不含小数，按 Esc 中止，回复保留实际耗时', { timeout: 3_000 }, async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  const pulse = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  const interrupted = Promise.withResolvers();
+  let recording = [];
+  const output = Object.assign(new Writable({
+    write(chunk, _encoding, done) {
+      const data = chunk.toString();
+      recording.push(data);
+      if (data.includes('38;2;212;212;212m◈')) first.resolve(data);
+      if (data.includes('38;2;133;133;133m◈')) pulse.resolve(data);
+      done();
+    },
+  }), { columns: 80, rows: 24 });
+  let view = { module: 'os', entries: [{ type: 'user', text: '试验对话' }],
+    busy: true, waiting: { phase: 'reasoning', at: performance.now() } };
+  let listener;
+  const terminal = driveTerminal({
+    snapshot: () => view,
+    listen(next) { listener = next; return () => {}; },
+    interrupt: interrupted.resolve,
+    async shutdown() {},
+  }, { input, output });
+  try {
+    const label = /│ ◈  02\/03  os  ·  codex reasoning/u;
+    assert.match(plain(await first.promise), label);
+    const tick = await pulse.promise;
+    assert.match(plain(tick), label);
+    assert.match(plain(tick), /1s +Esc 中止/u);
+    assert.doesNotMatch(tick, /试验对话|❯|\x1b\[2J|\d+\.\d+s|38;2;56;189;248/u);
+    input.write('\x1b');
+    await interrupted.promise;
+    recording = [];
+    view = { ...view, busy: false, waiting: undefined,
+      entries: [...view.entries, { type: 'agent', text: '正式答复', elapsed: 4100 }] };
+    listener();
+    await new Promise(setImmediate);
+    assert.match(plain(recording.join('')), /4s[\s\S]*│ 正式答复/u);
+    assert.doesNotMatch(recording.join(''), /░|\x1b\[2J/u);
+  } finally {
+    input.end();
+    await terminal;
+  }
+});
+
+test('耗时在 60 秒和一小时处进位；停滞文案不冒充工具进展', () => {
+  assert.deepEqual([59_999, 60_000, 446_100, 3_600_000, 7_389_000].map(elapsedTime),
+    ['59s', '1m 00s', '7m 26s', '1h 00m 00s', '2h 03m 09s']);
+  const view = { module: 'os', waiting: { phase: 'reasoning', at: 0, lastEvent: 445_000, activity: '联网检索' } };
+  const frame = (now) => terminalFrame(view, [], 0, 0, 90, 24, { now }).lines.map(plain).join('\n');
+  assert.match(frame(446_100), /联网检索 · 7m 26s +Esc 中止/u);
+  assert.match(frame(550_000), /近期未收到进展 · Esc 中止/u);
+});
+
+test('/model 实际选择模型及强度，下一轮在同一模块使用，回复标注实际型号', () => withWorkspace(async (workspace) => {
+  const defaults = { model: 'current-model', effort: 'xhigh' };
+  const calls = [];
+  let connections = 0;
+  const presenter = await createPresenter(workspace, {
+    async discover() {
+      return { settings: defaults, models: [
+        { model: 'current-model' },
+        { model: 'fast-model', defaultReasoningEffort: 'medium',
+          supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }] },
+      ] };
+    },
+    async connect() {
+      connections++;
+      return { settings: defaults, async send(_, delta, options) {
+        calls.push([options.model, options.effort]);
+        options.onProgress({ model: 'resolved-model' });
+        delta('答复');
+        return '答复';
+      }, async close() {} };
+    },
+  });
+  try {
+    await presenter.submit('/use os');
+    await presenter.submit('保留之前的对话');
+    await presenter.submit('/model');
+    const screen = () => terminalFrame(presenter.snapshot(), [], 0, 0, 90, 24).lines.map(plain).join('\n');
+    assert.match(screen(), /选择模型.*current-model \/ xhigh/u);
+    presenter.modelKey('down');
+    presenter.modelKey('enter');
+    assert.match(screen(), /推理强度.*fast-model/u);
+    presenter.modelKey('up');
+    presenter.modelKey('enter');
+    assert.match(screen(), /os · EXPLORE.*fast-model \/ low/u);
+    await presenter.submit('下一轮');
+    assert.deepEqual(calls, [[undefined, undefined], ['fast-model', 'low']]);
+    assert.equal(connections, 1);
+    assert.match(screen(), /保留之前的对话[\s\S]*resolved-model[\s\S]*下一轮/u);
+    assert.ok(presenter.snapshot().entries.some(({ modelSettings }) => modelSettings?.model === 'resolved-model'));
+  } finally {
+    await presenter.shutdown();
+  }
+}));
+
+test('App Server 转发真实工具事件及模型覆盖，Esc 请求中止确认后仍使用同一线程', async () => {
+  let event, starts = 0;
+  const progress = [];
+  const calls = [];
+  const session = await openCodexSession({ directory: 'test', context: '' }, async (_dir, callback) => {
+    event = (name, details) => callback(name, { threadId: 'thread', ...details });
+    return { async request(method, params) {
+      calls.push([method, params]);
+      if (method === 'thread/start') return { thread: { id: 'thread', path: null }, model: 'old', reasoningEffort: 'xhigh' };
+      if (method === 'turn/start') {
+        starts++;
+        event('turn/started', { turn: { id: String(starts) } });
+        return { turn: { id: String(starts) } };
+      }
+      if (method === 'turn/interrupt') event('turn/completed', { turn: { id: params.turnId, status: 'interrupted' } });
+      return {};
+    }, async close() {} };
+  });
+  try {
+    const first = session.send('输入', undefined, { model: 'new', effort: 'low', onProgress: p => progress.push(p) });
+    event('item/started', { turnId: '1', item: { id: 'w', type: 'webSearch' } });
+    event('error', { turnId: '1', willRetry: true });
+    assert.deepEqual(progress.slice(-2), [{ activity: '联网检索' }, { activity: '连接重试' }]);
+    assert.equal(session.interrupt(), true);
+    await assert.rejects(first, { code: turnInterrupted });
+    const second = session.send('继续');
+    event('item/completed', { turnId: '2', item: { type: 'agentMessage', id: 'a', text: '继续成功' } });
+    event('turn/completed', { turn: { id: '2', status: 'completed' } });
+    assert.equal(await second, '继续成功');
+    const [, start] = calls.find(([method]) => method === 'turn/start');
+    assert.deepEqual([start.model, start.effort, start.threadId], ['new', 'low', 'thread']);
+    assert.deepEqual(calls.find(([method]) => method === 'turn/interrupt')?.[1], { threadId: 'thread', turnId: '1' });
+  } finally {
+    await session.close();
+  }
+});
+
+test('Ctrl+O 换行、CRLF 粘贴不发送，方向键回改后作为整条消息提交', async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  let painting = '';
+  const output = Object.assign(new Writable({ write(chunk, _enc, done) {
+    painting += chunk;
+    done();
+  } }), { columns: 78, rows: 24 });
+  const view = { module: 'os', entries: [] };
+  const sent = [];
+  const terminal = driveTerminal({
+    snapshot: () => view, listen: () => () => {},
+    async submit(value) { sent.push(value); }, async shutdown() {},
+  }, { input, output });
+  try {
+    input.write('首行\x0f第二行\x1b[200~\r\n第三行\n第四行\x1b[201~');
+    await new Promise(setImmediate);
+    assert.deepEqual(sent, []);
+    assert.match(plain(painting), /❯ 首行│ 第二行│ 第三行│ 第四行/u);
+    input.write('\x1b[A\x1b[F!\r');
+    await new Promise(setImmediate);
+    assert.deepEqual(sent, ['首行\n第二行\n第三行!\n第四行']);
+  } finally {
+    input.end();
+    await terminal;
+  }
+});
+
+test('窗口收窄再放大时切换大厅布局，不丢输入或重进会话', async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  let painting = '';
+  const output = Object.assign(new Writable({ write(chunk, _enc, done) {
+    painting += chunk;
+    done();
+  } }), { columns: 120, rows: 32 });
+  const view = { home: true, module: 'lobby', mode: 'EXPLORE', count: 0 };
+  const terminal = driveTerminal({
+    snapshot: () => view,
+    listen: () => () => {},
+    submit: () => assert.fail('缩放不应提交输入'),
+    async shutdown() {},
+  }, { input, output });
+  try {
+    input.write('draft');
+    await new Promise(setImmediate);
+    assert.match(plain(painting), /❯ draft/u);
+    painting = '';
+    Object.assign(output, { columns: 78, rows: 49 });
+    output.emit('resize');
+    await new Promise(setImmediate);
+    assert.match(plain(painting), /██╔═══██[\s\S]*❯ draft/u);
+    painting = '';
+    Object.assign(output, { columns: 60, rows: 25 });
+    output.emit('resize');
+    await new Promise(setImmediate);
+    assert.match(plain(painting), /O R D O[\s\S]*❯ draft/u);
+    assert.doesNotMatch(plain(painting), /██╔═══██/u);
+    painting = '';
+    Object.assign(output, { columns: 120, rows: 32 });
+    output.emit('resize');
+    await new Promise(setImmediate);
+    assert.match(plain(painting), /██╔═══██[\s\S]*❯ draft/u);
+  } finally {
+    input.end();
+    await terminal;
+  }
+});
+
+test('滚轮可上下翻历史，拆包的鼠标事件不会污染输入或触发审批', async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  let painting = '';
+  const output = Object.assign(new Writable({ write(chunk, _enc, done) {
+    painting += chunk;
+    done();
+  } }), { columns: 80, rows: 16 });
+  let view = { module: 'os', body: Array.from({ length: 20 }, (_, i) => `HISTORY-${i + 1}`).join('\n') };
+  let listener;
+  const submitted = [];
+  const terminal = driveTerminal({
+    snapshot: () => view,
+    listen(next) { listener = next; return () => {}; },
+    async submit(value) { submitted.push(value); },
+    async shutdown() {},
+  }, { input, output });
+  const flush = () => new Promise(setImmediate);
+  try {
+    assert.match(painting, /\x1b\[\?1000h\x1b\[\?1006h/u);
+    assert.match(plain(painting), /HISTORY-20/u);
+    painting = '';
+    const draft = Buffer.from('中', 'utf8');
+    input.write(draft.subarray(0, 1));
+    input.write(Buffer.concat([draft.subarray(1), Buffer.from('\x1b[')]));
+    input.write('<64;30;');
+    input.write('8M草稿');
+    await flush();
+    assert.match(plain(painting), /HISTORY-9/u);
+    assert.match(plain(painting), /❯ 中草稿/u);
+    assert.doesNotMatch(plain(painting), /HISTORY-20|64;30;8M/u);
+    painting = '';
+    input.write('\x1b[<0;30;8M\x1b[<0;30;8m\x1b[<65;30;8M');
+    await flush();
+    assert.match(plain(painting), /HISTORY-20/u);
+    input.write('\r');
+    await flush();
+    assert.deepEqual(submitted, ['中草稿']);
+
+    view = { module: 'os', approval: true, body: view.body };
+    listener();
+    await flush();
+    input.write('\x1b[<65;30;8M\x1b[200~y\x1b[201~');
+    await flush();
+    assert.deepEqual(submitted, ['中草稿']);
+    input.write('n');
+    await flush();
+    assert.deepEqual(submitted, ['中草稿', 'n']);
+  } finally {
+    input.end();
+    await terminal;
+  }
+  assert.match(painting, /\x1b\[\?1006l\x1b\[\?1000l/u);
+});
+
+test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不重解协议', () => withWorkspace(async (workspace) => {
+  const original = await readFile(join(workspace, 'modules/os/state.md'), 'utf8');
+  await writeFile(join(workspace, 'global/incidents.json'), '[]');
+  await writeFile(join(workspace, 'global/focus.md'), '# 标题\n\n- 读调度器\n<!-- 注释 -->\n二\n三\n不显示');
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let connections = 0;
+  const reply = '**回复**\n\nCodex: 这行也是正文。\n\n系统：卫生提醒 INC-EXAMPLE · 这只是引用';
+  const presenter = await createPresenter(workspace, { async connect() {
+    connections++;
+    return { async send(_text, delta, options) {
+      if (options?.outputSchema) {
+        return JSON.stringify({ state: 'STATUS: 已完成调度追踪', memory: null, skills: [], hygiene: { incidents: [], sample: null } });
+      }
+      entered.resolve();
+      await release.promise;
+      const final = reply + '\n\n[[HYGIENE_FLAG: 反复手动重连且没有复查计划]]';
+      delta(final);
+      return final;
+    }, async close() {} };
+  } });
+  const phases = new Set();
+  presenter.listen(() => phases.add(presenter.snapshot().waiting?.phase));
+  const screen = (columns = 100) => terminalFrame(presenter.snapshot(), [], 0, Infinity, columns, 40).lines.map(plain).join('\n');
+  try {
+    assert.deepEqual(presenter.snapshot().focus, ['读调度器', '二', '三']);
+    await presenter.submit('进入xv6模块');
+    assert.equal(connections, 0);
+    assert.match(screen(), /MOUNTED · os \(操作系统\)\n┃ state    ORDO_M1_CONTEXT_OK\n┃ context  /u);
+    assert.doesNotMatch(screen(), /MODULES|直接提问/u);
+    const turn = presenter.submit('查调度器');
+    await entered.promise;
+    assert.equal(presenter.snapshot().waiting.phase, 'reasoning');
+    assert.match(screen(), /▌ 查调度器\n\n│ ◈  02\/03  os  ·  codex reasoning/u);
+    release.resolve();
+    await turn;
+    assert.ok(phases.has('mounting') && phases.has('checking'));
+    assert.deepEqual(presenter.snapshot().entries.map(({ type }) => type), ['user', 'agent', 'alert']);
+    assert.match(screen(), /│ Codex: 这行也是正文。[\s\S]*│ 系统：卫生提醒 INC-EXAMPLE[\s\S]*┃ ▲ HYGIENE FLAG/u);
+    assert.match(screen(), /▲ HYGIENE DIRTY \(1\)/u);
+    assert.doesNotMatch(screen(), /\[\[HYGIENE_FLAG|checking hygiene/u);
+    await presenter.submit('/close');
+    assert.match(screen(), /原文：[\s\S]*拟写：[\s\S]*\[y\] 写入  \[n\] 丢弃/u);
+    assert.equal(await readFile(join(workspace, 'modules/os/state.md'), 'utf8'), original);
+    await presenter.submit('n');
+    assert.match(screen(), /MODULES \(2\)[\s\S]*已丢弃归档草案/u);
+    await presenter.submit('/use ops');
+    assert.match(screen(), /ops · GATE[\s\S]*MOUNTED · ops [\s\S]*回执文件/u);
+  } finally {
+    release.resolve();
+    await presenter.shutdown();
+  }
+}));
+
+test('对话折行续接细轨，代码、列表和英文标识完整，翻阅时不跳回末尾', () => {
+  const body = '**加粗** 后面说明，先查 `kernel/swtch.S` 和 forkret()。\n\n' +
+    '1. 第一步先对齐调用栈，包括所有中间状态与寄存器。\n```asm\n    mv a0, a1\n```';
+  const rendered = renderText(body, 26);
+  assert.match(rendered.join(''), /38;2;96;165;250;48;2;30;41;59m kernel\/swtch\.S /);
+  const lines = rendered.map(plain);
+  assert.ok(lines.some((line) => line.includes('forkret()')));
+  assert.ok(lines.includes('▎ asm'));
+  assert.ok(lines.includes('▎     mv a0, a1'));
+  assert.ok(lines.some((line) => line.startsWith('   状态') || line.startsWith('   ')));
+  const view = { module: 'os', entries: [{ type: 'agent', text: body, elapsed: 4100 }] };
+  const screen = (data, scroll = 0, previousLength) =>
+    terminalFrame(data, [], 0, scroll, 31, 18, { now: 4100, previousLength });
+  assert.ok(screen(view).lines.map(plain).includes('│ '));
+  const long = { ...view, entries: [...view.entries, { type: 'agent', text: '早先的记录\n'.repeat(40) }] };
+  const before = screen(long, 25);
+  const after = screen({ ...long, entries: [...long.entries, { type: 'user', text: '最新的输入' }] }, before.offset, before.length);
+  assert.deepEqual(after.lines, before.lines);
+});
+
+test('标题与两列缩进建立层级，路径突出，表格和长网址不打断阅读', () => {
+  const body = [
+    '先说结论。',
+    '### 下一步读哪里',
+    '比较 kernel/proc.c、Makefile 和 v6.12，确认不需要重新看启动链。',
+    '**追 `D:\\Course Files\\proc.c` 的切换点**。',
+    '',
+    '#### 设计对照',
+    '| 问题 | 值得看的设计 | 资料 |',
+    '| --- | --- | --- |',
+    '| **谁有地址空间？** | Linux 线程可以共享地址空间 | [Linux 源码](https://github.com/torvalds/linux/blob/v6.12/kernel/fork.c#L100) |',
+    '| 调度谁？ | CPU 选的是线程 | [clone(2)](https://example.org/clone.2.html) |',
+  ].join('\n');
+  const rendered = renderText(body, 40);
+  const text = rendered.map(plain).join('\n');
+  assert.match(text, /结论。\n\n下一步读哪里\n  比较/u);
+  const firstSection = text.split('下一步读哪里\n')[1].split('设计对照')[0];
+  assert.ok(firstSection.split('\n').filter(Boolean).every((line) => line.startsWith('  ')));
+  assert.match(rendered.find((row) => plain(row) === '下一步读哪里'), /\x1b\[1;38;2;248;250;252m/u);
+  for (const filename of ['kernel/proc.c', 'Makefile']) assert.ok(rendered.join('').includes('38;2;96;165;250m' + filename));
+  assert.ok(rendered.join('').includes('38;2;96;165;250;48;2;30;41;59m D:\\Course Files\\proc.c '));
+  assert.match(text, /设计对照\n  · 谁有地址空间？\n    值得看的设计：Linux[\s\S]*资料：Linux 源码 ↗\n\n  · 调度谁？/u);
+  assert.match(text, /clone\(2\) ↗/u);
+  assert.doesNotMatch(text, /\|---|###|https:\/\/|\[Linux 源码\]|\x1b/u);
+});
+
+test('裁剪超长链接时不污染后续行的终端超链接状态', () => {
+  const [row] = renderText('[可点击的长标题](https://example.org/path?x=1&y=2)', 80);
+  assert.match(row, /\x1b\]8;;https:\/\/example\.org\/path\?x=1&y=2\x1b\\/u);
+  const cropped = windowOf(row, 8, 2);
+  assert.equal(widthOf(cropped), 8);
+  assert.match(cropped, /\x1b\]8;;\x1b\\\x1b\[0m$/u);
+});
