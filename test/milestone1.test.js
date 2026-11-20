@@ -23,13 +23,19 @@ test('动态发现模块，只用 state.md 首行作为进度', () => withWorksp
 
 test('单模块上下文只有全局规则、目标模块资料与指针', () => withWorkspace(async (workspace) => {
   const [ops, os] = await scanModules(workspace);
+  const operator = '测试规则：用中文回答。\n只在我明确要求时提供表格；完成后先核对实际入口。';
+  await writeFile(join(workspace, 'global', 'operator.md'), operator, 'utf8');
   const context = await assembleContext(workspace, os);
   for (const text of ['测试规则', '测试焦点', osStatus, '下一步：查验状态交接。', '测试记忆', 'skills/trace.md', privateResource]) {
     assert.ok(context.includes(text), text);
   }
   assert.doesNotMatch(context, /OPS_ONLY|SKILL_BODY|EVIDENCE_BODY|INCIDENT_BODY/);
-  assert.match(context, /默认不用 Markdown 表格.*除非用户明确要求表格/u);
+  const operatorBlock = '[全局工作提示词：operator.md]\n' + operator;
+  assert.ok(context.includes(operatorBlock));
+  assert.equal(context.split(operator).length, 2);
+  assert.doesNotMatch(context, /默认不用 Markdown 表格/u);
   const minimal = await assembleContext(workspace, ops);
+  assert.ok(minimal.includes(operatorBlock));
   assert.ok(minimal.includes('STATUS: OPS_ONLY'));
   assert.doesNotMatch(minimal, /测试记忆|ORDO_M1_CONTEXT_OK|trace\.md/);
   assert.match(minimal, /\[外部资料路径\]\n无/);

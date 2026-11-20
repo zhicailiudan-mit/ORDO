@@ -32,7 +32,7 @@ ordo/
 │   └── tui/                  # 终端界面、视觉与响应式布局
 └── workspace/
     ├── global/
-    │   ├── operator.md       # 全局身份、长期大方向 + 对所有 Agent 生效的具体行为铁律
+    │   ├── operator.md       # 全模块共用的工作提示词与操作者偏好
     │   ├── focus.md          # 当前阶段主线焦点与优先级（<= 20 行）
     │   ├── hygiene.md        # 活样本库：操作者的可见行为及正反例；初稿 <= 30 行
     │   └── incidents.json    # 未结案及已驳回台账（仅未结案条目计入 CLEAN/DIRTY）
@@ -72,7 +72,7 @@ ordo/
 
 ### 4.2 动态上下文挂载与隔离（数据面）
 挂载某模块时，Core 仅组装以下轻量化启动上下文交给 `adapters/codex.js`：
-1. `workspace/global/operator.md` + `workspace/global/focus.md` + `workspace/global/hygiene.md`
+1. `workspace/global/operator.md` 是通用工作提示词的唯一入口，随所有模块挂载；约定如何使用已有材料、按授权执行、核验交付和提议归档。Core 不再另写一份通用行为说明。另挂载当前焦点 `focus.md` 与卫生样本 `hygiene.md`；样本和机器协议各司其职。
 2. 目标模块的 `state.md` + `memory.md`（若存在）
 3. 目标模块 `skills/` 下的**文件名清单**与 `module.yaml` 声明的**外部资料路径索引**（具体源码/PDF/Skill 正文由 Codex 按需读取，Core 不全量塞入上下文）。
 - 切换模块或 `/close` 退出时，彻底释放当前会话上下文；跨模块借用材料须由用户显式指定。
