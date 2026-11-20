@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
@@ -409,10 +409,10 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
   const screen = (columns = 100) => terminalFrame(presenter.snapshot(), [], 0, Infinity, columns, 40).lines.map(plain).join('\n');
   try {
     assert.deepEqual(presenter.snapshot().focus, ['读调度器', '二', '三']);
-    await presenter.submit('进入xv6模块');
+    await presenter.submit('2');
     assert.equal(connections, 0);
-    assert.match(screen(), /MOUNTED · os \(操作系统\)\n┃ state    ORDO_M1_CONTEXT_OK\n┃ context  /u);
-    assert.doesNotMatch(screen(), /MODULES|直接提问/u);
+    assert.match(screen(), /▄█▄.*操作系统[\s\S]*MISSION · 当前断点[\s\S]*STATUS: ORDO_M1_CONTEXT_OK[\s\S]*QUICK START/u);
+    assert.doesNotMatch(screen(), /MODULES/u);
     const turn = presenter.submit('查调度器');
     await entered.promise;
     assert.equal(presenter.snapshot().waiting.phase, 'reasoning');
@@ -430,10 +430,124 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
     await presenter.submit('n');
     assert.match(screen(), /MODULES \(2\)[\s\S]*已丢弃归档草案/u);
     await presenter.submit('/use ops');
-    assert.match(screen(), /ops · GATE[\s\S]*MOUNTED · ops [\s\S]*回执文件/u);
+    assert.match(screen(), /ops · GATE[\s\S]*INCIDENT COCKPIT · 1 OPEN DEBT[\s\S]*回执文件/u);
   } finally {
     release.resolve();
     await presenter.shutdown();
+  }
+}));
+
+test('座舱以真实资料在 96 列做双栏、95 列竖排，ops 区分债务来源及真彩告警', () => withWorkspace(async (workspace) => {
+  const state = join(workspace, 'modules/os/state.md');
+  const then = Date.now() / 1000 - 2.25 * 86400;
+  await writeFile(state, 'STATUS: 读完调度入口\n\n## 断点\n- 下一步：核对 swtch.S\n已确认恢复点。\n第四行不展示\n');
+  await utimes(state, then, then);
+  await writeFile(join(workspace, 'modules/os/memory.md'), '# 记忆\n\n- 最早记录\n- 核对调用栈\n  和现场寄存器\n- 新的纠偏\n');
+  await writeFile(join(workspace, 'modules/os/evidence/trace.txt'), '回执');
+  await mkdir(join(workspace, 'modules/os/evidence/not-a-file'));
+  await writeFile(join(workspace, 'global/incidents.json'), JSON.stringify([
+    { id: 'INC-1', description: '反复绕过代理错误', source: 'auto' },
+    { id: 'INC-2', description: '补齐终端复查', source: 'manual' },
+    { id: 'INC-3', description: '已驳回内容', status: 'dismissed', dismissal: { reason: '误报' } },
+  ]));
+  await assert.rejects(createPresenter(workspace, { initialModule: 'xv6', ...offline }), /没有模块.*ops、os/);
+  const presenter = await createPresenter(workspace, { initialModule: 'os', ...offline });
+  const screen = (columns) => terminalFrame(presenter.snapshot(), [], 0, Infinity, columns, 46).lines.map(plain);
+  try {
+    assert.equal(presenter.snapshot().module, 'os');
+    const wide = screen(96);
+    assert.match(wide.join('\n'), /▄█▄.*操作系统[\s\S]*上次推进 2 天前[\s\S]*MISSION.*│ MOUNTED CONTEXT/);
+    assert.match(wide.join('\n'), /state\.md \(6 lines · 2d ago\)[\s\S]*memory\.md \(3 条\)/);
+    assert.match(wide.join('\n'), /新的纠偏[\s\S]*核对调用栈 和现场寄存器/);
+    assert.match(wide.join('\n'), /\[trace\][\s\S]*D:\\Kernel Labs\\xv6[\s\S]*■■□□  2 份回执/);
+    assert.doesNotMatch(wide.join('\n'), /最早记录|第四行不展示|MODULES/);
+    const separators = wide.filter((line) => line.includes('│')).map((line) => widthOf(line.split('│')[0]));
+    assert.ok(separators.length > 5 && separators.every((column) => column === 53));
+    const narrow = screen(95).join('\n');
+    assert.match(narrow, /MISSION[\s\S]*WATCHOUT[\s\S]*MOUNTED CONTEXT[\s\S]*ARSENAL & EVIDENCE[\s\S]*QUICK START/);
+    assert.doesNotMatch(narrow, /│/);
+    await presenter.submit('/use ops');
+    const ops = screen(96).join('\n');
+    assert.match(ops, /╱▲╲.*INCIDENT COCKPIT · 2 OPEN DEBT[\s\S]*INC-1 · auto[\s\S]*INC-2 · manual[\s\S]*GATE RULE[\s\S]*ops\/evidence\//);
+    assert.doesNotMatch(ops, /已驳回内容|MISSION|memory\.md/);
+    assert.match(terminalFrame(presenter.snapshot(), [], 0, Infinity, 96, 46).lines.join(''), /38;2;244;63;94m.*╱▲╲/);
+  } finally { await presenter.shutdown(); }
+}));
+
+test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/brief 不重置对话', () => withWorkspace(async (workspace) => {
+  const questions = [], edits = [];
+  const first = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let sockets = 0;
+  const options = { async connect() {
+    sockets++;
+    return { async send(text, delta) {
+      questions.push(text);
+      if (text.includes('检查新断点')) { first.resolve(); await release.promise; }
+      delta('回到现场。');
+      return '回到现场。';
+    }, async refreshContext() {}, async close() {} };
+  }, async edit(target) {
+    edits.push(target);
+    return { async detach() {} };
+  } };
+  const presenter = await createPresenter(workspace, { ...options, initialModule: 'os' });
+  try {
+    assert.equal(sockets, 0);
+    assert.equal(presenter.snapshot().quickStart, true);
+    await presenter.quickKey('2');
+    assert.equal(edits[0].path, join(workspace, 'modules/os/note.md'));
+    assert.equal(presenter.snapshot().quickStart, true);
+    assert.equal(questions.length, 0);
+    await writeFile(join(workspace, 'modules/os/state.md'), 'STATUS: 已推进\n- 下一步：检查新断点。\n');
+    const turn = presenter.quickKey('enter');
+    await first.promise;
+    const queued = presenter.submit('/brief');
+    assert.ok(queued);
+    release.resolve();
+    await turn;
+    await queued;
+    assert.match(questions[0], /state\.md.*检查新断点/);
+    assert.equal(presenter.snapshot().quickStart, false);
+    assert.deepEqual(presenter.snapshot().entries.map(({ type }) => type), ['user', 'agent', 'cockpit']);
+    await presenter.submit('1');
+    assert.equal(questions[1], '1');
+    assert.equal(sockets, 1);
+    await presenter.submit('/list');
+    await presenter.submit('@os 核对 swtch.S 的第二次调度');
+    assert.equal(questions[2], '核对 swtch.S 的第二次调度');
+    assert.equal(presenter.snapshot().entries[0].text, questions[2]);
+    await presenter.submit('/list');
+    await presenter.submit('2');
+    await presenter.quickKey('1');
+    assert.match(questions[3], /skills\/trace\.md/);
+    await presenter.submit('/use ops');
+    await presenter.quickKey('enter');
+    assert.match(questions[4], /LEGACY-1 · INCIDENT_BODY_NOT_IN_CONTEXT/);
+    await presenter.submit('/use os');
+    await presenter.submit('/use ops');
+    await presenter.quickKey('1');
+    assert.match(questions[5], /梳理本模块的学习起点/);
+    assert.equal(questions.length, 6);
+  } finally { release.resolve(); await presenter.shutdown(); }
+
+  const fromCli = await createPresenter(workspace, { ...options, initialModule: 'os' });
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  const output = Object.assign(new PassThrough(), { columns: 100, rows: 30 });
+  let wire = '';
+  output.on('data', (chunk) => { wire += chunk; });
+  const terminal = driveTerminal(fromCli, { input, output, firstQuestion: '/brief 这个字符串是什么意思？' });
+  try {
+    for (let i = 0; i < 100 && !fromCli.snapshot().entries.some(({ type }) => type === 'agent'); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(questions[6], '/brief 这个字符串是什么意思？');
+    assert.equal(questions.length, 7);
+    assert.match(plain(wire), /MISSION · 当前断点[\s\S]*▌ \/brief 这个字符串是什么意思/);
+    assert.doesNotMatch(plain(wire), /MODULES|lobby/);
+  } finally {
+    input.emit('keypress', '', { name: 'c', ctrl: true });
+    await terminal;
   }
 }));
 

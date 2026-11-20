@@ -1,55 +1,4 @@
-export function resolveIntent(_input, _modules) {
-  return null;
-}
-
-const fold = (text) => text.normalize('NFKC').toLowerCase();
-const wordChar = /[\p{Script=Latin}\p{Nd}_]/u;
-const navigation = /^(?:(?:请|麻烦|帮我|带我|让我|我们|我想|能不能|可以)\s*)*(?:进入|切换到|切换至|切到|转到|打开|进|去)\s*(.+)$/u;
-
-function navigationTarget(phrase, modules) {
-  for (const name of [phrase, phrase.replace(/\s*模块$/u, '')]) {
-    const matches = modules.filter(({ id, name: title, aliases }) =>
-      [id, title, ...aliases].some((label) => label && fold(label.trim()) === name));
-    if (matches.length) return matches;
-  }
-  return [];
-}
-
-function routeNavigation(input, modules, activeModule) {
-  const text = fold(input.trim());
-  const explicit = navigation.exec(text);
-  if (!explicit && activeModule) return;
-
-  const target = (explicit ? explicit[1].replace(/[。.!?]+$/u, '').replace(/(?:一下)?(?:可以吗|好吗|吧|吗|呢)?$/u, '') :
-    text.replace(/[。.!]+$/u, '')).trim();
-  let matches = navigationTarget(target, modules);
-  let question;
-  if (!matches.length && explicit) {
-    const combined = /^(.+?)[,;:。]\s*\S/u.exec(explicit[1]);
-    if (combined) {
-      matches = navigationTarget(combined[1].trim(), modules);
-      question = input;
-    }
-  }
-  if (matches.length > 1) return { type: 'notice', text: `「${target}」对应多个模块，请用 /use 选择。` };
-  if (matches.length === 1) return question === undefined
-    ? { type: 'mount', module: matches[0] }
-    : { type: 'mount', module: matches[0], text: question };
-}
-
-function mentions(text, alias) {
-  const key = fold(alias.trim());
-  if (!key) return false;
-  const left = wordChar.test(key[0]);
-  const right = wordChar.test(key.at(-1));
-  for (let i = text.indexOf(key); i !== -1; i = text.indexOf(key, i + 1)) {
-    // 汉字可直接贴着 xv6；拉丁别名不能是另一个英文标识的一部分。
-    if (left && wordChar.test(text[i - 1] ?? '')) continue;
-    if (right && wordChar.test(text[i + key.length] ?? '')) continue;
-    return true;
-  }
-  return false;
-}
+export const findModule = (modules, id) => modules.find((module) => module.id === id);
 
 function incidentCommand(text, activeModule) {
   if (/^\/incident\s+list$/.test(text)) return { type: 'incident', kind: 'list' };
@@ -79,25 +28,31 @@ export function routeInput(input, modules, activeModule) {
       return target ? { type: 'edit', target } : { type: 'notice', text: '用法：/edit <文件别名或路径>' };
     }
     if (command === '/use' && args.length === 1) {
-      const module = modules.find(({ id }) => id === args[0]);
+      const module = findModule(modules, args[0]);
       if (module) return { type: 'mount', module };
       return { type: 'notice', text: `没有模块「${args[0]}」。用 /list 查看可用模块。` };
+    }
+    if (command === '/brief' && !args.length) {
+      return activeModule ? { type: 'brief' } : { type: 'notice', text: '请先进入模块再用 /brief。' };
     }
     if (command === '/close' && !args.length) {
       return activeModule ? { type: 'close' } : { type: 'notice', text: '请先进入模块再用 /close。' };
     }
     if (command === '/incident') return incidentCommand(text, activeModule);
-    return { type: 'notice', text: '可用命令：/list、/use <模块>、/edit <文件>、/close、/incident、/quit。' };
+    return { type: 'notice', text: '可用命令：/list、/use <模块>、/edit <文件>、/brief、/close、/incident、/quit。' };
   }
-  const nav = routeNavigation(input, modules, activeModule);
-  if (nav) return nav;
   if (activeModule) return { type: 'message', text: input };
-
-  const normal = fold(text);
-  const matches = modules.filter(({ aliases }) => aliases.some((alias) => mentions(normal, alias)));
-  if (matches.length === 1) return { type: 'mount', module: matches[0], text: input };
-  if (matches.length > 1) {
-    return { type: 'notice', text: `别名命中多个模块：${matches.map(({ id }) => id).join('、')}。请用 /use 选择。` };
+  if (/^[0-9]+$/u.test(text)) {
+    const module = modules[Number(text) - 1];
+    return module ? { type: 'mount', module } :
+      { type: 'notice', text: '没有这个编号，请输入大厅列表显示的编号。' };
   }
-  return resolveIntent(input, modules) ?? { type: 'choose' };
+  if (text.startsWith('@')) {
+    const address = /^\s*@(\S+)\s+(\S[\s\S]*)$/u.exec(input);
+    if (!address) return { type: 'notice', text: '用法：@<模块 ID> <问题>。只进模块可输入编号。' };
+    const module = findModule(modules, address[1]);
+    return module ? { type: 'mount', module, text: address[2] } :
+      { type: 'notice', text: '没有模块「' + address[1] + '」。请使用大厅显示的模块 ID。' };
+  }
+  return { type: 'choose' };
 }

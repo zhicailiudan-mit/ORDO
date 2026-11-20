@@ -72,7 +72,7 @@ test('编辑窗口不阻塞对话；保存同步回执及同一模型会话；�
     assert.deepEqual(JSON.parse(payload), { ...fragment, modified: true });
     const screen = presenter.snapshot();
     assert.deepEqual(screen.focus, ['新的焦点']);
-    assert.equal(screen.receipt.status, '最新进度');
+    assert.equal(screen.cockpit.status, 'STATUS: 最新进度');
     assert.equal(screen.entries.filter(({ type }) => type === 'user').length, 2);
     frame = terminalFrame(screen, [], 0, 0, 100, 25).lines.join('\n');
     assert.match(frame, /选区 · swtch\.S:7–8/);

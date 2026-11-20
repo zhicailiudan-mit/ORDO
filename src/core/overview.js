@@ -21,11 +21,11 @@ export function incidentOverview(incidents, { audit = false } = {}) {
 export function overview(modules, incidents) {
   return [
     `已注册模块：${modules.length}`,
-    ...modules.map(({ id, name, status }) => `${id} · ${name}\n  ${status}`),
+    ...modules.map(({ id, name, status }, index) => `${index + 1}  ${id} · ${name}\n  ${status}`),
     '',
     incidentOverview(incidents),
     '',
-    '直接提问「讲讲xv6调度器」，也可以说「进入xv6模块」。',
+    '输入编号或 /use <模块 ID> 进入；用 @<模块 ID> <问题> 直接提问。',
     '/list 刷新 · /incident list 查看卫生台账 · /quit 退出。',
   ].join('\n');
 }

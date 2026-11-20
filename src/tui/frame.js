@@ -1,4 +1,6 @@
 import { hero } from './hero.js';
+import { quickStart, renderCockpit } from './cockpit.js';
+import { skillName } from './cockpit-data.js';
 import { attachmentLabel, editorFrame } from './editor.js';
 import { canvas, center, clean, clip, pad, spaces, widthOf } from './layout.js';
 import { renderText, textViewport } from './markdown.js';
@@ -54,7 +56,7 @@ function panels(view, width, dual) {
   const infoWidth = dual ? right : width;
   const modulesList = [heading(`MODULES (${modules.length})`)];
   modules.forEach(({ id, name, status }, i) => {
-    modulesList.push(panelLine(`${i === 0 ? '◆' : '◇'} ${id}  `, name, moduleWidth, p.primary),
+    modulesList.push(panelLine(`${i + 1}  ${id}  `, name, moduleWidth, p.primary),
       panelLine('  ', status, moduleWidth));
   });
   const info = [heading('CURRENT FOCUS'), ...(focus.length ? focus.flatMap((line) => dashboardItem(line, infoWidth, '·', p.meta)) :
@@ -101,20 +103,20 @@ function archive(text, width, offset) {
   });
 }
 
-function chat(view, width, offset, now) {
+function chat(view, width, offset, now, dual, onBrief) {
   if (view.approval) return [...archive(view.text ?? view.body, width, offset),
     ...(view.revising && view.waiting ? ['', activity(view, width, now)] : [])];
   const lines = [];
-  if (view.receipt) {
-    const { name, status: progress, context } = view.receipt;
-    lines.push(clip(ink(`MOUNTED · ${view.module} (${clean(name)})`, p.meta, weight), width),
-      textViewport(ink('┃ state    ' + clean(progress), p.meta), width, offset),
-      textViewport(ink('┃ context  ' + context.join(', '), p.meta), width, offset));
+  if (view.cockpit) {
+    const incidents = view.incidents ?? [];
+    lines.push(...renderCockpit(view.cockpit, { width, dual, incidents }));
+    if (view.quickStart) lines.push('', ...quickStart(view.cockpit, width, incidents));
   }
-  if (view.gate) lines.push('', ...tracked(view.gate, width, offset,
-    { mark: '┃', color: p.amber, textColor: p.muted }));
   for (const entry of view.entries ?? []) {
-    if (entry.type === 'agent') {
+    if (entry.type === 'cockpit') {
+      onBrief(lines.length + 1);
+      lines.push('', ...renderCockpit(entry.data, { width, dual, incidents: entry.incidents }));
+    } else if (entry.type === 'agent') {
       const elapsed = Number.isFinite(entry.elapsed) ? ` · ${elapsedTime(entry.elapsed)}` : '';
       lines.push('', clip(ink(`◈ ${view.module}`, p.ice, weight) +
         ink('  ·  ' + (modelName(entry.modelSettings) || 'codex') + elapsed, p.meta), width),
@@ -129,7 +131,7 @@ function chat(view, width, offset, now) {
       ...tracked(tip, width, offset, { mark: '┃', color: p.dirty, textColor: p.muted }));
     } else lines.push('', ...tracked(entry.text, width, offset, { mark: '│', color: p.rail, textColor: p.muted }));
   }
-  const note = view.note || (!view.receipt && !view.entries ? view.body : '');
+  const note = view.note || (!view.cockpit && !view.entries ? view.body : '');
   if (note) lines.push(...renderText(note, width, { markdown: false }).map((line) => textViewport(line, width, offset)));
   if (view.waiting) lines.push('', activity(view, width, now));
   return lines;
@@ -149,7 +151,8 @@ function activity(view, width, now) {
   return clip(lead + ink(time, p.activityDim) + (hint ? ink(`   ${hint}`, p.activityDim) : ''), width);
 }
 
-export function terminalFrame(view, input, caret, scroll, columns, rows, { now = performance.now(), horizontal = 0, previousLength } = {}) {
+export function terminalFrame(view, input, caret, scroll, columns, rows,
+  { now = performance.now(), horizontal = 0, previousLength, jumpBrief } = {}) {
   const { width, inset } = canvas(columns);
   const chrome = rows >= 8;
   const baseRows = chrome ? 6 : 1;
@@ -157,15 +160,17 @@ export function terminalFrame(view, input, caret, scroll, columns, rows, { now =
   const editor = editorFrame(view, input, caret, width, editorLimit);
   const room = Math.max(0, rows - baseRows - editor.lines.length);
   const artwork = !view.modelMenu && view.home && hero(width, room, view.count, (view.modules ?? []).length, now);
+  let latestBrief;
   let body = view.modelMenu ? modelPanel(view.modelMenu, width, room) :
-    artwork ? home(view, width, artwork.lines, columns >= 100 && room >= 15) : chat(view, width, horizontal, now);
+    artwork ? home(view, width, artwork.lines, columns >= 100 && room >= 15) :
+      chat(view, width, horizontal, now, columns >= 96, (index) => { latestBrief = index; });
   if (view.home && view.waiting) body.push(activity(view, width, now));
   if (view.home && !view.modelMenu && body.length < room) {
     const above = Math.floor((room - body.length) * 0.4);
     body = [...Array(above).fill(''), ...body];
   }
   const length = body.length;
-  const held = view.modelMenu ? 0 :
+  const held = view.modelMenu ? 0 : jumpBrief && latestBrief !== undefined ? length - room - latestBrief :
     scroll > 0 && Number.isFinite(scroll) && previousLength !== undefined ? scroll + length - previousLength : scroll;
   const offset = Math.max(0, Math.min(held, length - room));
   const visible = body.slice(Math.max(0, length - offset - room), length - offset);
@@ -173,12 +178,18 @@ export function terminalFrame(view, input, caret, scroll, columns, rows, { now =
   const lobbyHint = length > room ? ' · 滚轮翻阅' : '';
   const inputHint = 'Enter 发送 · Ctrl+O 换行 · /edit 文件 · /model 选模型 · ';
   const compactAttachment = !view.modelMenu && !view.approval && editorLimit === 1 && view.attachment;
+  const firstSkill = view.cockpit?.skills[0];
+  const quickOnScreen = visible.some((line) => line.includes('QUICK START')) &&
+    visible.some((line) => line.includes('打开随手笔记'));
   const shortcut = compactAttachment ? '已附 ' + attachmentLabel(compactAttachment) + ' · Esc 移除' :
     view.modelMenu ? '↑/↓ 移动 · Enter 确认 · Esc 返回' :
     view.reviewOther ? '输入修订要求 · Enter 生成新版 · Ctrl+O 换行 · Esc 返回预览' :
       view.revising ? 'Esc 中止修订 · 原草案保留' : view.approval ? '滚轮 / PgUp/PgDn 翻阅' :
-    inputHint + (view.home ? '/use 切换 · /incident 台账 · /quit 退出' + lobbyHint :
-      '/close 归档 · /list 大厅 · 滚轮翻阅 · Shift+←/→ 横移');
+    view.home ? '编号 / /use 进入 · @模块 问题 · /incident 台账 · /quit 退出' + lobbyHint :
+    view.quickStart && !view.attachment && quickOnScreen ? '/brief 重读 · /use 切换 · /list 大厅 · Ctrl+O 换行' :
+    view.quickStart && !view.attachment ? '空 Enter 续播 · 1 ' +
+      (firstSkill ? '[' + clean(skillName(firstSkill)).replace(/\n/gu, ' ') + ']' : '学习起点') + ' · 2 笔记 · /brief 简报' :
+    '/brief 简报 · /close 归档 · /list 大厅 · ' + inputHint + '滚轮翻阅 · Shift+←/→ 横移';
   const [top, bottom] = chrome ? [[rule(width), status(view, width), rule(width)],
     [rule(width), ...editor.lines, rule(width), center(clip(ink(shortcut, p.meta), width), width)]] :
     [[compactAttachment ? clip(quiet(shortcut), width) : status(view, width)], editor.lines];

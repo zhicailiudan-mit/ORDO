@@ -7,9 +7,9 @@ import { resolveEditTarget } from './edit-target.js';
 import { readHygiene } from './hygiene.js';
 import { changeIncidents, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
-import { routeInput } from './router.js';
+import { findModule, routeInput } from './router.js';
 
-export async function openLobby(workspace, { connect = openCodexSession, openEditor } = {}) {
+export async function openLobby(workspace, { connect = openCodexSession, openEditor, describeModule, initialModule } = {}) {
   let modules;
   let incidents;
   let module;
@@ -24,6 +24,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
   let onChange = () => {};
   let draft;
   let mounted, workspaceUpdate, reloadRequested = false, editWarning, revising = false;
+  let activeInput, briefVersion = 0;
 
   function snapshot() {
     const count = openIncidents(incidents).length;
@@ -41,7 +42,8 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
       home: !module,
       busy,
       approval: Boolean(draft),
-      mounted, workspaceUpdate, editWarning, revising,
+      mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
+      conversation: body, reply, notice, activeInput, briefVersion,
       stopped,
     };
   }
@@ -50,16 +52,34 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     [modules, incidents] = await readOverview(workspace);
   }
 
+  async function readMount(target) {
+    const next = await loadModuleContext(workspace, target);
+    const visible = { id: target.id, name: target.name, status: next.status, state: next.state, hasMemory: next.hasMemory };
+    return { ...next, visible: { ...visible, ...await describeModule?.(target, visible) } };
+  }
+
+  async function mount(target) {
+    const next = await readMount(target);
+    if (stopped) return;
+    await release();
+    if (stopped) return;
+    module = target;
+    mounted = next.visible;
+    dialogue = createDialogue({ directory: module.directory, context: next.context, connect });
+    body = moduleWelcome(module, next);
+    onChange();
+  }
+
   async function reloadEditedWorkspace() {
     const [nextModules, nextIncidents] = await readOverview(workspace);
     const current = module && nextModules.find(({ id }) => id === module.id);
     if (module && !current) throw new Error(`当前模块 ${module.id} 的 module.yaml 不可用。`);
-    const next = current && await loadModuleContext(workspace, current);
+    const next = current && await readMount(current);
     const focus = next ? next.focus : (await Promise.all([readFocus(workspace), readHygiene(workspace)]))[0];
     [modules, incidents] = [nextModules, nextIncidents];
     if (next) {
       module = current;
-      mounted = { name: current.name, status: next.status, hasMemory: next.hasMemory };
+      mounted = next.visible;
       dialogue.updateContext(next.context);
     } else body = overview(modules, incidents);
     workspaceUpdate = { modules, incidents, focus };
@@ -131,6 +151,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
 
   async function speak(input, attachment) {
     const current = dialogue;
+    activeInput = input;
     body += `\n\n你: ${input}`;
     busy = true;
     onChange();
@@ -158,9 +179,9 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
     onChange();
   }
 
-  async function act(input, attachment) {
+  async function act(input, attachment, asMessage) {
     if (draft && input.trim() !== '/quit') return decide(input);
-    const action = routeInput(input, modules, module);
+    const action = asMessage && module ? { type: 'message', text: input } : routeInput(input, modules, module);
     notice = '';
     switch (action.type) {
       case 'quit':
@@ -200,16 +221,14 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
         mounted = undefined;
         body = overview(modules, incidents);
         return;
+      case 'brief':
+        await reloadEditedWorkspace();
+        briefVersion++;
+        return;
       case 'mount':
         if (action.module.id !== module?.id) {
-          const next = await loadModuleContext(workspace, action.module);
+          await mount(action.module);
           if (stopped) return;
-          await release();
-          if (stopped) return;
-          module = action.module;
-          mounted = { name: module.name, status: next.status, hasMemory: next.hasMemory };
-          dialogue = createDialogue({ directory: module.directory, context: next.context, connect });
-          body = moduleWelcome(module, next);
         } else if (action.text === undefined) {
           notice = `已在 ${module.id} · ${module.name}，当前对话保留。`;
         }
@@ -230,7 +249,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
         return;
       case 'choose':
         body = overview(modules, incidents);
-        notice = '没有匹配的别名，请用 /use <模块> 选择。';
+        notice = '请先输入模块编号、/use <模块 ID>，或用 @<模块 ID> <问题> 直接提问。';
     }
   }
 
@@ -241,24 +260,29 @@ export async function openLobby(workspace, { connect = openCodexSession, openEdi
       while (reloadRequested && !stopped) {
         reloadRequested = false;
         try { await reloadEditedWorkspace(); } catch (error) {
-          editWarning = `编辑已保存，尚未刷新：${error.message}`;
+          editWarning = `未刷新工作区：${error.message}`;
         }
       }
       busy = revising = reloading = false;
+      activeInput = undefined;
       inFlight = undefined;
       onChange();
     });
     return inFlight;
   }
 
-  function submit(input, { attachment } = {}) {
+  function submit(input, { attachment, asMessage } = {}) {
     if (stopped || !input.trim()) return;
-    if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachment })) : undefined;
-    return run(() => act(input, attachment));
+    if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachment, asMessage })) : undefined;
+    return run(() => act(input, attachment, asMessage));
   }
 
   await refresh();
-  body = overview(modules, incidents);
+  if (initialModule !== undefined) {
+    const target = findModule(modules, initialModule);
+    if (!target) throw new Error(`没有模块「${initialModule}」。可用模块：${modules.map(({ id }) => id).join('、') || '无'}。`);
+    await mount(target);
+  } else body = overview(modules, incidents);
   return {
     snapshot,
     listen(listener) {

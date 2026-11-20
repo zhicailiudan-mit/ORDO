@@ -2,15 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/codex-session.js';
 import { openEditorWindow } from '../adapters/editor-window.js';
-import { openIncidents, readIncidents } from '../core/incidents.js';
+import { openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
-import { readOverview } from '../core/overview.js';
+import { openingPrompt, readCockpit } from './cockpit-data.js';
 import { createModelPicker } from './model-picker.js';
 
-const welcomeEnd = '\n\n直接提问；/close 归档 · /list 回大厅（不保存）。';
-const gateEnd = '\n用 /incident close <ID> <回执文件> 结案。\n\n';
 const agentStart = '\n\nCodex: ';
-const files = ['operator.md', 'focus.md', 'hygiene.md', 'state.md'];
 const brief = (source) => source.replace(/^\uFEFF/u, '').replace(/<!--[\s\S]*?-->/gu, '').split(/\r?\n/)
   .map((line) => line.trim()).filter((line) => line && !/^(?:#{1,6}(?:\s|$)|[-*_]{3,}$)/u.test(line))
   .map((line) => line.replace(/^(?:[-*+]\s+|\d+[.)]\s+)/u, '').trim()).filter(Boolean).slice(0, 3);
@@ -18,11 +15,9 @@ const brief = (source) => source.replace(/^\uFEFF/u, '').replace(/<!--[\s\S]*?--
 function unpack(view) {
   const [, module, mode, count] = /MODULE: (\S+) \| MODE: (\S+) \| HYGIENE: (?:CLEAN|DIRTY \((\d+)\))$/u
     .exec(view.header) ?? [];
-  const gate = !view.approval && mode === 'GATE' && view.body.startsWith('未闭环 Incident：')
-    ? view.body.indexOf(gateEnd) : -1;
   return { ...view, module, mode, count: Number(count ?? 0),
-    gate: gate < 0 ? '' : view.body.slice(0, gate) + gateEnd.trimEnd(),
-    text: gate < 0 ? view.body : view.body.slice(gate + gateEnd.length) };
+    text: view.approval ? view.body :
+      [view.conversation, view.reply && 'Codex: ' + view.reply, view.notice].filter(Boolean).join('\n\n') };
 }
 
 function takeAlerts(text, incidents) {
@@ -39,16 +34,16 @@ function takeAlerts(text, incidents) {
 }
 
 export async function createPresenter(workspace, { connect = openCodexSession, discover = readCodexModels,
-  edit = openEditorWindow } = {}) {
+  edit = openEditorWindow, initialModule } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
-  let core, pending, mounted, receipt, note = '', anchor = '', entries = [], notify = () => {};
-  let [focus, [modules, incidents]] = await Promise.all([readFocus(), readOverview(workspace)]);
+  let core, pending, mounted, note = '', anchor = '', entries = [], notify = () => {};
+  let asked = false, focus = await readFocus(), seenBrief = 0;
   let connected, defaults, preference;
-  let attachment, seenWorkspace, seenMount, editorNotice, disposed = false;
+  let attachment, seenWorkspace, editorNotice, disposed = false;
   const editors = new Set();
   const picker = createModelPicker(async () => {
     const result = connected?.models ? await connected.models() :
-      await discover(modules.find(({ id }) => id === mounted)?.directory ?? workspace);
+      await discover(read().modules.find(({ id }) => id === mounted)?.directory ?? workspace);
     defaults = result.settings;
     return result;
   }, () => notify(), (choice) => { preference = choice; });
@@ -128,50 +123,41 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     const view = read();
     if (view.workspaceUpdate && view.workspaceUpdate !== seenWorkspace) {
       seenWorkspace = view.workspaceUpdate;
-      ({ modules, incidents } = seenWorkspace);
       focus = brief(seenWorkspace.focus);
     }
     if (view.module !== mounted) {
       mounted = view.module;
       entries = [];
-      note = anchor = '';
+      note = '';
+      anchor = view.home ? '' : view.conversation;
+      asked = false;
       attachment = editorNotice = undefined;
-      if (!view.home) {
-        const end = view.text.indexOf(welcomeEnd);
-        if (end >= 0) {
-          anchor = view.text.slice(0, end + welcomeEnd.length);
-        }
-      }
     }
-    if (seenMount !== view.mounted) {
-      seenMount = view.mounted;
-      receipt = seenMount && { name: seenMount.name, status: seenMount.status.replace(/^STATUS:[ \t]*/u, ''),
-        context: [...files, ...(seenMount.hasMemory ? ['memory.md'] : []), 'skills/索引', '资料路径'] };
+    if (seenBrief !== view.briefVersion) {
+      seenBrief = view.briefVersion;
+      if (view.mounted) entries.push({ type: 'cockpit', data: view.mounted, incidents: openIncidents(view.incidentRecords) });
     }
-    if (pending && view.busy && anchor && !pending.prefix) {
-      const suffix = '\n\n你: ' + pending.input;
-      if (view.text.startsWith(anchor) && view.text.endsWith(suffix)) pending.prefix = view.text;
+    if (pending && view.activeInput !== undefined && !pending.prefix) {
+      asked = true;
+      pending.message = view.activeInput;
+      pending.prefix = view.conversation;
     }
     notify();
   }
 
-  core = await openLobby(workspace, { connect: observedConnection, openEditor });
+  core = await openLobby(workspace, { connect: observedConnection, openEditor, describeModule: readCockpit, initialModule });
   const dispose = core.listen(sync);
   sync();
 
   async function settle(turn) {
     const view = read();
-    const oldIds = new Set(incidents.map(({ id }) => id));
     if (view.home && (turn.input.trim() === '/list' || !turn.home)) {
-      await Promise.all([readOverview(workspace).then((data) => { [modules, incidents] = data; }, () => {}),
-        readFocus().then((lines) => { focus = lines; })]);
-    } else if (view.count !== turn.count || /^\/incident\s/u.test(turn.input.trim())) {
-      await readIncidents(workspace).then((next) => { incidents = next; }, () => {});
+      focus = await readFocus();
     }
     if (turn.prefix && view.text.startsWith(turn.prefix)) {
       if (attachment === turn.attachment) attachment = undefined;
-      const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length), incidents.filter(({ id }) => !oldIds.has(id)));
-      entries.push({ type: 'user', text: turn.input, attachment: turn.attachment?.data });
+      const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length), view.incidentRecords.filter(({ id }) => !turn.oldIds.has(id)));
+      entries.push({ type: 'user', text: turn.message, attachment: turn.attachment?.data });
       if (tail.startsWith(agentStart)) {
         const body = tail.slice(agentStart.length);
         const extra = turn.reply && body.startsWith(turn.reply) ? body.slice(turn.reply.length) : '';
@@ -188,22 +174,56 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
         anchor = view.text;
         note = '';
       }
-    } else if (view.home && !view.stopped) {
-      // The Core's lobby body ends in a fixed help line followed by its notice.
-      const footer = '/list 刷新 · /incident list 查看卫生台账 · /quit 退出。';
-      const split = view.text.indexOf(footer);
-      note = split < 0 ? view.text : view.text.slice(split + footer.length).trim();
-    }
+    } else if (view.home && !view.stopped) note = view.notice;
     pending = undefined;
     notify();
+  }
+
+  function submit(input, { first = false, quick } = {}) {
+    if (picker.menu || disposed) return;
+    const view = read();
+    if (pending) {
+      if (!first && input.trim() === '/brief' && pending.prefix && view.mounted && !view.approval && !pending.brief) {
+        pending.brief = true;
+        return pending.done.then(() => {
+          if (read().module === view.module) return submit('/brief');
+        });
+      }
+      return;
+    }
+    if (quick !== undefined && (asked || !view.mounted || view.approval || attachment)) return;
+    if (!input.trim() && quick === undefined) return;
+    if (!first && !view.approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
+    if (quick === '2') input = '/edit note';
+    const opening = quick === 'enter' || quick === '1';
+    const phase = (view.approval ? /^other\s+\S/u.test(input.trim()) : opening || first ||
+      (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close(?:\s|$))/u.test(input))
+      ? 'mounting' : undefined;
+    const turn = { input, home: view.home, oldIds: new Set(view.incidentRecords.map(({ id }) => id)),
+      phase, at: performance.now(), attachment };
+    pending = turn;
+    note = '';
+    notify();
+    async function dispatch() {
+      if (opening) {
+        await core.reloadAfterEdit();
+        const latest = read();
+        if (disposed || latest.editWarning) return;
+        input = openingPrompt(latest.mounted, openIncidents(latest.incidentRecords), quick);
+      }
+      return core.submit(input, { attachment: turn.attachment, asMessage: first || opening });
+    }
+    turn.done = dispatch().then(() => settle(turn));
+    return turn.done;
   }
 
   return {
     snapshot() {
       const view = read();
-      const live = pending?.prefix ? [{ type: 'user', text: pending.input, attachment: pending.attachment?.data },
+      const live = pending?.prefix ? [{ type: 'user', text: pending.message, attachment: pending.attachment?.data },
         ...(pending.reply ? [{ type: 'agent', text: pending.reply, elapsed: pending.elapsed, modelSettings: pending.modelSettings }] : [])] : [];
-      return { ...view, modules, incidents: openIncidents(incidents), focus, receipt,
+      return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
+        quickStart: Boolean(view.mounted && !asked && !view.approval),
         note: [note, editorNotice, view.editWarning].filter(Boolean).join('\n'), attachment: attachment?.data,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,
@@ -215,21 +235,9 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       notify = listener;
       return () => { notify = () => {}; };
     },
-    submit(input) {
-      if (pending || picker.menu || !input.trim()) return;
-      const { home, count, approval } = read();
-      if (!approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
-      const phase = (approval ? /^other\s+\S/u.test(input.trim()) :
-        !input.trimStart().startsWith('/') || /^\s*\/(?:use|close)(?:\s|$)/u.test(input))
-        ? 'mounting' : undefined;
-      const turn = { input, home, count, phase, at: performance.now(), attachment };
-      pending = turn;
-      note = '';
-      const work = core.submit(input, { attachment });
-      if (!work) { pending = undefined; return; }
-      notify();
-      return work.then(() => settle(turn));
-    },
+    submit,
+    sendFirst: (input) => submit(input, { first: true }),
+    quickKey: (key) => submit('', { quick: key }),
     removeAttachment() { attachment = undefined; notify(); },
     modelKey: (name) => picker.key(name),
     interrupt() {

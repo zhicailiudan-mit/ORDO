@@ -4,54 +4,45 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { openLobby } from '../src/core/lobby.js';
 import { routeInput } from '../src/core/router.js';
+import { parseTuiArgs } from '../src/tui/cli.js';
 import { terminalFrame } from '../src/tui/terminal.js';
 import { plain, widthOf } from '../src/tui/layout.js';
 import { withWorkspace } from './workspace-fixture.js';
 
-test('L0 优先；L1 原样转交输入；未命中或别名冲突时请用户选择', () => {
-  const os = { id: 'os', aliases: ['xv6', 'os', '系统', '/quit'] };
-  const ops = { id: 'ops', aliases: ['系统', 'ops'] };
-  const modules = [os, ops];
+test('CLI 无参数进入大厅；显式模块及带空格的首问保留参数边界', () => {
+  assert.deepEqual(parseTuiArgs([]), { initialModule: undefined, firstQuestion: undefined });
+  assert.deepEqual(parseTuiArgs(['os']), { initialModule: 'os', firstQuestion: undefined });
+  assert.deepEqual(parseTuiArgs(['os', '  核对 swtch.S\n第二次调度。']),
+    { initialModule: 'os', firstQuestion: '  核对 swtch.S\n第二次调度。' });
+  assert.throws(() => parseTuiArgs(['os', '']), /用法/);
+  assert.throws(() => parseTuiArgs(['os', 'a', 'b']), /用法/);
+});
+
+test('大厅按同一份模块顺序编号；显式 ID 与 @module 是唯一文字直达入口', () => {
+  const os = { id: 'os', aliases: ['xv6', '系统', '/quit'] };
+  const ops = { id: 'ops', aliases: ['系统'] };
+  const modules = [ops, os];
   assert.deepEqual(routeInput('/quit', modules), { type: 'quit' });
   assert.deepEqual(routeInput('/use ops', modules), { type: 'mount', module: ops });
-  const text = '  XV6：讲讲调度器  ';
-  assert.deepEqual(routeInput(text, modules), { type: 'mount', module: os, text });
-  assert.equal(routeInput('xv6pro', modules).type, 'choose');
-  assert.match(routeInput('系统 怎么开始', modules).text, /多个模块.*\/use/);
-  assert.equal(routeInput('/close', modules, os).type, 'close');
-  assert.equal(routeInput('/incident add 示例', modules, os).type, 'incident');
-  assert.deepEqual(routeInput('ops 如何排障', modules, os), { type: 'message', text: 'ops 如何排障' });
-});
-
-test('大厅识别句中中英别名，不误匹配更长的英文标识', () => {
-  const os = { id: 'os', aliases: ['xv6', 'os', '操作系统'] };
-  const ops = { id: 'ops', aliases: ['排障'] };
-  const modules = [os, ops];
-  for (const text of ['讲讲xv6调度器', '继续讲xv6', '继续聊操作系统吧', '  讲讲ＸＶ６调度器  ',
-    'Can we discuss xv6?', '对比xv6pro和xv6']) {
-    assert.deepEqual(routeInput(text, modules), { type: 'mount', module: os, text });
-  }
-  for (const text of ['xv6pro', 'prexv6', 'pro_xv6版', 'cosmic', '先讲xv63']) {
+  assert.deepEqual(routeInput('2', modules), { type: 'mount', module: os });
+  assert.deepEqual(routeInput('1', modules), { type: 'mount', module: ops });
+  assert.match(routeInput('3', modules).text, /编号/);
+  assert.match(routeInput('/use xv6', modules).text, /没有模块/);
+  assert.match(routeInput('@xv6 怎么办', modules).text, /没有模块/);
+  assert.match(routeInput('@os', modules).text, /用法/);
+  const addressed = '  @os  核对 swtch.S\n再核对第二次调度  ';
+  assert.deepEqual(routeInput(addressed, modules), { type: 'mount', module: os, text: '核对 swtch.S\n再核对第二次调度  ' });
+  for (const text of ['进入xv6模块', '讲讲xv6调度器', 'os', '继续聊操作系统吧']) {
     assert.equal(routeInput(text, modules).type, 'choose', text);
+    assert.deepEqual(routeInput(text, modules, ops), { type: 'message', text });
   }
-  assert.match(routeInput('讲讲xv6的排障思路', modules).text, /多个模块.*\/use/);
-});
-
-test('口语导航只切换；带具体问题的输入原样交接，模块内普通提及不越界', () => {
-  const os = { id: 'os', name: '操作系统学习', aliases: ['xv6', '操作系统'] };
-  const ops = { id: 'ops', name: '工程卫生', aliases: ['排障'] };
-  const modules = [os, ops];
-  for (const text of ['进入xv6模块', '帮我打开 ＸＶ６ 模块吧。', '我想切到操作系统学习', 'xv6', 'xv6模块']) {
-    assert.deepEqual(routeInput(text, modules), { type: 'mount', module: os });
+  for (const text of ['1', '2', '@os 怎么办']) {
+    assert.deepEqual(routeInput(text, modules, ops), { type: 'message', text });
   }
-  assert.deepEqual(routeInput('请进工程卫生模块', modules, os), { type: 'mount', module: ops });
-  for (const text of ['讲讲xv6调度器', '进入xv6模块后有哪些可用资料？', '切到xv6模块，讲讲调度器']) {
-    assert.deepEqual(routeInput(text, modules), { type: 'mount', module: os, text });
-  }
-  const combined = '进入xv6模块，讲讲调度器';
-  assert.deepEqual(routeInput(combined, modules, ops), { type: 'mount', module: os, text: combined });
-  assert.deepEqual(routeInput('xv6', modules, ops), { type: 'message', text: 'xv6' });
-  assert.deepEqual(routeInput('排障过程怎么做？', modules, os), { type: 'message', text: '排障过程怎么做？' });
+  assert.equal(routeInput('/close', modules, os).type, 'close');
+  assert.equal(routeInput('/brief', modules, os).type, 'brief');
+  assert.equal(routeInput('/brief', modules).type, 'notice');
+  assert.equal(routeInput('/incident add 示例', modules, os).type, 'incident');
 });
 
 test('导航当场显示最新保存进度和下一步，第一次实际提问才连接 Codex', () => withWorkspace(async (workspace) => {
@@ -65,7 +56,7 @@ test('导航当场显示最新保存进度和下一步，第一次实际提问�
     };
   } });
   await writeFile(join(workspace, 'modules', 'os', 'state.md'), 'STATUS: 已读完调度入口\r\n- 下一步：跟踪 scheduler 调用链。\r\n');
-  await lobby.submit('进入xv6模块');
+  await lobby.submit('2');
   assert.equal(connections.length, 0);
   assert.match(lobby.snapshot().header, /MODULE: os/);
   const welcome = lobby.snapshot().body;
@@ -77,7 +68,7 @@ test('导航当场显示最新保存进度和下一步，第一次实际提问�
   assert.ok(connections[0].includes('STATUS: 已读完调度入口'));
   assert.ok(connections[0].includes('下一步：跟踪 scheduler 调用链。'));
   assert.match(connections[0], /测试规则：用中文回答[\s\S]*hygiene\.md[\s\S]*测试记忆/);
-  await lobby.submit('打开xv6模块');
+  await lobby.submit('/use os');
   assert.equal(connections.length, 1);
   assert.equal(questions.length, 1);
   assert.match(lobby.snapshot().body, /本轮回答。/);
@@ -92,7 +83,7 @@ test('大厅 /list 重读 STATUS 与卫生索引，无匹配输入不连接 Code
   assert.match(initial.body, /已注册模块：2[\s\S]*STATUS: OPS_ONLY[\s\S]*STATUS: ORDO_M1_CONTEXT_OK/);
   assert.match(initial.body, /INCIDENT_BODY_NOT_IN_CONTEXT/);
   await lobby.submit('我们接下来做什么？');
-  assert.match(lobby.snapshot().body, /没有匹配的别名/);
+  assert.match(lobby.snapshot().body, /请先输入模块编号/);
   await writeFile(join(workspace, 'modules', 'os', 'state.md'), 'STATUS: 刷新后显示这一行\n');
   await writeFile(join(workspace, 'global', 'incidents.json'), '[]\n');
   await lobby.submit('/list');
@@ -102,7 +93,7 @@ test('大厅 /list 重读 STATUS 与卫生索引，无匹配输入不连接 Code
   await lobby.shutdown();
 }, 'ordo-m2-'));
 
-test('别名进入、同模块多轮、切换与回大厅均保持会话边界并且零写回', () => withWorkspace(async (workspace) => {
+test('直达提问、同模块多轮、切换与回大厅均保持会话边界并且零写回', () => withWorkspace(async (workspace) => {
   const sessions = [];
   const lobby = await openLobby(workspace, {
     connect: async ({ directory, context }) => {
@@ -124,8 +115,8 @@ test('别名进入、同模块多轮、切换与回大厅均保持会话边界�
   const incidentsPath = join(workspace, 'global', 'incidents.json');
   const oldState = await readFile(statePath, 'utf8');
   const oldIncidents = await readFile(incidentsPath, 'utf8');
-  const first = '  讲讲xv6调度器  ';
-  await lobby.submit(first);
+  const first = '讲讲xv6调度器  ';
+  await lobby.submit('@os ' + first);
   assert.match(lobby.snapshot().header, /MODULE: os/);
   assert.match(lobby.snapshot().body, /Codex: 已收到这轮输入。/);
   assert.doesNotMatch(lobby.snapshot().body, /测试规则：用中文/);
@@ -159,7 +150,7 @@ test('连接期间退出，迟到的 Codex 会话也会释放', () => withWorksp
     opening.resolve();
     return pending.promise;
   } });
-  const turn = lobby.submit('xv6 连接后不应继续对话');
+  const turn = lobby.submit('@os 连接后不应继续对话');
   await opening.promise;
   const stop = lobby.shutdown();
   pending.resolve({ send: () => assert.fail('退出后不应发送输入'), close: () => { closed = true; } });

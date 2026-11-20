@@ -5,7 +5,7 @@ import { canvas, clean, segments } from './layout.js';
 import { activityMs, breathMs } from './theme.js';
 export { terminalFrame } from './frame.js';
 
-export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout } = {}) {
+export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion } = {}) {
   const wait = Promise.withResolvers();
   const originalRaw = Boolean(input.isRaw);
   let buffer = [];
@@ -17,6 +17,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let showingApproval = false;
   let reviewOther = false;
   let showingModule;
+  let showingBrief = 0;
   let closed = false;
   let pending;
   let animation;
@@ -39,7 +40,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     }
     if (view.module !== showingModule) {
       showingModule = view.module;
-      scroll = view.home ? Infinity : 0;
+      scroll = view.home || view.quickStart ? Infinity : 0;
       horizontal = 0;
       preserveTop = false;
     }
@@ -47,8 +48,11 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     const columns = output.columns || 80;
     const sameSize = previous?.columns === columns && previous?.rows === rows;
     const frame = terminalFrame({ ...view, reviewOther }, buffer, caret, scroll, columns, rows,
-      { horizontal, previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
-    const interval = view.waiting ? activityMs : frame.animatedHero ? breathMs : undefined;
+      { horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
+        previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
+    showingBrief = view.briefVersion ?? 0;
+    const interval = view.waiting ? activityMs : frame.animatedHero ? breathMs :
+      view.cockpit && !view.modelMenu && !view.approval ? 60_000 : undefined;
     if (interval !== cadence) {
       clearInterval(animation);
       cadence = interval;
@@ -84,6 +88,20 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     redraw();
   }
 
+  function afterSubmit(turn) {
+    if (!turn) return;
+    reviewOther = false;
+    buffer = [];
+    caret = 0;
+    const view = lobby.snapshot();
+    if (!view.modelMenu) {
+      scroll = 0;
+      horizontal = 0;
+      preserveTop = false;
+    }
+    void turn.then(redraw);
+  }
+
   function keypress(text, key = {}) {
     const name = key.name;
     if (name === 'paste-start' || name === 'paste-end') {
@@ -117,27 +135,21 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
         if (text === 'y' || text === 'n') void lobby.submit(text)?.then(redraw);
         if (text === 'o') reviewOther = true;
       }
+    } else if (view.quickStart && !view.busy && !view.attachment && !paste && !buffer.length &&
+      !key.ctrl && !key.meta && !key.shift && (text === '1' || text === '2')) {
+      afterSubmit(lobby.quickKey?.(text));
     } else if (paste && enter) {
       if (!pasteCR || key.sequence !== '\n') insert('\n');
       pasteCR = key.sequence === '\r';
     } else if ((enter && (key.shift || key.sequence === '\n')) || (key.ctrl && (name === 'o' || name === 'j')) ||
       key.sequence === '\x1b[13;2u') insert('\n');
     else if (enter) {
-      if (view.busy) return;
       const message = buffer.join('');
+      if (view.busy && (reviewOther || message.trim() !== '/brief')) return;
       if (reviewOther && !message.trim()) return;
-      const turn = lobby.submit(reviewOther ? 'other ' + message : message);
-      if (turn) {
-        reviewOther = false;
-        buffer = [];
-        caret = 0;
-        if (!lobby.snapshot().modelMenu) {
-          scroll = 0;
-          horizontal = 0;
-          preserveTop = false;
-        }
-        void turn.then(redraw);
-      }
+      const turn = view.quickStart && !view.attachment && !buffer.length ? lobby.quickKey?.('enter') :
+        lobby.submit(reviewOther ? 'other ' + message : message);
+      afterSubmit(turn);
     } else if (name === 'left') caret = Math.max(0, caret - 1);
     else if (name === 'right') caret = Math.min(buffer.length, caret + 1);
     else if (['up', 'down', 'home', 'end'].includes(name)) {
@@ -162,6 +174,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     input.resume();
     output.write('\x1b[?1049h\x1b[?2004h' + mouseOn + '\x1b[2J');
     paint();
+    if (firstQuestion !== undefined) afterSubmit(lobby.sendFirst(firstQuestion));
     await wait.promise;
   } finally {
     closed = true;
