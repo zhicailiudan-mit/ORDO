@@ -97,7 +97,8 @@ export function clip(text, width) {
 export function canvas(columns) {
   // Reserve the rightmost physical column to prevent VT autowrap bleed.
   const available = Math.max(1, columns - 1);
-  const margin = available >= 48 ? 1 : 0;
+  const compact = columns <= 56;
+  const margin = compact ? 0 : 1;
   const width = Math.min(104, Math.max(1, available - margin * 2));
-  return { width, inset: Math.floor((available - width) / 2) };
+  return { width, inset: Math.floor((available - width) / 2), compact };
 }

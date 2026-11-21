@@ -48,7 +48,8 @@ export const breathMs = 2000;
 export const divider = '─';
 export const faultDivider = '╌';
 
-export function badge(count, short = false) {
+export function badge(count, short = false, compact = false) {
+  if (compact) return count ? ink(`DIRTY (${count})`, palette.dirty, { bold: true }) : ink('CLEAN', palette.clean);
   if (count) {
     return ink(`▪ ${short ? '' : 'HYGIENE '}DIRTY (${count})`, palette.dirty, { bold: true });
   }

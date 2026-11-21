@@ -120,18 +120,18 @@ test('Windows 窄栏 VT 屏幕一行换三行再缩回，正式答复、输入�
   const redraw = async (time) => { now = time; update(); await new Promise(setImmediate); return snapshot.join('\n'); };
   try {
     assert.doesNotMatch(snapshot.join('\n'), /前一条/);
-    assert.match(await redraw(2000), /│ 前一条/);
+    assert.match(await redraw(2000), /\| 前一条/);
     await redraw(12_000);
-    const lines = snapshot.slice(snapshot.findIndex((row) => row.startsWith('│ 这是一句较长')));
+    const lines = snapshot.slice(snapshot.findIndex((row) => row.startsWith('| 这是一句较长')));
     assert.equal(lines.slice(0, 3).map((row) => row.slice(2)).join(''), quote);
     assert.doesNotMatch(await redraw(22_000), /前一条|上一帧|的末行/);
-    assert.match(snapshot.join('\n'), /│ 后一条/);
+    assert.match(snapshot.join('\n'), /\| 后一条/);
     output.columns = 24;
     output.emit('resize');
     await new Promise(setImmediate);
     assert.doesNotMatch(snapshot.join('\n'), /后一条/);
     view = { ...view, busy: false, waiting: undefined, entries: [...view.entries, { type: 'agent', text: '正式答复' }] };
     assert.doesNotMatch(await redraw(22_100), /上一帧|后一条|Esc 中止/);
-    assert.match(snapshot.join('\n'), /Codex\n正式答复[\s\S]*› /u);
+    assert.match(snapshot.join('\n'), /Codex\n正式答复[\s\S]*> /u);
   } finally { input.end(); await running; }
 });

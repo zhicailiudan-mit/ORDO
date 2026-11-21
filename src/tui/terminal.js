@@ -63,6 +63,10 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     const rows = Math.max(2, output.rows || 24);
     const columns = output.columns || 80;
     const sameSize = previous?.columns === columns && previous?.rows === rows;
+    if (!sameSize && view.home) {
+      scroll = Infinity;
+      preserveTop = false;
+    }
     const now = performance.now();
     const { item, nextAt } = rotateQuote(view, now);
     if (nextAt !== quoteAt) {

@@ -45,27 +45,27 @@ function fold(text, width, color, formatting, first = '', hanging = '', bold = f
   return lines;
 }
 
-function codeHeader(info, width, section) {
+function codeHeader(info, width, section, rule) {
   const label = info || 'code';
   const room = Math.max(0, width - widthOf(section));
-  const prefix = ink('─ ', p.rule) + ink(label, p.graphite);
+  const prefix = ink(rule + ' ', p.rule) + ink(label, p.graphite);
   const tail = room - widthOf(prefix) - 1;
-  return clip(section + prefix + (tail > 0 ? ' ' + ink(divider.repeat(tail), p.rule) : ''), width);
+  return clip(section + prefix + (tail > 0 ? ' ' + ink(rule.repeat(tail), p.rule) : ''), width);
 }
 
-function codeFooter(width, section) {
+function codeFooter(width, section, rule) {
   const room = Math.max(1, width - widthOf(section));
-  return section + ink(divider.repeat(room), p.rule);
+  return section + ink(rule.repeat(room), p.rule);
 }
 
-function literal(line, width, section, highlight, color) {
-  const rail = section + ink('│ ', p.rule);
+function literal(line, width, section, highlight, color, compact) {
+  const rail = section + ink(compact ? '| ' : '│ ', p.rule);
   const room = width - widthOf(rail);
   const styled = highlight?.(line);
   if (widthOf(line) <= room) return [rail + (styled?.draw ?? ink(line, color))];
   const gutter = widthOf(styled?.gutter ?? '') <= room - 6 ? styled?.gutter ?? '' : '';
   const gutterWidth = widthOf(gutter);
-  const marker = room - gutterWidth >= 8 ? '↳ ' : '';
+  const marker = room - gutterWidth >= 8 ? (compact ? '> ' : '↳ ') : '';
   const align = room >= 40 ? gutterWidth : 0;
   const continuation = rail + spaces(align) + ink(marker, p.dim);
   const first = room - gutterWidth;
@@ -78,7 +78,9 @@ function literal(line, width, section, highlight, color) {
   });
 }
 
-export function renderText(value, width, { color = p.silver, markdown = true } = {}) {
+export function renderText(value, width, { color = p.silver, markdown = true, compact = false } = {}) {
+  const rule = compact ? '-' : divider;
+  const bullet = compact ? '-' : '·';
   let open;
   let section = '';
   const rows = [];
@@ -89,15 +91,15 @@ export function renderText(value, width, { color = p.silver, markdown = true } =
     const marker = markdown && fence.exec(line);
     if (open) {
       if (marker && marker[1][0] === open.fence[0] && marker[1].length >= open.fence.length && !marker[2].trim()) {
-        rows.push(codeFooter(width, section));
+        rows.push(codeFooter(width, section, rule));
         open = undefined;
-      } else rows.push(...literal(line, width, section, open.highlight, color));
+      } else rows.push(...literal(line, width, section, open.highlight, color, compact));
       continue;
     }
     if (marker) {
       const info = marker[2].trim();
       open = { fence: marker[1], highlight: codeHighlighter(info, color) };
-      rows.push(codeHeader(info, width, section));
+      rows.push(codeHeader(info, width, section, rule));
       continue;
     }
     if (markdown && !line.trim()) {
@@ -126,7 +128,7 @@ export function renderText(value, width, { color = p.silver, markdown = true } =
           const [term, ...values] = tableCells(lines[++i]);
           if (!first) breakBetween();
           first = false;
-          const label = section + ink('· ', p.dim);
+          const label = section + ink(bullet + ' ', p.dim);
           rows.push(...fold(term || headers[0] || '条目', width, color, true, label, section + '  ', true));
           const indent = section + '  ';
           values.forEach((text, n) => {
@@ -141,7 +143,7 @@ export function renderText(value, width, { color = p.silver, markdown = true } =
     if (list) {
       const ordered = /^\d/u.test(list[2]);
       const indent = section + spaces(Math.min(list[1].length, Math.floor(width / 4)));
-      const lead = indent + ink(ordered ? list[2] : '·', ordered ? p.brass : p.graphite) + ' ';
+      const lead = indent + ink(ordered ? list[2] : bullet, ordered ? p.brass : p.graphite) + ' ';
       rows.push(...fold(list[3], width, color, markdown, lead, spaces(widthOf(lead))));
     } else {
       const indent = /^ */u.exec(line)[0];
@@ -155,7 +157,7 @@ export function renderText(value, width, { color = p.silver, markdown = true } =
 export function textViewport(row, width, offset) {
   const size = widthOf(row);
   if (size <= width || width < 4) return clip(row, width);
-  const rail = /^ *(?:│ )?/u.exec(plain(row))[0];
+  const rail = /^ *(?:[│|] )?/u.exec(plain(row))[0];
   const railWidth = widthOf(rail);
   if (width - railWidth < 3) return clip(row, width);
   const available = width - railWidth;

@@ -14,14 +14,14 @@ function age(mtime, now) {
   return [Math.floor(minutes / 1440) + ' 天前', Math.floor(minutes / 1440) + 'd ago'];
 }
 
-function row(tag, text, width, { tagColor = p.graphite, color = p.silver, markdown = false } = {}) {
+function row(tag, text, width, { tagColor = p.graphite, color = p.silver, markdown = false, compact = false } = {}) {
   const prefix = widthOf(tag);
   if (width <= prefix + 2) return [clip(inline(text), width)];
-  const wrapped = renderText(inline(text), width - prefix, { color, markdown });
+  const wrapped = renderText(inline(text), width - prefix, { color, markdown, compact });
   return wrapped.map((line, i) => (i ? spaces(prefix) : ink(tag, tagColor)) + clip(line, width - prefix));
 }
 
-function compactMount(board, width) {
+function compactMount(board, width, compact) {
   const parts = [board.hasGoal ? '[goal.md](goal)' : '无 goal.md'];
   const localCount = board.skills.length;
   const globalCount = board.globalSkills?.length ?? 0;
@@ -34,46 +34,58 @@ function compactMount(board, width) {
   }
   if (board.hasMemory) parts.push(`memory(${board.memoryCount})`);
   parts.push(`${board.evidenceCount} evidence`);
-  return row('挂载  ', parts.join(' · '), width, { color: p.graphite, markdown: true }).slice(0, 1);
+  if (!compact) return row('挂载  ', parts.join(' · '), width, { color: p.graphite, markdown: true }).slice(0, 1);
+  let line = ink('挂载  ', p.graphite);
+  for (const part of parts) {
+    const candidate = renderText(part, width, { color: p.graphite, compact });
+    const gap = widthOf(line) === 6 ? '' : '  ';
+    if (candidate.length === 1 && widthOf(line + gap + candidate[0]) <= width) line += gap + candidate[0];
+  }
+  return [line];
 }
 
-function leftColumn(board, width, incidents, dual) {
+function leftColumn(board, width, incidents, dual, compact = false) {
   if (board.id === 'ops') {
     const out = [];
     if (incidents.length) {
       incidents.forEach(({ id, description, source }, i) => {
         const tag = i === 0 ? '债务  ' : '      ';
-        const lead = ink('▪ ', p.dirty) + ink(`${id} · ${source} · `, p.graphite);
+        const lead = ink(compact ? '! ' : '▪ ', p.dirty) + ink(compact ? `${id} ${source} ` : `${id} · ${source} · `, p.graphite);
         const body = inline(description);
         const room = width - widthOf(tag);
+        if (compact) {
+          out.push(clip(ink(tag, p.graphite) + lead, width));
+          out.push(...row('      ', body, width, { color: p.bone }));
+          return;
+        }
         const lines = renderText(body, Math.max(8, room - widthOf(lead)), { color: p.bone, markdown: false });
         lines.forEach((line, j) => {
           out.push((j === 0 ? ink(tag, p.graphite) + lead : spaces(widthOf(tag) + widthOf(lead))) + line);
         });
       });
     } else {
-      out.push(ink('债务  ', p.graphite) + ink('• ', p.clean) + ink('暂无未结债务', p.silver));
+      out.push(ink('债务  ', p.graphite) + (compact ? '' : ink('• ', p.clean)) + ink('暂无未结债务', p.silver));
     }
     out.push(...row('闸门  ', '在 ops/evidence/ 留存回执，用 /incident close <ID> <回执文件> 结案。',
       width, { tagColor: p.amber, color: p.graphite }));
-    if (!dual) out.push(...compactMount(board, width));
+    if (!dual) out.push(...compactMount(board, width, compact));
     return out;
   }
 
   const out = [];
-  if (board.statusLine) out.push(...row('状态  ', board.statusLine, width, { color: p.bone, markdown: true }));
-  if (board.checkpoint) out.push(...row('续接  ', board.checkpoint, width, { color: p.silver, markdown: true }));
+  if (board.statusLine) out.push(...row('状态  ', board.statusLine, width, { color: p.bone, markdown: true, compact }));
+  if (board.checkpoint) out.push(...row('续接  ', board.checkpoint, width, { color: p.silver, markdown: true, compact }));
   if (board.watchouts.length) {
     board.watchouts.forEach((entry, i) => {
       const label = i === 0 ? '雷区  ' : '      ';
       const leadWidth = widthOf(label) + 2;
-      const wrapped = renderText(inline(entry), Math.max(8, width - leadWidth), { color: p.silver, markdown: true });
+      const wrapped = renderText(inline(entry), Math.max(8, width - leadWidth), { color: p.silver, markdown: true, compact });
       wrapped.forEach((line, j) => {
         out.push((j === 0 ? ink(label, p.graphite) + ink('! ', p.amber, { bold: true }) : spaces(leadWidth)) + line);
       });
     });
   }
-  if (!dual) out.push(...compactMount(board, width));
+  if (!dual) out.push(...compactMount(board, width, compact));
   return out;
 }
 
@@ -100,15 +112,15 @@ function rightColumn(board, width, shortAge) {
   return lines;
 }
 
-export function renderCockpit(board, { width, dual, incidents = [], now = Date.now() }) {
+export function renderCockpit(board, { width, dual, incidents = [], now = Date.now(), compact = false }) {
   const dirty = board.id === 'ops' && incidents.length > 0;
   const [, shortAge] = age(board.mtime, now);
   const title = dirty
-    ? ink(`▪ GATE · ${incidents.length} OPEN DEBT`, p.dirty, { bold: true }) + ink('  ·  ' + inline(board.name), p.bone)
-    : ink(inline(board.id), p.bone, { bold: true }) + ink('  ·  ' + inline(board.name), p.silver);
-  const stamp = ink(`state · ${shortAge}`, p.dim);
+    ? ink(compact ? `GATE / ${incidents.length} open` : `▪ GATE · ${incidents.length} OPEN DEBT`, p.dirty, { bold: true }) + ink((compact ? ' ' : '  ·  ') + inline(board.name), p.bone)
+    : ink(inline(board.id), p.bone, { bold: true }) + ink((compact ? ' / ' : '  ·  ') + inline(board.name), p.silver);
+  const stamp = ink(compact ? shortAge : `state · ${shortAge}`, p.dim);
   const header = widthOf(title) + widthOf(stamp) + 2 <= width ? spread(title, stamp, width) : clip(title, width);
-  if (!dual) return [header, ...leftColumn(board, width, incidents, false).map((line) => clip(line, width))];
+  if (!dual) return [header, ...leftColumn(board, width, incidents, false, compact).map((line) => clip(line, width))];
 
   const lhs = Math.floor(width * 0.58);
   const rhs = width - lhs - 3;
@@ -122,7 +134,7 @@ export function renderCockpit(board, { width, dual, incidents = [], now = Date.n
   ];
 }
 
-export function quickStart(board, width, incidents) {
+export function quickStart(board, width, incidents, compact = false) {
   const resume = board.id === 'ops' && incidents.length ? '继续第一条债务' : '续播断点';
   const skill = board.skills.length ? inline(skillName(board.skills[0])) : '学习起点';
   const items = [
@@ -130,7 +142,7 @@ export function quickStart(board, width, incidents) {
     ink('1', p.brass, { bold: true }) + ink(' ' + skill, p.graphite),
     ink('2', p.brass, { bold: true }) + ink(' 随手笔记', p.graphite),
   ];
-  const sep = ink(' · ', p.dim);
+  const sep = ink(compact ? ' / ' : ' · ', p.dim);
   const lead = ink('开局  ', p.graphite);
   const single = lead + items.join(sep);
   if (widthOf(single) <= width) return [single];

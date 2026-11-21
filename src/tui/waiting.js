@@ -9,12 +9,12 @@ export function elapsedTime(ms) {
   return `${Math.floor(s / 3600)}h ${digits(Math.floor(s / 60) % 60)}m ${digits(s % 60)}s`;
 }
 
-export function waitingLines(view, width, room, now, quote) {
+export function waitingLines(view, width, room, now, quote, narrow = false) {
   const { at, lastEvent, phase, activity: detail, cancelled } = view.waiting;
   const elapsed = now - at;
   const lit = Math.floor(Math.max(0, elapsed) / activityMs) % 2 === 0;
   const [step, stage] = stages[phase];
-  const pulse = ink('▪', lit ? p.bone : p.dim);
+  const pulse = ink(narrow ? '*' : '▪', lit ? p.bone : p.dim);
   const title = cancelled ? '正在中止' : clean(detail || stage).replace(/\n/gu, ' ');
   const time = ink(elapsedTime(elapsed), p.graphite);
   const hint = cancelled ? '' : ink('Esc 中止', p.dim);
@@ -44,13 +44,13 @@ export function waitingLines(view, width, room, now, quote) {
   const maxLines = Math.min(3, room - 1);
   const body = clean(quote.text).trim();
   const byline = clean(quote.attribution ?? '').trim();
-  const track = ink('│ ', p.rule);
+  const track = ink(narrow ? '| ' : '│ ', p.rule);
   const textWidth = width - 2;
   const lines = [...wrapColumns(body, textWidth)].map(({ text }) => ink(text.trim(), p.graphite));
   if (lines.length > maxLines) return [progress];
   if (byline && lines.length) {
     const free = textWidth - widthOf(lines.at(-1)) - 2;
-    const source = '─ ' + byline;
+    const source = (narrow ? '- ' : '─ ') + byline;
     const separate = [...wrapColumns(source, textWidth)];
     const inline = widthOf(source) <= free || (free >= 12 && lines.length + separate.length > maxLines);
     const tail = inline ? [...wrapColumns(source, free, textWidth)] : separate;

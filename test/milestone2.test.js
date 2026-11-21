@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
+import { openMobileTerminal } from '../src/adapters/herdr-mobile.js';
 import { openLobby } from '../src/core/lobby.js';
 import { routeInput } from '../src/core/router.js';
 import { parseTuiArgs } from '../src/tui/cli.js';
@@ -12,10 +15,34 @@ import { withWorkspace } from './workspace-fixture.js';
 test('CLI 无参数进入大厅；显式模块及带空格的首问保留参数边界', () => {
   assert.deepEqual(parseTuiArgs([]), { initialModule: undefined, firstQuestion: undefined });
   assert.deepEqual(parseTuiArgs(['os']), { initialModule: 'os', firstQuestion: undefined });
+  assert.deepEqual(parseTuiArgs(['--mobile', 'os', '查页表']), { initialModule: 'os', firstQuestion: '查页表', mobile: true });
+  assert.throws(() => parseTuiArgs(['--mobile', '--mobile']), /用法/);
   assert.deepEqual(parseTuiArgs(['os', '  核对 swtch.S\n第二次调度。']),
     { initialModule: 'os', firstQuestion: '  核对 swtch.S\n第二次调度。' });
   assert.throws(() => parseTuiArgs(['os', '']), /用法/);
   assert.throws(() => parseTuiArgs(['os', 'a', 'b']), /用法/);
+});
+
+test('Alma 手机入口只启动指定尺寸的独立 ORDO，不把用户首句重新交给 shell', async () => {
+  const prompt = '核对 swtch.S & 保留原参数';
+  const result = await openMobileTerminal({ cwd: 'fixture', entry: 'src/ordo.js', args: ['os', prompt] }, (file, args, opts) => {
+    assert.equal(file, 'hc');
+    assert.deepEqual(args, ['connect']);
+    assert.equal(opts.shell, false);
+    const bridge = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+    bridge.stdin.once('data', (chunk) => {
+      const request = JSON.parse(chunk);
+      assert.equal(request.method, 'terminal.run');
+      assert.deepEqual(request.params.argv.slice(1), ['src/ordo.js', 'os', prompt]);
+      assert.deepEqual(request.params.size, { cols: 44, rows: 34 });
+      assert.equal(request.params.name, 'ordo-mobile');
+      assert.equal(request.params.env.ORDO_HERDR_MOBILE, '1');
+      assert.equal(request.params.no_parent, true);
+      bridge.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"address":"t7"}}\n');
+    });
+    return bridge;
+  });
+  assert.equal(result.address, 't7');
 });
 
 test('大厅按同一份模块顺序编号；显式 ID 与 @module 是唯一文字直达入口', () => {
@@ -161,13 +188,13 @@ test('连接期间退出，迟到的 Codex 会话也会释放', () => withWorksp
 test('终端固定首尾栏，按中文宽度换行，转义序列不能改写画面', () => {
   const view = { module: 'os', busy: false, body: '你好甲乙丙丁\n尾行\n\x1b[2J仅文本' };
   const end = terminalFrame(view, ['查', 'x'], 1, 0, 12, 4);
-  assert.match(plain(end.lines[0]), /• CLEAN$/u);
-  assert.deepEqual(end.lines.slice(1).map(plain), ['尾行', '仅文本', '› 查x']);
+  assert.match(plain(end.lines[0]), /^ORDO\s+CLEAN$/u);
+  assert.deepEqual(end.lines.slice(1).map(plain), ['尾行', '仅文本', '> 查x']);
   assert.doesNotMatch(end.lines.join(''), /\x1b\[2J/);
   assert.equal(end.cursor, 5);
   assert.equal(end.cursorRow, 4);
   const top = terminalFrame(view, [], 0, 99, 12, 4);
-  assert.deepEqual(top.lines.slice(1).map(plain), ['你好甲乙丙', '丁', '› ']);
+  assert.deepEqual(top.lines.slice(1).map(plain), ['你好甲乙丙', '丁', '> ']);
   assert.equal(top.offset, 2);
   assert.equal(widthOf('\x1b[31m中Ａe\u0301👩‍💻\x1b[0m'), 7);
 });

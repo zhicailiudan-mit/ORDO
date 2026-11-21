@@ -116,9 +116,11 @@ test('CLEAN/DIRTY 字雕错位恰好两列，按可用空间展开双栏、竖�
     assert.match(expected, /▄█████▄[\s\S]*┼─────┴[\s\S]*ORDER · HARNESS · HYGIENE/u);
     assert.doesNotMatch(expected, /O R D O/u);
   }
-  for (const size of [[40, 24], [120, 15], [32, 12]]) {
+  for (const size of [[40, 24], [120, 15], [32, 12], [82, 18]]) {
     const compact = frame(size).map(plain);
-    assert.match(compact.join('\n'), /O R D O[\s\S]*MODULES  \(1\)/);
+    assert.match(compact.join('\n'), /MODULES  \(1\)/);
+    if (size[0] <= 56) assert.match(compact[2], /^MODULES  \(1\)/);
+    else assert.match(compact.join('\n'), /O R D O[\s\S]*MODULES  \(1\)/);
     assert.doesNotMatch(compact.join('\n'), /▄█████▄/u);
     assert.ok(compact.every((line) => widthOf(line) < size[0]));
   }
@@ -316,11 +318,16 @@ test('窗口收窄再放大时切换大厅布局，不丢输入或重进会话',
     await new Promise(setImmediate);
     assert.match(plain(painting), /▄█████▄[\s\S]*› draft/u);
     painting = '';
-    Object.assign(output, { columns: 40, rows: 22 });
+    Object.assign(output, { columns: 44, rows: 34 });
     output.emit('resize');
     await new Promise(setImmediate);
-    assert.match(plain(painting), /O R D O[\s\S]*› draft/u);
-    assert.doesNotMatch(plain(painting), /▄█████▄/u);
+    assert.match(plain(painting), /ORDO.*CLEAN[\s\S]*MODULES  \(0\)[\s\S]*> draft/u);
+    assert.doesNotMatch(plain(painting), /▄█████▄|[─│]/u);
+    painting = '';
+    Object.assign(output, { rows: 8 });
+    output.emit('resize');
+    await new Promise(setImmediate);
+    assert.match(plain(painting), /MODULES  \(0\)[\s\S]*> draft/u);
     painting = '';
     Object.assign(output, { columns: 120, rows: 32 });
     output.emit('resize');
@@ -647,10 +654,10 @@ test('text 围栏、长路径与普通文本缩窗不截尾，放宽会恢复可
   const screen = (cols) => terminalFrame(view, [], 0, Infinity, cols, 42);
   const narrow = screen(34);
   const lines = narrow.lines.map(plain);
-  const literalRows = lines.flatMap((row) => row.startsWith('│ ') ? [row.slice(2).replace(/^↳ /u, '')] : []);
+  const literalRows = lines.flatMap((row) => row.startsWith('| ') ? [row.slice(2).replace(/^> /u, '')] : []);
   assert.equal(literalRows.join(''), text);
   assert.match(lines.join(''), /finish\.c[\s\S]*END/u);
-  assert.doesNotMatch(lines.filter((row) => row.startsWith('│ ')).join(''), /›|…/u);
+  assert.doesNotMatch(lines.filter((row) => row.startsWith('| ')).join(''), /›|…/u);
   assert.ok(narrow.lines.every((row) => widthOf(row) < 34));
   assert.ok(screen(108).length < narrow.length);
 });
@@ -662,11 +669,11 @@ test('用户消息用极细竖轨区分且零背景底色，Codex 回复保留�
   ] };
   const frame = terminalFrame(view, [], 0, 0, 33, 18);
   const rows = frame.lines;
-  const user = rows.filter((row) => plain(row).startsWith('┃ '));
+  const user = rows.filter((row) => plain(row).startsWith('| '));
   assert.equal(user.length, 2);
   assert.ok(user.every((row) => !row.includes('48;2;')));
   const agentHeader = rows.find((row) => plain(row).startsWith('Codex'));
-  assert.match(plain(agentHeader), /^Codex  ·  fixture  ·  2s$/u);
+  assert.match(plain(agentHeader), /^Codex \/ 2s \/ fixture$/u);
   assert.ok(rows.every((row) => !row.includes('48;2;')));
 });
 
