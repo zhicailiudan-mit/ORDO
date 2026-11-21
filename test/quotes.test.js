@@ -132,6 +132,6 @@ test('Windows 窄栏 VT 屏幕一行换三行再缩回，正式答复、输入�
     assert.doesNotMatch(snapshot.join('\n'), /后一条/);
     view = { ...view, busy: false, waiting: undefined, entries: [...view.entries, { type: 'agent', text: '正式答复' }] };
     assert.doesNotMatch(await redraw(13_100), /上一帧|后一条|Esc 中止/);
-    assert.match(snapshot.join('\n'), /│ 正式答复[\s\S]*❯ /u);
+    assert.match(snapshot.join('\n'), /Codex\n正式答复[\s\S]*› /u);
   } finally { input.end(); await running; }
 });

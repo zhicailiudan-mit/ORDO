@@ -87,7 +87,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
       return !departed && sameSize && previous.lines[i] === line ? '' : `\x1b[${i + 1};1H${line}\x1b[0m\x1b[K`;
     }).join('');
     const cursor = `\x1b[${frame.cursorRow};${frame.cursor}H` + (view.modelMenu ? '\x1b[?25l' : '\x1b[?25h');
-    if (changes) output.write('\x1b[?25l' + changes + cursor);
+    if (changes) output.write('\x1b[?2026h\x1b[?25l' + changes + cursor + '\x1b[?2026l');
     else if (cursor !== previous?.cursor) output.write(cursor);
     previous = { ...frame, columns, rows, cursor, archiveReceipt: view.archiveReceipt, overlay: Boolean(view.modelMenu) };
   }

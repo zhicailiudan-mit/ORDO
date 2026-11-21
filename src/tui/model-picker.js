@@ -23,25 +23,33 @@ export function createModelPicker(load, changed, choose) {
       }
       changed();
     },
-    key(name) {
+    key(keyName) {
       if (!menu) return false;
-      if (name === 'escape') {
+      if (keyName === 'escape') {
         menu = menu.back;
       } else if (menu.options) {
-        if (name === 'up') menu.index = Math.max(0, menu.index - 1);
-        if (name === 'down') menu.index = Math.min(menu.options.length - 1, menu.index + 1);
-        if (name === 'enter' || name === 'return') {
+        if (keyName === 'up') menu.index = Math.max(0, menu.index - 1);
+        if (keyName === 'down') menu.index = Math.min(menu.options.length - 1, menu.index + 1);
+        if (keyName === 'enter' || keyName === 'return') {
           const entry = menu.options[menu.index];
           if (menu.model) {
             choose({ model: menu.model, effort: entry.id });
             menu = undefined;
           } else {
             const { model, supportedReasoningEfforts, defaultReasoningEffort } = entry.option;
-            const options = (supportedReasoningEfforts ?? []).map(({ reasoningEffort }) => ({ id: reasoningEffort,
-              detail: reasoningEffort === defaultReasoningEffort ? '模型默认' : '' }));
-            if (options.length) menu = { model, options, index: position(options, menu.current?.model === model
-              ? menu.current.effort ?? defaultReasoningEffort : defaultReasoningEffort), back: menu };
-            else {
+            const options = (supportedReasoningEfforts ?? []).map(({ reasoningEffort }) => ({
+              id: reasoningEffort,
+              detail: reasoningEffort === defaultReasoningEffort ? '模型默认' : '',
+            }));
+            if (options.length) {
+              menu = {
+                model,
+                options,
+                index: position(options, menu.current?.model === model
+                  ? menu.current.effort ?? defaultReasoningEffort : defaultReasoningEffort),
+                back: menu,
+              };
+            } else {
               choose({ model, effort: defaultReasoningEffort });
               menu = undefined;
             }
@@ -55,16 +63,21 @@ export function createModelPicker(load, changed, choose) {
 }
 
 export function modelPanel(menu, width, room) {
-  const text = (value, color = p.muted) => clip(ink(clean(value).replace(/\n/g, ' '), color), width);
-  const title = menu.model ? `推理强度   ·   ${menu.model}` : `选择模型   ·   当前 ${name(menu.current)}`;
-  if (!menu.options) return [text(menu.loading ? '正在读取 Codex 模型目录…' : menu.error,
-    menu.error ? p.amber : p.muted)];
+  const line = (value, color = p.graphite) => clip(ink(clean(value).replace(/\n/g, ' '), color), width);
+  const title = menu.model ? `推理强度  ·  ${menu.model}` : `选择模型  ·  当前 ${name(menu.current)}`;
+  if (!menu.options) {
+    return [line(menu.loading ? '正在读取 Codex 模型目录…' : menu.error, menu.error ? p.amber : p.graphite)];
+  }
   const count = Math.max(1, room - 3);
   const start = Math.min(Math.max(0, menu.index - Math.floor(count / 2)), Math.max(0, menu.options.length - count));
   const list = menu.options.slice(start, start + count).map(({ id, detail }, i) => {
     const focused = start + i === menu.index;
-    return text(`${focused ? '❯' : ' '}  ${id}` + (detail && id.toLowerCase() !== detail.toLowerCase() ? `   ${detail}` : ''),
-      focused ? p.white : p.muted);
+    const pointer = focused ? ink('›', p.brass, { bold: true }) : ' ';
+    const label = ink(clean(id).replace(/\n/g, ' '), focused ? p.bone : p.graphite, { bold: focused });
+    const extra = detail && id.toLowerCase() !== detail.toLowerCase()
+      ? ink('   ' + clean(detail).replace(/\n/g, ' '), p.dim)
+      : '';
+    return clip(`${pointer}  ${label}${extra}`, width);
   });
-  return room < 3 ? list : [text(title, p.primary), '', ...list];
+  return room < 3 ? list : [clip(ink(title, p.bone, { bold: true }), width), '', ...list];
 }

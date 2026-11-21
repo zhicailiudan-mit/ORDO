@@ -161,13 +161,13 @@ test('连接期间退出，迟到的 Codex 会话也会释放', () => withWorksp
 test('终端固定首尾栏，按中文宽度换行，转义序列不能改写画面', () => {
   const view = { module: 'os', busy: false, body: '你好甲乙丙丁\n尾行\n\x1b[2J仅文本' };
   const end = terminalFrame(view, ['查', 'x'], 1, 0, 12, 4);
-  assert.match(plain(end.lines[0]), /● CLEAN$/u);
-  assert.deepEqual(end.lines.slice(1).map(plain), ['尾行', '仅文本', '❯ 查x']);
+  assert.match(plain(end.lines[0]), /• CLEAN$/u);
+  assert.deepEqual(end.lines.slice(1).map(plain), ['尾行', '仅文本', '› 查x']);
   assert.doesNotMatch(end.lines.join(''), /\x1b\[2J/);
   assert.equal(end.cursor, 5);
   assert.equal(end.cursorRow, 4);
   const top = terminalFrame(view, [], 0, 99, 12, 4);
-  assert.deepEqual(top.lines.slice(1).map(plain), ['你好甲乙丙', '丁', '❯ ']);
+  assert.deepEqual(top.lines.slice(1).map(plain), ['你好甲乙丙', '丁', '› ']);
   assert.equal(top.offset, 2);
   assert.equal(widthOf('\x1b[31m中Ａe\u0301👩‍💻\x1b[0m'), 7);
 });

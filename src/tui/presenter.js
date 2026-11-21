@@ -4,7 +4,7 @@ import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/
 import { openInZed } from '../adapters/zed.js';
 import { openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
-import { openingPrompt, readCockpit } from './cockpit-data.js';
+import { openingDisplay, openingPrompt, readCockpit } from './cockpit-data.js';
 import { createModelPicker } from './model-picker.js';
 
 const agentStart = '\n\nCodex: ';
@@ -190,7 +190,9 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
         await core.checkWorkspace();
         const latest = read();
         if (disposed || latest.editWarning) return;
-        input = openingPrompt(latest.mounted, openIncidents(latest.incidentRecords), quick);
+        const activeIncidents = openIncidents(latest.incidentRecords);
+        input = openingPrompt(latest.mounted, activeIncidents, quick);
+        turn.display = openingDisplay(latest.mounted, activeIncidents, quick);
       }
       return core.submit(input, { attachments, asMessage: first || opening || folded });
     }

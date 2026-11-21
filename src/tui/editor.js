@@ -13,7 +13,7 @@ export function editorRows(buffer, caret, width) {
   for (let i = 0; i < buffer.length; i++) {
     const glyph = buffer[i];
     const span = unitWidth(glyph, width);
-    if (glyph === '\n' || columns + span > width && i > start) {
+    if (glyph === '\n' || (columns + span > width && i > start)) {
       rows.push({ start, end: i });
       start = i + Number(glyph === '\n');
       columns = 0;
@@ -44,17 +44,22 @@ export function moveCaret(buffer, caret, width, key) {
 }
 
 export function editorFrame(view, buffer, caret, width, maxRows) {
-  const prompt = ink('❯ ', view.reviewOther ? p.amber : p.ice, { bold: true });
-  if (view.approval && !view.reviewOther) return { lines: [clip(prompt + ink(view.revising ? '正在修订草案…' :
-    '[y] 写入  [n] 丢弃  [o] Other · 补充要求', p.amber), width)],
-    row: 0, column: 1 };
+  const prompt = ink('› ', view.reviewOther ? p.amber : p.brass, { bold: true });
+  if (view.approval && !view.reviewOther) {
+    return {
+      lines: [clip(prompt + ink(view.revising ? '正在修订草案…' : '[y] 写入  ·  [n] 丢弃  ·  [o] Other 补充要求', p.amber), width)],
+      row: 0,
+      column: 1,
+    };
+  }
   const limit = inputColumns(width);
   const { rows, row, column } = editorRows(buffer, caret, limit);
   const start = Math.max(0, row - maxRows + 1);
   const lines = rows.slice(start, start + maxRows).map(({ start: from, end }, i) => {
-    const prefix = start + i === 0 ? prompt : ink(i === 0 ? '↑ ' : '│ ', p.rail);
+    const prefix = start + i === 0 ? prompt : ink(i === 0 ? '↑ ' : '│ ', p.rule);
     const text = buffer.slice(from, end).map((unit) => typeof unit === 'string'
-      ? ink(unitLabel(unit), p.white) : ink(clip(unitLabel(unit), limit), p.ice, { bold: true })).join('');
+      ? ink(unitLabel(unit), p.bone)
+      : ink(clip(unitLabel(unit), limit), p.brass, { bold: true })).join('');
     return clip(prefix + text, width);
   });
   return { lines, row: row - start, column: Math.min(width, column + 3) };

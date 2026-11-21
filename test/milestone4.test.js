@@ -85,45 +85,44 @@ test('保留原有字符串债务；外链回执和坏索引都不能被当作�
   await lobby.shutdown();
 }, 'ordo-m4-'));
 
-test('CLEAN/DIRTY 棱柱错位恰好四列，按字画实际尺寸横排、堆叠或降级', () => {
+test('CLEAN/DIRTY 字雕错位恰好两列，按可用空间展开双栏、竖排或降级', () => {
   const view = {
     home: true, module: 'lobby', mode: 'EXPLORE', count: 0,
     modules: [{ id: 'os', name: '操作系统', status: 'STATUS: 中英Ａ混排' }],
     focus: ['先读调度器', '验证 kernel/swtch.S', '记录实际结果'],
   };
   const frame = (size, data = view, now = 0) => terminalFrame(data, [], 0, Infinity, ...size, { now }).lines;
-  const full = frame([132, 39]).map(plain);
-  assert.match(full[1], /◈ ORDO +lobby · EXPLORE +· +Codex AUTO +● HYGIENE CLEAN$/u);
-  assert.match(full.join('\n'), /● 0 open incidents · 自动嗅探已挂载/u);
+  const full = frame([120, 32]).map(plain);
+  assert.match(full[0], /ORDO  lobby +• HYGIENE CLEAN$/u);
+  assert.match(full.join('\n'), /• 0 open incidents · 实时嗅探已挂载/u);
   const axis = full.filter((line) => line.includes('│')).map((line) => widthOf(line.slice(0, line.indexOf('│'))));
-  assert.ok(axis.length >= 6);
+  assert.ok(axis.length >= 4);
   assert.equal(new Set(axis).size, 1);
   const dirty = { ...view, count: 1, incidents: [{ description: '代理重复故障未复查' }] };
-  const torn = frame([132, 39], dirty).map(plain);
-  assert.equal(torn.find((row) => row.includes('▀█▓▒░███')).indexOf('▀'), full.find((row) => row.includes('▀█▓▒░███')).indexOf('▀') + 4);
-  assert.match(torn.join('\n'), /░  ▲  ░[\s\S]*▲ HYGIENE DIRTY \(1\)  ·  ENTER ops TO RESOLVE[\s\S]*代理重复故障未复查/u);
-  assert.notDeepEqual(frame([132, 39], dirty), frame([132, 39], dirty, 1800));
-  assert.deepEqual(frame([132, 39], dirty).map(plain), frame([132, 39], dirty, 1800).map(plain));
-  for (const size of [[78, 49], [78, 24], [95, 26], [120, 25]]) {
+  const torn = frame([120, 32], dirty).map(plain);
+  assert.equal(
+    torn.find((row) => row.includes('▀█████▀')).indexOf('▀'),
+    full.find((row) => row.includes('▀█████▀')).indexOf('▀') + 2,
+  );
+  assert.match(torn.join('\n'), /! FAULT[\s\S]*▪ DIRTY \(1\)\s+ENTER ops TO RESOLVE[\s\S]*代理重复故障未复查/u);
+  assert.notDeepEqual(frame([120, 32], dirty, 0), frame([120, 32], dirty, 2000));
+  assert.deepEqual(frame([120, 32], dirty, 0).map(plain), frame([120, 32], dirty, 2000).map(plain));
+  for (const size of [[70, 28], [82, 24], [95, 26], [120, 26]]) {
     const expected = frame(size).map(plain).join('\n');
-    assert.match(expected, /▄█▄[\s\S]*██╔═══██[\s\S]*▀█▀.*● HYGIENE CLEAN/u);
+    assert.match(expected, /▄█████▄[\s\S]*┼─────┴[\s\S]*ORDER · HARNESS · HYGIENE/u);
     assert.doesNotMatch(expected, /O R D O/u);
   }
-  const atMinimum = frame([72, 49], dirty).map(plain).join('\n');
-  assert.match(atMinimum, /▀█▀.*▲ HYGIENE DIRTY \(1\)\n\s+ENTER ops TO RESOLVE/u);
-  const stacked = frame([60, 44]).map(plain).join('\n');
-  assert.match(stacked, /▄█▄[\s\S]*▀█▀[\s\S]*██╔═══██[\s\S]*MODULES READY/u);
-  for (const size of [[60, 25], [120, 19], [32, 12]]) {
+  for (const size of [[40, 24], [120, 15], [32, 12]]) {
     const compact = frame(size).map(plain);
-    assert.match(compact.join('\n'), /O R D O[\s\S]*MODULES \(1\)/);
-    assert.doesNotMatch(compact.join('\n'), /██╔═══██|│/u);
+    assert.match(compact.join('\n'), /O R D O[\s\S]*MODULES  \(1\)/);
+    assert.doesNotMatch(compact.join('\n'), /▄█████▄/u);
     assert.ok(compact.every((line) => widthOf(line) < size[0]));
   }
-  const borderline = frame([96, 26]).map(plain).join('\n');
-  assert.match(borderline, /██╔═══██/u);
-  assert.doesNotMatch(borderline, /│/u);
-  assert.match(frame([100, 26]).map(plain).join('\n'), /MODULES \(1\).*│.*CURRENT FOCUS/u);
-  assert.match(full.at(-3), /❯ $/u);
+  const narrow = frame([95, 26]).map(plain).join('\n');
+  assert.match(narrow, /▄█████▄/u);
+  assert.doesNotMatch(narrow, /│/u);
+  assert.match(frame([96, 26]).map(plain).join('\n'), /MODULES  \(1\).*│  FOCUS/u);
+  assert.match(full.at(-2), /› $/u);
 });
 
 test('等待读秒不含小数，按 Esc 中止，回复保留实际耗时', { timeout: 3_000 }, async () => {
@@ -136,8 +135,8 @@ test('等待读秒不含小数，按 Esc 中止，回复保留实际耗时', { t
     write(chunk, _encoding, done) {
       const data = chunk.toString();
       recording.push(data);
-      if (data.includes('38;2;212;212;212m◈')) first.resolve(data);
-      if (data.includes('38;2;133;133;133m◈')) pulse.resolve(data);
+      if (data.includes('38;2;240;240;236m▪')) first.resolve(data);
+      if (data.includes('38;2;94;94;88m▪')) pulse.resolve(data);
       done();
     },
   }), { columns: 80, rows: 24 });
@@ -151,12 +150,12 @@ test('等待读秒不含小数，按 Esc 中止，回复保留实际耗时', { t
     async shutdown() {},
   }, { input, output });
   try {
-    const label = /│ ◈  02\/03  os  ·  codex reasoning/u;
+    const label = /▪ 02\/03  codex reasoning/u;
     assert.match(plain(await first.promise), label);
     const tick = await pulse.promise;
     assert.match(plain(tick), label);
-    assert.match(plain(tick), /1s +Esc 中止/u);
-    assert.doesNotMatch(tick, /试验对话|❯|\x1b\[2J|\d+\.\d+s|38;2;56;189;248/u);
+    assert.match(plain(tick), /1s  Esc 中止/u);
+    assert.doesNotMatch(tick, /试验对话|›|\x1b\[2J|\d+\.\d+s|38;2;56;189;248/u);
     input.write('\x1b');
     await interrupted.promise;
     recording = [];
@@ -164,7 +163,7 @@ test('等待读秒不含小数，按 Esc 中止，回复保留实际耗时', { t
       entries: [...view.entries, { type: 'agent', text: '正式答复', elapsed: 4100 }] };
     listener();
     await new Promise(setImmediate);
-    assert.match(plain(recording.join('')), /4s[\s\S]*│ 正式答复/u);
+    assert.match(plain(recording.join('')), /Codex  ·  4s[\s\S]*正式答复/u);
     assert.doesNotMatch(recording.join(''), /░|\x1b\[2J/u);
   } finally {
     input.end();
@@ -177,7 +176,7 @@ test('耗时在 60 秒和一小时处进位；停滞文案不冒充工具进展'
     ['59s', '1m 00s', '7m 26s', '1h 00m 00s', '2h 03m 09s']);
   const view = { module: 'os', waiting: { phase: 'reasoning', at: 0, lastEvent: 445_000, activity: '联网检索' } };
   const frame = (now) => terminalFrame(view, [], 0, 0, 90, 24, { now }).lines.map(plain).join('\n');
-  assert.match(frame(446_100), /联网检索 · 7m 26s +Esc 中止/u);
+  assert.match(frame(446_100), /联网检索 +7m 26s  Esc 中止/u);
   assert.match(frame(550_000), /近期未收到进展 · Esc 中止/u);
 });
 
@@ -279,7 +278,7 @@ test('Ctrl+O 换行、CRLF 粘贴不发送，方向键回改后作为整条消�
     input.write('首行\x0f第二行\x1b[200~\r\n第三行\n第四行\x1b[201~');
     await new Promise(setImmediate);
     assert.deepEqual(sent, []);
-    assert.match(plain(painting), /❯ 首行│ 第二行│ 第三行│ 第四行/u);
+    assert.match(plain(painting), /› 首行\s*│ 第二行\s*│ 第三行\s*│ 第四行/u);
     input.write('\x1b[A\x1b[F!\r');
     await new Promise(setImmediate);
     assert.deepEqual(sent, ['首行\n第二行\n第三行!\n第四行']);
@@ -306,23 +305,23 @@ test('窗口收窄再放大时切换大厅布局，不丢输入或重进会话',
   try {
     input.write('draft');
     await new Promise(setImmediate);
-    assert.match(plain(painting), /❯ draft/u);
+    assert.match(plain(painting), /› draft/u);
     painting = '';
-    Object.assign(output, { columns: 78, rows: 49 });
+    Object.assign(output, { columns: 78, rows: 28 });
     output.emit('resize');
     await new Promise(setImmediate);
-    assert.match(plain(painting), /██╔═══██[\s\S]*❯ draft/u);
+    assert.match(plain(painting), /▄█████▄[\s\S]*› draft/u);
     painting = '';
-    Object.assign(output, { columns: 60, rows: 25 });
+    Object.assign(output, { columns: 40, rows: 22 });
     output.emit('resize');
     await new Promise(setImmediate);
-    assert.match(plain(painting), /O R D O[\s\S]*❯ draft/u);
-    assert.doesNotMatch(plain(painting), /██╔═══██/u);
+    assert.match(plain(painting), /O R D O[\s\S]*› draft/u);
+    assert.doesNotMatch(plain(painting), /▄█████▄/u);
     painting = '';
     Object.assign(output, { columns: 120, rows: 32 });
     output.emit('resize');
     await new Promise(setImmediate);
-    assert.match(plain(painting), /██╔═══██[\s\S]*❯ draft/u);
+    assert.match(plain(painting), /▄█████▄[\s\S]*› draft/u);
   } finally {
     input.end();
     await terminal;
@@ -356,8 +355,8 @@ test('滚轮可上下翻历史，拆包的鼠标事件不会污染输入或触�
     input.write('<64;30;');
     input.write('8M草稿');
     await flush();
-    assert.match(plain(painting), /HISTORY-9/u);
-    assert.match(plain(painting), /❯ 中草稿/u);
+    assert.match(plain(painting), /HISTORY-7/u);
+    assert.match(plain(painting), /› 中草稿/u);
     assert.doesNotMatch(plain(painting), /HISTORY-20|64;30;8M/u);
     painting = '';
     input.write('\x1b[<0;30;8M\x1b[<0;30;8m\x1b[<65;30;8M');
@@ -411,33 +410,33 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
     assert.deepEqual(presenter.snapshot().focus, ['读调度器', '二', '三']);
     await presenter.submit('2');
     assert.equal(connections, 0);
-    assert.match(screen(), /▄█▄.*操作系统[\s\S]*MISSION · 当前断点[\s\S]*STATUS: ORDO_M1_CONTEXT_OK[\s\S]*QUICK START/u);
+    assert.match(screen(), /os  ·  操作系统[\s\S]*状态  ORDO_M1_CONTEXT_OK[\s\S]*开局  Enter 续播断点/u);
     assert.doesNotMatch(screen(), /MODULES/u);
     const turn = presenter.submit('查调度器');
     await entered.promise;
     assert.equal(presenter.snapshot().waiting.phase, 'reasoning');
-    assert.match(screen(), /▌ 查调度器 *\n\n│ ◈  02\/03  os  ·  codex reasoning/u);
+    assert.match(screen(), /┃ 查调度器\n *\n *▪ 02\/03  codex reasoning/u);
     release.resolve();
     await turn;
     assert.ok(phases.has('mounting') && phases.has('checking'));
     assert.deepEqual(presenter.snapshot().entries.map(({ type }) => type), ['user', 'agent', 'alert']);
-    assert.match(screen(), /│ Codex: 这行也是正文。[\s\S]*│ 系统：卫生提醒 INC-EXAMPLE[\s\S]*┃ ▲ HYGIENE FLAG/u);
-    assert.match(screen(), /▲ HYGIENE DIRTY \(1\)/u);
+    assert.match(screen(), /Codex: 这行也是正文。[\s\S]*系统：卫生提醒 INC-EXAMPLE[\s\S]*┃ HYGIENE · INC-/u);
+    assert.match(screen(), /▪ HYGIENE DIRTY \(1\)/u);
     assert.doesNotMatch(screen(), /\[\[HYGIENE_FLAG|checking hygiene/u);
     await presenter.submit('/close');
-    assert.match(screen(), /原文：[\s\S]*拟写：[\s\S]*\[y\] 写入  \[n\] 丢弃/u);
+    assert.match(screen(), /原文：[\s\S]*拟写：[\s\S]*\[y\] 写入  ·  \[n\] 丢弃/u);
     assert.equal(await readFile(join(workspace, 'modules/os/state.md'), 'utf8'), original);
     await presenter.submit('n');
-    assert.match(screen(), /已丢弃归档草案[\s\S]*MODULES \(2\)/u);
+    assert.match(screen(), /已丢弃归档草案[\s\S]*MODULES  \(2\)/u);
     await presenter.submit('/use ops');
-    assert.match(screen(), /ops · GATE[\s\S]*INCIDENT COCKPIT · 1 OPEN DEBT[\s\S]*回执文件/u);
+    assert.match(screen(), /ops · GATE[\s\S]*▪ GATE · 1 OPEN DEBT[\s\S]*回执文件/u);
   } finally {
     release.resolve();
     await presenter.shutdown();
   }
 }));
 
-test('座舱以真实资料在 96 列做双栏、95 列竖排，ops 区分债务来源及真彩告警', () => withWorkspace(async (workspace) => {
+test('座舱以真实资料在 96 列做双栏、95 列竖排，ops 区分债务来源及朱红告警', () => withWorkspace(async (workspace) => {
   const state = join(workspace, 'modules/os/state.md');
   const then = Date.now() / 1000 - 2.25 * 86400;
   await writeFile(state, 'STATUS: 读完调度入口\n\n## 断点\n- 下一步：核对 swtch.S\n已确认恢复点。\n第四行不展示\n');
@@ -456,21 +455,21 @@ test('座舱以真实资料在 96 列做双栏、95 列竖排，ops 区分债务
   try {
     assert.equal(presenter.snapshot().module, 'os');
     const wide = screen(96);
-    assert.match(wide.join('\n'), /▄█▄.*操作系统[\s\S]*上次推进 2 天前[\s\S]*MISSION.*│ MOUNTED CONTEXT/);
+    assert.match(wide.join('\n'), /os  ·  操作系统 +state · 2d ago[\s\S]*状态  读完调度入口.*│  CONTEXT/);
     assert.match(wide.join('\n'), /state\.md \(6 lines · 2d ago\)[\s\S]*memory\.md \(3 条\)/);
     assert.match(wide.join('\n'), /新的纠偏[\s\S]*核对调用栈 和现场寄存器/);
-    assert.match(wide.join('\n'), /\[trace\][\s\S]*D:\\Kernel Labs\\xv6[\s\S]*■■□□  2 份回执/);
+    assert.match(wide.join('\n'), /\[trace\][\s\S]*D:\\Kernel Labs\\xv6[\s\S]*2 份回执/);
     assert.doesNotMatch(wide.join('\n'), /最早记录|第四行不展示|MODULES/);
     const separators = wide.filter((line) => line.includes('│')).map((line) => widthOf(line.split('│')[0]));
-    assert.ok(separators.length > 5 && separators.every((column) => column === 53));
+    assert.ok(separators.length >= 4 && new Set(separators).size === 1);
     const narrow = screen(95).join('\n');
-    assert.match(narrow, /MISSION[\s\S]*WATCHOUT[\s\S]*MOUNTED CONTEXT[\s\S]*ARSENAL & EVIDENCE[\s\S]*QUICK START/);
+    assert.match(narrow, /状态[\s\S]*续接[\s\S]*雷区[\s\S]*挂载[\s\S]*开局/);
     assert.doesNotMatch(narrow, /│/);
     await presenter.submit('/use ops');
     const ops = screen(96).join('\n');
-    assert.match(ops, /╱▲╲.*INCIDENT COCKPIT · 2 OPEN DEBT[\s\S]*INC-1 · auto[\s\S]*INC-2 · manual[\s\S]*GATE RULE[\s\S]*ops\/evidence\//);
-    assert.doesNotMatch(ops, /已驳回内容|MISSION|memory\.md/);
-    assert.match(terminalFrame(presenter.snapshot(), [], 0, Infinity, 96, 46).lines.join(''), /38;2;244;63;94m.*╱▲╲/);
+    assert.match(ops, /▪ GATE · 2 OPEN DEBT[\s\S]*INC-1 · auto[\s\S]*INC-2 · manual[\s\S]*闸门[\s\S]*ops\/evidence\//);
+    assert.doesNotMatch(ops, /已驳回内容|状态  |memory\.md/);
+    assert.match(terminalFrame(presenter.snapshot(), [], 0, Infinity, 96, 46).lines.join(''), /38;2;229;72;77m▪ GATE/);
   } finally { await presenter.shutdown(); }
 }));
 
@@ -507,6 +506,7 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
     await turn;
     await queued;
     assert.match(questions[0], /state\.md.*检查新断点/);
+    assert.equal(presenter.snapshot().entries[0].text, '从当前断点续播');
     assert.equal(presenter.snapshot().quickStart, false);
     assert.deepEqual(presenter.snapshot().entries.map(({ type }) => type), ['user', 'agent', 'cockpit']);
     await presenter.submit('1');
@@ -520,13 +520,16 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
     await presenter.submit('2');
     await presenter.quickKey('1');
     assert.match(questions[3], /skills\/trace\.md/);
+    assert.equal(presenter.snapshot().entries[0].text, '使用 [trace]');
     await presenter.submit('/use ops');
     await presenter.quickKey('enter');
     assert.match(questions[4], /LEGACY-1 · INCIDENT_BODY_NOT_IN_CONTEXT/);
+    assert.match(presenter.snapshot().entries[0].text, /^继续处理 LEGACY-1/u);
     await presenter.submit('/use os');
     await presenter.submit('/use ops');
     await presenter.quickKey('1');
     assert.match(questions[5], /梳理本模块的学习起点/);
+    assert.equal(presenter.snapshot().entries[0].text, '梳理本模块学习起点');
     assert.equal(questions.length, 6);
   } finally { release.resolve(); await presenter.shutdown(); }
 
@@ -542,7 +545,7 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
     }
     assert.equal(questions[6], '/brief 这个字符串是什么意思？');
     assert.equal(questions.length, 7);
-    assert.match(plain(wire), /MISSION · 当前断点[\s\S]*▌ \/brief 这个字符串是什么意思/);
+    assert.match(plain(wire), /os  ·  操作系统[\s\S]*┃ \/brief 这个字符串是什么意思/);
     assert.doesNotMatch(plain(wire), /MODULES|lobby/);
   } finally {
     input.emit('keypress', '', { name: 'c', ctrl: true });
@@ -550,27 +553,27 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
   }
 }));
 
-test('对话折行续接细轨，代码、列表和英文标识完整，翻阅时不跳回末尾', () => {
+test('对话代码、列表和英文标识完整，无行内底色补丁，翻阅时不跳回末尾', () => {
   const body = '**加粗** 后面说明，先查 `kernel/swtch.S` 和 forkret()。\n\n' +
     '1. 第一步先对齐调用栈，包括所有中间状态与寄存器。\n```asm\n    mv a0, a1\n```';
   const rendered = renderText(body, 26);
-  assert.match(rendered.join(''), /38;2;96;165;250;48;2;30;41;59m kernel\/swtch\.S /);
+  assert.match(rendered.join(''), /4;38;2;226;221;210mkernel\/swtch\.S/u);
+  assert.doesNotMatch(rendered.join(''), /48;2;/u);
   const lines = rendered.map(plain);
   assert.ok(lines.some((line) => line.includes('forkret()')));
-  assert.ok(lines.includes('▎ asm'));
-  assert.ok(lines.includes('▎     mv a0, a1'));
+  assert.ok(lines.some((line) => line.startsWith('─ asm ')));
+  assert.ok(lines.includes('│     mv a0, a1'));
   assert.ok(lines.some((line) => line.startsWith('   状态') || line.startsWith('   ')));
   const view = { module: 'os', entries: [{ type: 'agent', text: body, elapsed: 4100 }] };
   const screen = (data, scroll = 0, previousLength) =>
     terminalFrame(data, [], 0, scroll, 31, 18, { now: 4100, previousLength });
-  assert.ok(screen(view).lines.map(plain).includes('│ '));
   const long = { ...view, entries: [...view.entries, { type: 'agent', text: '早先的记录\n'.repeat(40) }] };
   const before = screen(long, 25);
   const after = screen({ ...long, entries: [...long.entries, { type: 'user', text: '最新的输入' }] }, before.offset, before.length);
   assert.deepEqual(after.lines, before.lines);
 });
 
-test('标题与两列缩进建立层级，路径突出，表格和长网址不打断阅读', () => {
+test('标题与两列缩进建立层级，路径下划线突出且无底色补丁，表格和长网址不打断阅读', () => {
   const body = [
     '先说结论。',
     '### 下一步读哪里',
@@ -588,9 +591,12 @@ test('标题与两列缩进建立层级，路径突出，表格和长网址不�
   assert.match(text, /结论。\n\n下一步读哪里\n  比较/u);
   const firstSection = text.split('下一步读哪里\n')[1].split('设计对照')[0];
   assert.ok(firstSection.split('\n').filter(Boolean).every((line) => line.startsWith('  ')));
-  assert.match(rendered.find((row) => plain(row) === '下一步读哪里'), /\x1b\[1;38;2;248;250;252m/u);
-  for (const filename of ['kernel/proc.c', 'Makefile']) assert.ok(rendered.join('').includes('38;2;96;165;250m' + filename));
-  assert.ok(rendered.join('').includes('38;2;96;165;250;48;2;30;41;59m D:\\Course Files\\proc.c '));
+  assert.match(rendered.find((row) => plain(row) === '下一步读哪里'), /\x1b\[1;38;2;240;240;236m/u);
+  for (const filename of ['kernel/proc.c', 'Makefile']) {
+    assert.ok(rendered.join('').includes('4;38;2;226;221;210m' + filename));
+  }
+  assert.ok(rendered.join('').includes('1;4;38;2;226;221;210mD:\\Course Files\\proc.c'));
+  assert.doesNotMatch(rendered.join(''), /48;2;/u);
   assert.match(text, /设计对照\n  · 谁有地址空间？\n    值得看的设计：Linux[\s\S]*资料：Linux 源码 ↗\n\n  · 调度谁？/u);
   assert.match(text, /clone\(2\) ↗/u);
   assert.doesNotMatch(text, /\|---|###|https:\/\/|\[Linux 源码\]|\x1b/u);
@@ -608,25 +614,25 @@ test('C 语法着色保留行号与跨行注释，长签名在窄窗完整续行
     '~~~',
   ].join('\n');
   const wide = renderText(body, 94);
-  assert.deepEqual(wide.map(plain).slice(1), body.split('\n').slice(1, -1).map((row) => '▎ ' + row));
+  assert.deepEqual(wide.map(plain).slice(1, -1), body.split('\n').slice(1, -1).map((row) => '│ ' + row));
   const raw = wide.join('\n');
-  assert.match(raw, /38;2;148;163;184m1101/u);
-  assert.match(raw, /38;2;231;174;222mstatic/u);
-  assert.match(raw, /38;2;141;215;236mint/u);
-  assert.match(raw, /38;2;141;215;236mtask_struct/u);
-  assert.match(raw, /38;2;157;188;255mdup_task_struct/u);
-  assert.match(raw, /38;2;141;153;171m +if \(not_code\) \*\//u);
-  assert.match(raw, /38;2;242;197;141m4/u);
-  assert.match(raw, /38;2;180;217;161m"ok"/u);
+  assert.match(raw, /38;2;94;94;88m1101/u);
+  assert.match(raw, /1;38;2;240;240;236mstatic/u);
+  assert.match(raw, /38;2;214;199;178mint/u);
+  assert.match(raw, /38;2;214;199;178mtask_struct/u);
+  assert.match(raw, /38;2;221;220;213mdup_task_struct/u);
+  assert.match(raw, /38;2;107;107;101m +if \(not_code\) \*\//u);
+  assert.match(raw, /38;2;212;163;115m4/u);
+  assert.match(raw, /38;2;154;181;154m"ok"/u);
   const narrow = renderText(body, 31);
   const lines = narrow.map(plain);
   assert.ok(narrow.every((line) => widthOf(line) <= 31));
-  const signature = lines.slice(1, lines.findIndex((line) => line.startsWith('▎ 1102')))
-    .map((line) => line.replace(/^▎ (?:↳ )?/u, '')).join('');
+  const signature = lines.slice(1, lines.findIndex((line) => line.startsWith('│ 1102')))
+    .map((line) => line.replace(/^│ (?:↳ )?/u, '')).join('');
   assert.equal(signature, body.split('\n')[1]);
   assert.ok(lines.some((line) => line.includes('dup_task_struct')));
   assert.equal(lines.join('').match(/1101/gu).length, 1);
-  assert.ok(lines.some((line) => line.startsWith('▎ ↳ ')));
+  assert.ok(lines.some((line) => line.startsWith('│ ↳ ')));
 });
 
 test('text 围栏、长路径与普通文本缩窗不截尾，放宽会恢复可用行宽', () => {
@@ -637,29 +643,27 @@ test('text 围栏、长路径与普通文本缩窗不截尾，放宽会恢复可
   const screen = (cols) => terminalFrame(view, [], 0, Infinity, cols, 42);
   const narrow = screen(34);
   const lines = narrow.lines.map(plain);
-  const literalRows = lines.flatMap((row) => row.startsWith('│ ▎ ') && row !== '│ ▎ text'
-    ? [row.slice(4).replace(/^↳ /u, '')] : []);
+  const literalRows = lines.flatMap((row) => row.startsWith('│ ') ? [row.slice(2).replace(/^↳ /u, '')] : []);
   assert.equal(literalRows.join(''), text);
-  assert.match(lines.join(''), /KEEP_TAIL[\s\S]*finish\.c[\s\S]*END/u);
+  assert.match(lines.join(''), /finish\.c[\s\S]*END/u);
   assert.doesNotMatch(lines.filter((row) => row.startsWith('│ ')).join(''), /›|…/u);
   assert.ok(narrow.lines.every((row) => widthOf(row) < 34));
   assert.ok(screen(108).length < narrow.length);
 });
 
-test('用户色块完整包住续行，Codex 回复有明确标题但不套色块', () => {
+test('用户消息用极细竖轨区分且零背景底色，Codex 回复保留简洁元信息头', () => {
   const view = { module: 'os', entries: [
     { type: 'user', text: '帮我看看。我想知道父进程和子进程从哪里分开。' },
     { type: 'agent', text: '从复制任务结构开始。', elapsed: 2100, modelSettings: { model: 'fixture' } },
   ] };
   const frame = terminalFrame(view, [], 0, 0, 33, 18);
   const rows = frame.lines;
-  const user = rows.filter((row) => plain(row).startsWith('▌ '));
-  assert.equal(user.length, 3);
-  assert.match(plain(user[0]), /^▌ 你/u);
-  assert.ok(user.every((row) => row.includes('48;2;36;50;73') && widthOf(row) === 32));
-  const agent = rows.filter((row) => /^(?:◈ Codex|│ )/u.test(plain(row)));
-  assert.match(plain(agent[0]), /^◈ Codex {2}· {2}os/u);
-  assert.ok(agent.every((row) => !row.includes('48;2;36;50;73')));
+  const user = rows.filter((row) => plain(row).startsWith('┃ '));
+  assert.equal(user.length, 2);
+  assert.ok(user.every((row) => !row.includes('48;2;')));
+  const agentHeader = rows.find((row) => plain(row).startsWith('Codex'));
+  assert.match(plain(agentHeader), /^Codex  ·  fixture  ·  2s$/u);
+  assert.ok(rows.every((row) => !row.includes('48;2;')));
 });
 
 test('裁剪超长链接时不污染后续行的终端超链接状态', () => {

@@ -1,14 +1,9 @@
 import { skillName } from './cockpit-data.js';
-import { center, clean, clip, pad, widthOf } from './layout.js';
+import { clean, clip, pad, spaces, spread, widthOf } from './layout.js';
 import { renderText } from './markdown.js';
-import { divider, ink, palette as p } from './theme.js';
+import { ink, palette as p } from './theme.js';
 
-const bold = { bold: true };
-const heading = (title) => ink(title, p.primary, bold);
-const muted = (text) => ink(text, p.muted);
-const rail = (length) => ink(divider.repeat(length), p.rail);
-const badge = (text, color) => ink(text, color, bold);
-const inline = (text) => clean(text).replace(/\n/gu, ' ');
+const inline = (text) => clean(text ?? '').replace(/\n/gu, ' ').trim();
 
 function age(mtime, now) {
   const minutes = Math.floor(Math.max(0, now - mtime) / 60_000);
@@ -18,71 +13,114 @@ function age(mtime, now) {
   return [Math.floor(minutes / 1440) + ' 天前', Math.floor(minutes / 1440) + 'd ago'];
 }
 
-function item(mark, text, width, accent, color = p.body, markdown = false) {
-  const measure = widthOf(mark);
-  if (width <= measure) return [clip(inline(text), width)];
-  return renderText(inline(text), width - measure, { color, markdown }).map((line, index) =>
-    (index ? ' '.repeat(measure) : ink(mark, accent, bold)) + clip(line, width - measure));
+function row(tag, text, width, { tagColor = p.graphite, color = p.silver, markdown = false } = {}) {
+  const prefix = widthOf(tag);
+  if (width <= prefix + 2) return [clip(inline(text), width)];
+  const wrapped = renderText(inline(text), width - prefix, { color, markdown });
+  return wrapped.map((line, i) => (i ? spaces(prefix) : ink(tag, tagColor)) + clip(line, width - prefix));
 }
 
-function left(board, width, incidents) {
-  if (board.id === 'ops') return [
-    heading('ACTIVE INCIDENTS · 待根治债务'),
-    ...(incidents.length ? incidents.flatMap(({ id, description, source }) =>
-      item('▲ ', id + ' · ' + source + ' · ' + description, width, p.dirty)) :
-      item('● ', '暂无未结债务', width, p.clean)),
-    '', heading('GATE RULE · 结案红线'),
-    ...item('┃ ', '在 ops/evidence/ 留存验证回执，用 /incident close <ID> <回执文件> 结案。未结债务清空后恢复 CLEAN。', width, p.amber),
-  ];
-  return [
-    heading('MISSION · 当前断点'),
-    ...board.mission.flatMap((line) => item('┃ ', line, width, p.rail, p.body, true)),
-    '', heading('WATCHOUT · 记忆提示'),
-    ...(board.watchouts.length ? board.watchouts.flatMap((entry) => item('! ', entry, width, p.amber, p.body, true)) :
-      item('· ', '暂无长期记忆，可通过 /close 沉淀', width, p.meta, p.muted)),
-  ];
+function compactMount(board, width) {
+  const parts = [];
+  if (board.skills.length) parts.push(`${board.skills.length} skill${board.skills.length > 1 ? 's' : ''}`);
+  for (const [name] of board.resources) parts.push(inline(name));
+  if (board.hasMemory) parts.push(`memory(${board.memoryCount})`);
+  parts.push(`${board.evidenceCount} evidence`);
+  return row('挂载  ', parts.join(' · '), width, { color: p.graphite });
 }
 
-function right(board, width, shortAge) {
-  const files = ['state.md (' + board.stateLines + (board.stateLines === 1 ? ' line' : ' lines') + ' · ' + shortAge + ')',
-    'operator.md', 'focus.md', 'hygiene.md (自动嗅探已开启)', ...(board.hasMemory ? ['memory.md (' + board.memoryCount + ' 条)'] : [])];
-  const filled = Math.min(4, board.evidenceCount);
-  return [heading('MOUNTED CONTEXT'),
-    ...files.flatMap((file) => item('✓ ', file, width, p.clean, p.muted)),
-    '', heading('ARSENAL & EVIDENCE'),
-    ...item('· ', board.skills.length ? board.skills.map((file) => '[' + skillName(file) + ']').join(' ') : '暂无 Skill', width, p.ice, p.muted),
-    ...board.resources.flatMap(([name, path]) => item('· ', name + ': ' + path, width, p.file, p.muted)),
-    ...(board.resources.length ? [] : item('· ', '未配置外部资料根', width, p.meta, p.muted)),
-    ...item('■'.repeat(filled) + '□'.repeat(4 - filled) + '  ', board.evidenceCount + ' 份回执', width, filled ? p.ice : p.rail, p.muted),
+function leftColumn(board, width, incidents, dual) {
+  if (board.id === 'ops') {
+    const out = [];
+    if (incidents.length) {
+      incidents.forEach(({ id, description, source }, i) => {
+        const tag = i === 0 ? '债务  ' : '      ';
+        const lead = ink('▪ ', p.dirty) + ink(`${id} · ${source} · `, p.graphite);
+        const body = inline(description);
+        const room = width - widthOf(tag);
+        const lines = renderText(body, Math.max(8, room - widthOf(lead)), { color: p.bone, markdown: false });
+        lines.forEach((line, j) => {
+          out.push((j === 0 ? ink(tag, p.graphite) + lead : spaces(widthOf(tag) + widthOf(lead))) + line);
+        });
+      });
+    } else {
+      out.push(ink('债务  ', p.graphite) + ink('• ', p.clean) + ink('暂无未结债务', p.silver));
+    }
+    out.push(...row('闸门  ', '在 ops/evidence/ 留存回执，用 /incident close <ID> <回执文件> 结案。',
+      width, { tagColor: p.amber, color: p.graphite }));
+    if (!dual) out.push(...compactMount(board, width));
+    return out;
+  }
+
+  const out = [];
+  if (board.statusLine) out.push(...row('状态  ', board.statusLine, width, { color: p.bone, markdown: true }));
+  if (board.checkpoint) out.push(...row('续接  ', board.checkpoint, width, { color: p.silver, markdown: true }));
+  if (board.watchouts.length) {
+    board.watchouts.forEach((entry, i) => {
+      const label = i === 0 ? '雷区  ' : '      ';
+      const leadWidth = widthOf(label) + 2;
+      const wrapped = renderText(inline(entry), Math.max(8, width - leadWidth), { color: p.silver, markdown: true });
+      wrapped.forEach((line, j) => {
+        out.push((j === 0 ? ink(label, p.graphite) + ink('! ', p.amber, { bold: true }) : spaces(leadWidth)) + line);
+      });
+    });
+  }
+  if (!dual) out.push(...compactMount(board, width));
+  return out;
+}
+
+function rightColumn(board, width, shortAge) {
+  const lines = [
+    ink('CONTEXT', p.graphite, { bold: true }),
+    clip(ink('· ', p.dim) + ink(`state.md (${board.stateLines} lines · ${shortAge})`, p.graphite), width),
+    ...(board.hasMemory ? [clip(ink('· ', p.dim) + ink(`memory.md (${board.memoryCount} 条)`, p.graphite), width)] : []),
   ];
+  const skills = board.skills.length
+    ? board.skills.map((file) => '[' + inline(skillName(file)) + ']').join(' ')
+    : '暂无 Skill';
+  lines.push(...row('· ', skills, width, { tagColor: p.brass, color: p.silver }));
+  for (const [name, path] of board.resources) {
+    lines.push(...row('· ', `${inline(name)}: ${inline(path)}`, width, { tagColor: p.dim, color: p.graphite }));
+  }
+  lines.push(clip(ink('· ', p.dim) + ink(`${board.evidenceCount} 份回执`, p.graphite), width));
+  return lines;
 }
 
 export function renderCockpit(board, { width, dual, incidents = [], now = Date.now() }) {
   const dirty = board.id === 'ops' && incidents.length > 0;
-  const [longAge, shortAge] = age(board.mtime, now);
-  const icon = dirty ? ['╱▲╲', '▕ ! ▏', '╲ ╱'] : ['▄█▄', '▄█▒█▄', '▀█▀'];
-  const hues = dirty ? [p.dirty, p.amber, p.dirty] : [p.white, p.ice, p.mist];
-  const labels = [dirty ? badge('INCIDENT COCKPIT · ' + incidents.length + ' OPEN DEBT', p.dirty) :
-    heading(inline(board.name)), dirty ? heading(inline(board.name)) + muted(' · GATE') :
-    badge(inline(board.id), p.ice) + muted(' · EXPLORE'), muted('上次推进 ' + longAge)];
-  const top = icon.map((line, index) => clip(ink(pad(center(line, 5), 5), hues[index], bold) + '   ' + labels[index], width));
-  if (!dual) return [...top, '', ...left(board, width, incidents).map((line) => clip(line, width)), '',
-    ...right(board, width, shortAge).map((line) => clip(line, width))];
-  const lhs = Math.floor(width * 0.56);
-  const rhs = width - lhs - 2;
-  const a = left(board, lhs - 1, incidents), b = right(board, rhs, shortAge);
-  return [...top, '', ...Array.from({ length: Math.max(a.length, b.length) }, (_, i) =>
-    pad(clip(a[i] ?? '', lhs - 1), lhs) + ink('│', p.rail) + ' ' + clip(b[i] ?? '', rhs))];
+  const [, shortAge] = age(board.mtime, now);
+  const title = dirty
+    ? ink(`▪ GATE · ${incidents.length} OPEN DEBT`, p.dirty, { bold: true }) + ink('  ·  ' + inline(board.name), p.bone)
+    : ink(inline(board.id), p.bone, { bold: true }) + ink('  ·  ' + inline(board.name), p.silver);
+  const stamp = ink(`state · ${shortAge}`, p.dim);
+  const header = widthOf(title) + widthOf(stamp) + 2 <= width ? spread(title, stamp, width) : clip(title, width);
+  if (!dual) return [header, ...leftColumn(board, width, incidents, false).map((line) => clip(line, width))];
+
+  const lhs = Math.floor(width * 0.58);
+  const rhs = width - lhs - 3;
+  const a = leftColumn(board, lhs - 1, incidents, true);
+  const b = rightColumn(board, rhs, shortAge);
+  return [
+    header,
+    '',
+    ...Array.from({ length: Math.max(a.length, b.length) }, (_, i) =>
+      pad(clip(a[i] ?? '', lhs - 1), lhs) + ink('│', p.rule) + '  ' + clip(b[i] ?? '', rhs)),
+  ];
 }
 
 export function quickStart(board, width, incidents) {
-  const half = Math.floor((width - 3) / 2);
-  const separator = width >= 8 ? [rail(half) + ink(' ◈ ', p.rail) + rail(width - half - 3)] : [];
-  return [...separator,
-    clip(heading('QUICK START') + muted('   ') + badge('[Enter]', p.ice) +
-      muted(board.id === 'ops' && incidents.length ? ' 继续第一条债务' : ' 从断点续播'), width),
-    clip(badge('[1]', p.ice) + muted(board.skills.length
-      ? ' 使用 [' + inline(skillName(board.skills[0])) + ']' : ' 梳理本模块学习起点'), width),
-    clip(badge('[2]', p.ice) + muted(' 打开随手笔记'), width),
+  const resume = board.id === 'ops' && incidents.length ? '继续第一条债务' : '续播断点';
+  const skill = board.skills.length ? inline(skillName(board.skills[0])) : '学习起点';
+  const items = [
+    ink('Enter', p.brass, { bold: true }) + ink(' ' + resume, p.graphite),
+    ink('1', p.brass, { bold: true }) + ink(' ' + skill, p.graphite),
+    ink('2', p.brass, { bold: true }) + ink(' 随手笔记', p.graphite),
   ];
+  const sep = ink(' · ', p.dim);
+  const lead = ink('开局  ', p.graphite);
+  const single = lead + items.join(sep);
+  if (widthOf(single) <= width) return [single];
+  const first = lead + items[0] + sep + items[1];
+  if (widthOf(first) <= width) return [first, spaces(6) + items[2]];
+  return items.map((item, i) => clip((i === 0 ? lead : spaces(6)) + item, width));
 }

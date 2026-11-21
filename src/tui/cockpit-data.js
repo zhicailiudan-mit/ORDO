@@ -1,5 +1,6 @@
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { clip, plain, widthOf } from './layout.js';
 
 async function optional(read) {
   try { return await read(); } catch (error) {
@@ -11,6 +12,9 @@ const withoutComments = (text) => text.replace(/^\uFEFF/u, '').replace(/<!--[\s\
 const effective = (text) => withoutComments(text).split(/\r?\n/u).map((line) => line.trim())
   .filter((line) => line && !/^(?:#{1,6}(?:\s|$)|[-*_]{3,}$)/u.test(line))
   .map((line) => line.replace(/^(?:[-*+]\s+|\d+[.)]\s+)/u, '').trim()).filter(Boolean);
+
+const checkpointPattern = /^(?:\*\*)?(?:下次接续|下一步|接续点|当前断点|待续|next)\s*(?:\*\*)?[：:]\s*(.*)$/iu;
+const statusPattern = /^STATUS\s*:\s*/iu;
 
 // /close appends bullets; also keep hand-written paragraphs as one item each.
 function memoryEntries(text) {
@@ -35,6 +39,20 @@ async function names(directory) {
     .filter((file) => file.isFile()).map((file) => file.name);
 }
 
+function distill(text, maxWidth = 84) {
+  const cleanText = text
+    .replace(/`([^`]+)`/gu, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/gu, '$1')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  const firstSentence = cleanText.split(/(?<=[。！？])/u)[0]?.trim() || cleanText;
+  const candidate = firstSentence.length >= 16 ? firstSentence : cleanText;
+  if (widthOf(candidate) <= maxWidth) return candidate;
+  const raw = plain(clip(candidate, maxWidth)).slice(0, -1);
+  const safe = raw.replace(/[A-Za-z0-9_.\-/(]+$/u, '').replace(/[，、；：,; 的]+$/u, '');
+  return (widthOf(safe) >= maxWidth * 0.55 ? safe : raw.trimEnd()) + '…';
+}
+
 export async function readCockpit(module, { state, hasMemory }) {
   const { directory, resources } = module;
   const [mtime, memory, skills, evidence] = await Promise.all([
@@ -43,14 +61,26 @@ export async function readCockpit(module, { state, hasMemory }) {
     names(join(directory, 'skills')),
     names(join(directory, 'evidence')),
   ]);
-  const mission = effective(state);
-  const next = mission.find((line) => /^(?:\*\*)?(?:下一步|接续点)\s*[：:]/u.test(line));
+  const lines = effective(state);
+  const statusLine = (lines[0] ?? '').replace(statusPattern, '').trim();
+  const matched = lines.find((line) => checkpointPattern.test(line));
+  const checkpointBody = matched ? checkpointPattern.exec(matched)[1].trim() : (lines[1] ?? '');
+  const next = matched ?? lines.slice(0, 2).join('；');
+  const mission = [statusLine, checkpointBody && distill(checkpointBody)].filter(Boolean);
   const records = memory === undefined ? [] : memoryEntries(memory);
-  return { mtime, stateLines: state.replace(/\r?\n$/u, '').split(/\r?\n/u).length,
-    mission: mission.slice(0, 3), next: next ?? mission.slice(0, 3).join('；'),
-    memoryCount: records.length, watchouts: records.slice(-2).reverse(),
+  return {
+    mtime,
+    stateLines: state.replace(/\r?\n$/u, '').split(/\r?\n/u).length,
+    statusLine,
+    checkpoint: checkpointBody ? distill(checkpointBody) : '',
+    mission,
+    next,
+    memoryCount: records.length,
+    watchouts: records.slice(-2).reverse(),
     skills: skills.filter((name) => /\.md$/iu.test(name)).sort(),
-    resources: Object.entries(resources), evidenceCount: evidence.length };
+    resources: Object.entries(resources),
+    evidenceCount: evidence.length,
+  };
 }
 
 export const skillName = (file) => file.replace(/\.md$/iu, '');
@@ -64,4 +94,13 @@ export function openingPrompt(board, incidents, key) {
   if (first) return '继续处理第一条未结债务：' + first.id + ' · ' + sentence(first.description.trim()) +
     '先核对现有证据，再给出可验证的下一步。';
   return '从 state.md 的断点接着推进。' + sentence(board.next) + '请简短说明现在该做什么。';
+}
+
+export function openingDisplay(board, incidents, key) {
+  if (key === '1') return board.skills.length
+    ? `使用 [${skillName(board.skills[0])}]`
+    : '梳理本模块学习起点';
+  const first = board.id === 'ops' && incidents[0];
+  if (first) return `继续处理 ${first.id} · ${clip(first.description.trim(), 48)}`;
+  return '从当前断点续播';
 }

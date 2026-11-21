@@ -53,10 +53,10 @@ export function codeHighlighter(info, base) {
   let block = false;
 
   return (raw) => {
-    // Numbered snippets come from source readers. Keep the gutter out of the lexer.
+    // Keep source line-number gutters outside the lexer.
     const gutter = /^ *\d{1,7} {2}/u.exec(raw)?.[0] ?? '';
     const line = raw.slice(gutter.length);
-    let draw = ink(gutter, palette.muted);
+    let draw = ink(gutter, palette.dim);
     let cursor = 0;
     function paintComment(start) {
       const close = line.indexOf('*/', start);
@@ -78,11 +78,12 @@ export function codeHighlighter(info, base) {
       }
       const tail = line.slice(pattern.lastIndex);
       const taggedType = name && /\b(?:struct|enum|union|class)\s+$/u.test(line.slice(0, cursor));
-      const color = comment ? p.comment : directive ? p.directive : string ? p.string : numeric ? p.number :
-        keywords.has(name) ? p.keyword : taggedType || types.has(name) || /_t$/u.test(name) ? p.type :
-        /^(?:[A-Z_][A-Z\d_]{1,}|true|false|null|None)$/u.test(name) ? p.number :
-        /^\s*\(/u.test(tail) || profile.assembly && /^\s*$/u.test(line.slice(0, cursor)) ? p.call : base;
-      draw += ink(match[0], color);
+      const isKeyword = keywords.has(name);
+      const color = comment ? p.comment : directive ? p.directive : string ? p.string : numeric ? p.number
+        : isKeyword ? p.keyword : taggedType || types.has(name) || /_t$/u.test(name) ? p.type
+          : /^(?:[A-Z_][A-Z\d_]{1,}|true|false|null|None)$/u.test(name) ? p.number
+            : /^\s*\(/u.test(tail) || profile.assembly && /^\s*$/u.test(line.slice(0, cursor)) ? p.call : base;
+      draw += ink(match[0], color, { bold: isKeyword });
       cursor = pattern.lastIndex;
     }
     return { draw: draw + ink(line.slice(cursor), base), gutter };

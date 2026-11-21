@@ -27,11 +27,11 @@ export function inlineUnits(text, color, formatting, bold = false) {
   function prose(value, strong) {
     for (const word of value.match(tokens) ?? []) {
       const options = { bold: strong };
-      const foreground = strong ? palette.white : color;
+      const foreground = strong ? palette.bone : color;
       const [, before, token, after] = /^([('"\[{]*)(.*?)([.:;,!?'"\])}]*)$/u.exec(word) ?? [];
-      const draw = formatting && token && isFile(token) ?
-        ink(before, foreground, options) + ink(token, palette.file, options) + ink(after, foreground, options) :
-        /^\s+$/u.test(word) ? word : ink(word, foreground, options);
+      const draw = formatting && token && isFile(token)
+        ? ink(before, foreground, options) + ink(token, palette.file, { ...options, underline: true }) + ink(after, foreground, options)
+        : /^\s+$/u.test(word) ? word : ink(word, foreground, options);
       add(draw, word, closing.test(word));
     }
   }
@@ -42,14 +42,23 @@ export function inlineUnits(text, color, formatting, bold = false) {
       prose(value.slice(start, match.index), strong);
       const [, code, label, target, emphasis] = match;
       if (code !== undefined) {
-        const padded = ' ' + code + ' ';
-        add(ink(padded, isFile(code.trim()) ? palette.file : palette.ice, { bold: strong, bg: palette.code }), padded);
+        const filePath = isFile(code.trim());
+        const draw = filePath
+          ? ink(code, palette.file, { bold: strong, underline: true })
+          : ink(code, palette.sand, { bold: strong });
+        add(draw, code);
       } else if (label !== undefined) {
         let url;
         try { url = new URL(target).href; } catch {}
         if (url) {
           const caption = label + ' ↗';
-          add(`\x1b]8;;${url}\x1b\\` + ink(caption, palette.file, { bold: strong }) + '\x1b]8;;\x1b\\', caption);
+          add(
+            `\x1b]8;;${url}\x1b\\` +
+            ink(label, palette.file, { bold: strong, underline: true }) +
+            ink(' ↗', palette.graphite) +
+            '\x1b]8;;\x1b\\',
+            caption,
+          );
         } else prose(label, strong);
       } else render(emphasis, true);
       start = match.index + match[0].length;
