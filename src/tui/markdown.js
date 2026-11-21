@@ -1,4 +1,5 @@
-import { clean, clip, plain, spaces, widthOf, windowOf } from './layout.js';
+import { codeHighlighter } from './code-highlight.js';
+import { clean, clip, plain, spaces, widthOf, windowOf, wrapColumns } from './layout.js';
 import { inlineUnits } from './markdown-inline.js';
 import { ink, palette } from './theme.js';
 
@@ -7,8 +8,6 @@ const atx = /^ {0,3}#{1,6}\s+(.+?)\s*$/u;
 const tableCells = (line = '') => !line.includes('|') ? [] :
   line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/u).map((cell) => cell.trim().replace(/\\\|/g, '|'));
 
-// Whitespace and CJK boundaries wrap. An oversized word/path stays one row;
-// the display's horizontal viewport can reveal the rest without reflowing it.
 function fold(text, width, color, formatting, first = '', hanging = '', bold = false) {
   const lines = [];
   let line = first;
@@ -26,12 +25,45 @@ function fold(text, width, color, formatting, first = '', hanging = '', bold = f
     }
     if (hasText) { line += gap; size += widthOf(gap); }
     gap = '';
-    line += unit.draw;
-    size += unit.size;
+    if (size + unit.size <= width) {
+      line += unit.draw;
+      size += unit.size;
+    } else {
+      for (const part of wrapColumns(plain(unit.draw), width - size, width - widthOf(hanging))) {
+        if (part.from) {
+          lines.push(line);
+          line = hanging;
+          size = widthOf(hanging);
+        }
+        line += windowOf(unit.draw, part.width, part.from);
+        size += part.width;
+      }
+    }
     hasText = true;
   }
   lines.push(line);
   return lines;
+}
+
+function literal(line, width, section, highlight, color) {
+  const rail = section + ink('▎ ', palette.rail);
+  const room = width - widthOf(rail);
+  const styled = highlight?.(line);
+  if (widthOf(line) <= room) return [rail + (styled?.draw ?? ink(line, color))];
+  const gutter = widthOf(styled?.gutter ?? '') <= room - 6 ? styled?.gutter ?? '' : '';
+  const gutterWidth = widthOf(gutter);
+  const marker = room - gutterWidth >= 8 ? '↳ ' : '';
+  // Keep continuation space for identifiers when ORDO shares the screen with an editor.
+  const align = room >= 40 ? gutterWidth : 0;
+  const continuation = rail + spaces(align) + ink(marker, palette.meta);
+  const first = room - gutterWidth;
+  const body = line.slice(gutter.length);
+  return [...wrapColumns(body, first, room - align - marker.length)].map((part, i) => {
+    if (!styled) return (i ? continuation : rail) + ink(part.text, color);
+    return (i ? continuation : rail) + (i
+      ? windowOf(styled.draw, part.width, gutterWidth + part.from)
+      : windowOf(styled.draw, gutterWidth + part.width));
+  });
 }
 
 export function renderText(value, width, { color = palette.body, markdown = true } = {}) {
@@ -44,14 +76,15 @@ export function renderText(value, width, { color = palette.body, markdown = true
     const line = lines[i];
     const marker = markdown && fence.exec(line);
     if (open) {
-      if (marker && marker[1][0] === open[0] && marker[1].length >= open.length && !marker[2].trim()) {
+      if (marker && marker[1][0] === open.fence[0] && marker[1].length >= open.fence.length && !marker[2].trim()) {
         open = undefined;
-      } else rows.push(section + ink('▎ ', palette.rail) + ink(line, color));
+      } else rows.push(...literal(line, width, section, open.highlight, color));
       continue;
     }
     if (marker) {
-      open = marker[1];
-      rows.push(section + ink('▎ ' + (marker[2].trim() || 'code'), palette.meta));
+      const info = marker[2].trim();
+      open = { fence: marker[1], highlight: codeHighlighter(info, color) };
+      rows.push(clip(section + ink('▎ ' + (info || 'code'), palette.meta), width));
       continue;
     }
     if (markdown && !line.trim()) {

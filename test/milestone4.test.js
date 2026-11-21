@@ -416,7 +416,7 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
     const turn = presenter.submit('查调度器');
     await entered.promise;
     assert.equal(presenter.snapshot().waiting.phase, 'reasoning');
-    assert.match(screen(), /▌ 查调度器\n\n│ ◈  02\/03  os  ·  codex reasoning/u);
+    assert.match(screen(), /▌ 查调度器 *\n\n│ ◈  02\/03  os  ·  codex reasoning/u);
     release.resolve();
     await turn;
     assert.ok(phases.has('mounting') && phases.has('checking'));
@@ -594,6 +594,72 @@ test('标题与两列缩进建立层级，路径突出，表格和长网址不�
   assert.match(text, /设计对照\n  · 谁有地址空间？\n    值得看的设计：Linux[\s\S]*资料：Linux 源码 ↗\n\n  · 调度谁？/u);
   assert.match(text, /clone\(2\) ↗/u);
   assert.doesNotMatch(text, /\|---|###|https:\/\/|\[Linux 源码\]|\x1b/u);
+});
+
+test('C 语法着色保留行号与跨行注释，长签名在窄窗完整续行', () => {
+  const body = [
+    '~~~c',
+    '1101  static struct task_struct *dup_task_struct(struct task_struct *orig, int node)',
+    '1102  {',
+    '1103      /* 整段注释',
+    '1104         if (not_code) */',
+    '1105      return alloc_task_struct_node(4, "ok");',
+    '1106  }',
+    '~~~',
+  ].join('\n');
+  const wide = renderText(body, 94);
+  assert.deepEqual(wide.map(plain).slice(1), body.split('\n').slice(1, -1).map((row) => '▎ ' + row));
+  const raw = wide.join('\n');
+  assert.match(raw, /38;2;148;163;184m1101/u);
+  assert.match(raw, /38;2;231;174;222mstatic/u);
+  assert.match(raw, /38;2;141;215;236mint/u);
+  assert.match(raw, /38;2;141;215;236mtask_struct/u);
+  assert.match(raw, /38;2;157;188;255mdup_task_struct/u);
+  assert.match(raw, /38;2;141;153;171m +if \(not_code\) \*\//u);
+  assert.match(raw, /38;2;242;197;141m4/u);
+  assert.match(raw, /38;2;180;217;161m"ok"/u);
+  const narrow = renderText(body, 31);
+  const lines = narrow.map(plain);
+  assert.ok(narrow.every((line) => widthOf(line) <= 31));
+  const signature = lines.slice(1, lines.findIndex((line) => line.startsWith('▎ 1102')))
+    .map((line) => line.replace(/^▎ (?:↳ )?/u, '')).join('');
+  assert.equal(signature, body.split('\n')[1]);
+  assert.ok(lines.some((line) => line.includes('dup_task_struct')));
+  assert.equal(lines.join('').match(/1101/gu).length, 1);
+  assert.ok(lines.some((line) => line.startsWith('▎ ↳ ')));
+});
+
+test('text 围栏、长路径与普通文本缩窗不截尾，放宽会恢复可用行宽', () => {
+  const text = '  SUMMARY:中文🙂/alpha/beta/' + 'Z'.repeat(57) + 'KEEP_TAIL';
+  const path = 'D:\\Study\\' + 'q'.repeat(48) + '\\finish.c';
+  const body = '~~~text\n' + text + '\n~~~\n\n路径： `' + path + '`\n最后：' + 'W'.repeat(33) + 'END';
+  const view = { module: 'os', entries: [{ type: 'agent', text: body }] };
+  const screen = (cols) => terminalFrame(view, [], 0, Infinity, cols, 42);
+  const narrow = screen(34);
+  const lines = narrow.lines.map(plain);
+  const literalRows = lines.flatMap((row) => row.startsWith('│ ▎ ') && row !== '│ ▎ text'
+    ? [row.slice(4).replace(/^↳ /u, '')] : []);
+  assert.equal(literalRows.join(''), text);
+  assert.match(lines.join(''), /KEEP_TAIL[\s\S]*finish\.c[\s\S]*END/u);
+  assert.doesNotMatch(lines.filter((row) => row.startsWith('│ ')).join(''), /›|…/u);
+  assert.ok(narrow.lines.every((row) => widthOf(row) < 34));
+  assert.ok(screen(108).length < narrow.length);
+});
+
+test('用户色块完整包住续行，Codex 回复有明确标题但不套色块', () => {
+  const view = { module: 'os', entries: [
+    { type: 'user', text: '帮我看看。我想知道父进程和子进程从哪里分开。' },
+    { type: 'agent', text: '从复制任务结构开始。', elapsed: 2100, modelSettings: { model: 'fixture' } },
+  ] };
+  const frame = terminalFrame(view, [], 0, 0, 33, 18);
+  const rows = frame.lines;
+  const user = rows.filter((row) => plain(row).startsWith('▌ '));
+  assert.equal(user.length, 3);
+  assert.match(plain(user[0]), /^▌ 你/u);
+  assert.ok(user.every((row) => row.includes('48;2;36;50;73') && widthOf(row) === 32));
+  const agent = rows.filter((row) => /^(?:◈ Codex|│ )/u.test(plain(row)));
+  assert.match(plain(agent[0]), /^◈ Codex {2}· {2}os/u);
+  assert.ok(agent.every((row) => !row.includes('48;2;36;50;73')));
 });
 
 test('裁剪超长链接时不污染后续行的终端超链接状态', () => {

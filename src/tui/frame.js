@@ -2,7 +2,7 @@ import { hero } from './hero.js';
 import { quickStart, renderCockpit } from './cockpit.js';
 import { skillName } from './cockpit-data.js';
 import { editorFrame } from './editor.js';
-import { canvas, center, clean, clip, pad, spaces, widthOf } from './layout.js';
+import { canvas, center, clean, clip, pad, plain, spaces, widthOf } from './layout.js';
 import { renderText, textViewport } from './markdown.js';
 import { modelPanel } from './model-picker.js';
 import { activityMs, badge, divider, ink, palette as p, stages } from './theme.js';
@@ -75,7 +75,7 @@ function home(view, width, body, dual) {
   return [...body, ...panels(view, width, dual), ...(view.note ? ['', ...renderText(view.note, width, { markdown: false })] : [])];
 }
 
-function tracked(text, width, offset, { mark, color, textColor, markdown = false }, entry) {
+function tracked(text, width, offset, { mark, color, textColor, markdown = false, bg }, entry) {
   if (width <= 2) return renderText(text, width, { color: textColor, markdown }).map((line) => clip(line, width));
   let cached = entry && formattedEntries.get(entry);
   if (cached?.width !== width) {
@@ -83,7 +83,10 @@ function tracked(text, width, offset, { mark, color, textColor, markdown = false
     cached = { width, lines };
     if (entry) formattedEntries.set(entry, cached);
   }
-  return cached.lines.map((line) => ink(mark + ' ', color) + textViewport(line, width - 2, offset));
+  return cached.lines.map((line) => {
+    const visible = textViewport(line, width - 2, offset);
+    return ink(mark + ' ', color, { bg }) + (bg ? ink(pad(plain(visible), width - 2), textColor, { bg }) : visible);
+  });
 }
 
 function archive(text, width, offset) {
@@ -118,11 +121,13 @@ function chat(view, width, offset, now, dual, onBrief) {
       lines.push('', ...renderCockpit(entry.data, { width, dual, incidents: entry.incidents }));
     } else if (entry.type === 'agent') {
       const elapsed = Number.isFinite(entry.elapsed) ? ` · ${elapsedTime(entry.elapsed)}` : '';
-      lines.push('', clip(ink(`◈ ${view.module}`, p.ice, weight) +
-        ink('  ·  ' + (modelName(entry.modelSettings) || 'codex') + elapsed, p.meta), width),
+      const model = modelName(entry.modelSettings);
+      lines.push('', clip(ink('◈ Codex', p.primary, weight) +
+        ink(`  ·  ${view.module}${model ? '  ·  ' + model : ''}` + elapsed, p.meta), width),
         ...tracked(entry.text, width, offset, { mark: '│', color: p.rail, textColor: p.body, markdown: true }, entry));
     } else if (entry.type === 'user') {
-      lines.push('', ...tracked(entry.text, width, offset, { mark: '▌', color: p.ice, textColor: p.white }, entry));
+      lines.push('', clip(ink(pad('▌ 你', width), p.ice, { bg: p.user, bold: true }), width),
+        ...tracked(entry.text, width, offset, { mark: '▌', color: p.ice, textColor: p.white, bg: p.user }, entry));
     } else if (entry.type === 'alert') {
       const tip = `${entry.id} · /incident list 查看 · 误报：/incident dismiss ${entry.id} <理由>`;
       lines.push('', ...tracked('▲ HYGIENE FLAG · ' + entry.text, width, offset,

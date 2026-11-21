@@ -17,6 +17,28 @@ export const spaces = (n) => ' '.repeat(Math.max(0, n));
 export const pad = (text, width) => text + spaces(width - widthOf(text));
 export const center = (text, width) => spaces(Math.floor((width - widthOf(text)) / 2)) + text;
 
+export function* wrapColumns(text, first, following = first) {
+  const glyphs = segments(text);
+  let at = 0, from = 0, limit = Math.max(1, first);
+  while (at < glyphs.length) {
+    let end = at, width = 0, boundary, seenText = false;
+    while (end < glyphs.length) {
+      const glyph = glyphs[end];
+      const span = cells(glyph);
+      if (end > at && width + span > limit) break;
+      width += span;
+      end++;
+      seenText ||= /\S/u.test(glyph);
+      if (seenText && /[\s/\\,;(:[{，、；：]/u.test(glyph)) boundary = { end, width };
+    }
+    if (end < glyphs.length && boundary && boundary.width >= limit / 3) ({ end, width } = boundary);
+    yield { text: glyphs.slice(at, end).join(''), from, width };
+    from += width;
+    at = end;
+    limit = Math.max(1, following);
+  }
+}
+
 // Only layout-generated styles and links reach this function. A clipped wide glyph leaves
 // a blank cell rather than moving every following column by one.
 export function windowOf(text, width, from = 0) {
