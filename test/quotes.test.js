@@ -30,22 +30,22 @@ test('语录库按行解析、防重复，同轮按 70/30 出牌，未选中的�
   assert.deepEqual([bag.next().attribution, bag.next().text], ['本地优先', '新的！']);
 });
 
-test('短等待不抽牌，2 秒首播、每 5.5 秒换句，下一问接着抽；热刷新不回播本轮已展示', () => {
+test('短等待不抽牌，2 秒首播、每 10 秒换句，下一问接着抽；热刷新不回播本轮已展示', () => {
   const rotate = createQuoteRotation(preserveOrder);
   const quotes = { global: parseQuotes('- 一\n- 二\n- 三\n- 四') };
   let view = { module: 'fresh', quotes, waiting: { at: 0 } };
   const draw = (now) => rotate(view, now);
   assert.deepEqual(draw(1999), { nextAt: 2000 });
-  assert.equal(draw(2000).item.text, '一');
-  assert.equal(draw(7499).item.text, '一');
-  assert.equal(draw(7500).item.text, '二');
-  assert.equal(draw(13_000).item.text, '三');
+  assert.equal(draw(2000).nextAt, 12_000);
+  assert.equal(draw(11_999).item.text, '一');
+  assert.equal(draw(12_000).item.text, '二');
+  assert.equal(draw(22_000).item.text, '三');
   view = { ...view, waiting: undefined };
-  assert.deepEqual(draw(14_000), {});
-  view = { ...view, quotes: { global: parseQuotes('- 一\n- 二\n- 三\n- 四\n- 新') }, waiting: { at: 15_000 } };
-  assert.equal(draw(16_999).item, undefined);
-  assert.equal(draw(17_000).item.text, '新');
-  assert.equal(draw(22_500).item.text, '四');
+  assert.deepEqual(draw(23_000), {});
+  view = { ...view, quotes: { global: parseQuotes('- 一\n- 二\n- 三\n- 四\n- 新') }, waiting: { at: 24_000 } };
+  assert.equal(draw(25_999).item, undefined);
+  assert.equal(draw(26_000).item.text, '新');
+  assert.equal(draw(36_000).item.text, '四');
 });
 
 test('/quote add 写入两种库；未自带语录的新模块静默兜底，保存后热刷新且不注入 Codex', () => withWorkspace(async (workspace) => {
@@ -121,17 +121,17 @@ test('Windows 窄栏 VT 屏幕一行换三行再缩回，正式答复、输入�
   try {
     assert.doesNotMatch(snapshot.join('\n'), /前一条/);
     assert.match(await redraw(2000), /│ 前一条/);
-    await redraw(7500);
+    await redraw(12_000);
     const lines = snapshot.slice(snapshot.findIndex((row) => row.startsWith('│ 这是一句较长')));
     assert.equal(lines.slice(0, 3).map((row) => row.slice(2)).join(''), quote);
-    assert.doesNotMatch(await redraw(13_000), /前一条|上一帧|的末行/);
+    assert.doesNotMatch(await redraw(22_000), /前一条|上一帧|的末行/);
     assert.match(snapshot.join('\n'), /│ 后一条/);
     output.columns = 24;
     output.emit('resize');
     await new Promise(setImmediate);
     assert.doesNotMatch(snapshot.join('\n'), /后一条/);
     view = { ...view, busy: false, waiting: undefined, entries: [...view.entries, { type: 'agent', text: '正式答复' }] };
-    assert.doesNotMatch(await redraw(13_100), /上一帧|后一条|Esc 中止/);
+    assert.doesNotMatch(await redraw(22_100), /上一帧|后一条|Esc 中止/);
     assert.match(snapshot.join('\n'), /Codex\n正式答复[\s\S]*› /u);
   } finally { input.end(); await running; }
 });

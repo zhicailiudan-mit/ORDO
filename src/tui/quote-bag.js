@@ -1,6 +1,6 @@
 const sources = ['local', 'global'];
 const delay = 2000;
-const dwell = 5500;
+const dwell = 10_000;
 
 function shuffled(values, random) {
   const items = [...values];
