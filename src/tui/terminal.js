@@ -73,8 +73,9 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
       { now, quote: item, horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
         previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
     showingBrief = view.briefVersion ?? 0;
-    const interval = view.waiting ? activityMs : frame.animatedHero ? breathMs :
-      view.cockpit && !view.modelMenu && !view.approval ? 60_000 : undefined;
+    const interval = view.waiting || (view.exam && !view.approval && !view.modelMenu) ? activityMs
+      : frame.animatedHero ? breathMs
+        : view.cockpit && !view.modelMenu && !view.approval ? 60_000 : undefined;
     if (interval !== cadence) {
       clearInterval(animation);
       cadence = interval;
@@ -192,7 +193,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     } else if (view.approval && !reviewOther) {
       if (showingApproval && !view.busy && !key.ctrl && !key.meta) {
         if (text === 'y' || text === 'n') void lobby.submit(text)?.then(redraw);
-        if (text === 'o') reviewOther = true;
+        if (text === 'o' && view.approvalKind !== 'exam') reviewOther = true;
       }
     } else if (key.sequence === '\x16' || key.sequence === '\x1bv' || name === 'v' && (key.ctrl || key.meta)) {
       return pasteClipboard();

@@ -1,7 +1,8 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hygieneProtocol, readHygiene } from './hygiene.js';
 import { readState } from './modules.js';
+import { formatSkillInventory, scanSkills } from './skills.js';
 
 async function ifMissing(read, empty) {
   try {
@@ -30,7 +31,7 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     readHygiene(workspace),
     readState(directory),
     ifMissing(() => readFile(join(directory, 'memory.md'), 'utf8'), ''),
-    ifMissing(() => readdir(join(directory, 'skills'), { withFileTypes: true }), []),
+    scanSkills(workspace, directory),
   ]);
   const context = [
     `[当前模块]\n${id} · ${name}`,
@@ -40,10 +41,10 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     hygieneSignals && hygieneProtocol,
     `[模块状态：state.md]\n${state.trimEnd()}`,
     memory && `[模块记忆：memory.md]\n${memory.trimEnd()}`,
-    `[Skill 文件名（相对模块目录）]\n${skills.filter((entry) => entry.isFile()).map((entry) => `skills/${entry.name}`).sort().join('\n') || '无'}`,
+    `[可用 Skill 清单（同名时模块优先，正文按需读取）]\n${formatSkillInventory(skills)}`,
     `[外部资料路径]\n${Object.entries(resources).map(([label, path]) => `${label}: ${path}`).join('\n') || '无'}`,
   ].filter(Boolean).join('\n\n');
-  return { context, state, status, focus, hasMemory: Boolean(memory) };
+  return { context, state, status, focus, hasMemory: Boolean(memory), skills };
 }
 
 export async function assembleContext(workspace, module, options) {

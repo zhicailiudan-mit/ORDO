@@ -1,3 +1,4 @@
+import { formatCountdown } from '../core/exam.js';
 import { hero, renderLobby } from './hero.js';
 import { quickStart, renderCockpit } from './cockpit.js';
 import { skillName } from './cockpit-data.js';
@@ -17,12 +18,23 @@ function modelName(settings) {
   return settings?.model && clean(settings.model + (settings.effort ? ' / ' + settings.effort : '')).replace(/\n/g, ' ');
 }
 
-function status({ module = 'lobby', mode = 'EXPLORE', count = 0, modelSettings }, width) {
+function examClock(exam, clock) {
+  if (!exam) return undefined;
+  const remaining = exam.durationMs - (clock - exam.startedAt);
+  const timedOut = exam.timedOut || remaining <= 0;
+  return { timedOut, clock: formatCountdown(remaining) };
+}
+
+function status({ module = 'lobby', mode = 'EXPLORE', count = 0, modelSettings, exam }, width, clock) {
   const brand = ink('ORDO', p.bone, weight);
+  const timer = examClock(exam, clock);
+  const examTag = timer && ink(timer.timedOut ? `EXAM · ${timer.clock} 超时` : `EXAM · ${timer.clock}`,
+    timer.timedOut ? p.dirty : p.amber, weight);
+  const examShort = timer && ink(`EXAM ${timer.clock}`, timer.timedOut ? p.dirty : p.amber, weight);
   const scope = module === 'lobby'
     ? ink('  lobby', p.graphite)
-    : ink('  ' + module, p.silver) + ink(' · ', p.dim) + ink(mode, mode === 'GATE' ? p.dirty : p.graphite, { bold: mode === 'GATE' });
-  const shortLeft = brand + ink('  ' + module, p.graphite);
+    : ink('  ' + module, p.silver) + ink(' · ', p.dim) + (examTag ?? ink(mode, mode === 'GATE' ? p.dirty : p.graphite, { bold: mode === 'GATE' }));
+  const shortLeft = brand + ink('  ' + module, p.graphite) + (examShort ? ' ' + examShort : '');
   const fullLeft = brand + scope;
   const model = modelName(modelSettings);
   let right = badge(count, false);
@@ -75,6 +87,20 @@ function tracked(text, width, offset, { mark, color, textColor }) {
     ink(mark + ' ', color) + textViewport(line, width - 2, offset));
 }
 
+function examPreview(text, width, offset, verdict) {
+  const accent = verdict === 'PASS' ? p.clean : p.amber;
+  return clean(text).split('\n').flatMap((line, i) => {
+    if (!line.trim()) return [''];
+    const heading = i === 0 || /^── .+ ──$/u.test(line);
+    const meta = /^(?:主题|结论)：/u.test(line);
+    return tracked(line, width, offset, {
+      mark: '┃',
+      color: accent,
+      textColor: heading ? accent : meta ? p.silver : p.bone,
+    });
+  });
+}
+
 function archive(text, width, offset) {
   let fenced;
   return clean(text).split('\n').flatMap((line, i) => {
@@ -94,7 +120,11 @@ function archive(text, width, offset) {
 }
 
 function chat(view, width, offset, dual, onBrief) {
-  if (view.approval) return archive(view.text ?? view.body, width, offset);
+  if (view.approval) {
+    return view.approvalKind === 'exam'
+      ? examPreview(view.text ?? view.body, width, offset, view.exam?.verdict)
+      : archive(view.text ?? view.body, width, offset);
+  }
   const lines = [];
   if (view.cockpit) {
     const incidents = view.incidents ?? [];
@@ -131,16 +161,18 @@ function footerHints(view, overflowing, quickOnScreen) {
   if (view.modelMenu) return ['↑/↓ 移动', ['Enter 确认', 'Enter'], ['Esc 返回', 'Esc']];
   if (view.reviewOther) return [['Enter 生成新版', 'Enter'], ['Esc 返回预览', 'Esc'], ['Ctrl+O 换行', 'Ctrl+O']];
   if (view.revising) return [['Esc 中止修订', 'Esc'], '原草案保留'];
+  if (view.approvalKind === 'exam') return [['[y] 落盘并结束', '[y]'], ['[n] 放弃并结束', '[n]'], 'PgUp/PgDn 翻阅'];
   if (view.approval) return [['[y] 写入', '[y]'], ['[n] 丢弃', '[n]'], ['[o] 修订', '[o]'], 'PgUp/PgDn 翻阅'];
   if (view.home) return [['编号 / /use 进入', '编号 /use'], ['@模块 提问', '@模块'], ['/incident 台账', '/incident'],
     ['/quit 退出', '/quit'], ...(overflowing ? ['滚轮翻阅'] : [])];
-  if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
+  if (view.exam) return [['Enter 作答', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['/exam end 结案落盘', '/exam end'], ['/exam abort 取消', '/exam abort']];
+  if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], ['/exam 闭卷考核', '/exam'], ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
   if (view.quickStart) {
     const skill = view.cockpit?.skills[0];
     const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';
-    return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], ['/brief 简报', '/brief']];
+    return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], ['/exam 考核', '/exam']];
   }
-  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['/open 文件', '/open'],
+  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['/exam 考核', '/exam'], ['/open 文件', '/open'],
     ['/brief 简报', '/brief'], ['/close 归档', '/close'], ['/list 大厅', '/list'], ['/model 模型', '/model']];
 }
 
@@ -166,7 +198,7 @@ function footer(view, width, overflowing, quickOnScreen) {
 }
 
 export function terminalFrame(view, input, caret, scroll, columns, rows,
-  { now = performance.now(), horizontal = 0, previousLength, jumpBrief, quote } = {}) {
+  { now = performance.now(), clock = Date.now(), horizontal = 0, previousLength, jumpBrief, quote } = {}) {
   const { width, inset } = canvas(columns);
   const chrome = rows >= 7;
   const baseRows = chrome ? 4 : 1;
@@ -197,12 +229,19 @@ export function terminalFrame(view, input, caret, scroll, columns, rows,
   while (visible.length < room) visible.push('');
   const quickOnScreen = visible.some((line) => plain(line).includes('开局  ')) &&
     visible.some((line) => plain(line).includes('随手笔记'));
-  const topLine = view.count ? ink(faultDivider.repeat(width), p.dirtyDim) : ink(divider.repeat(width), p.rule);
-  const bottomLine = view.approval ? ink(divider.repeat(width), p.amber)
-    : view.mode === 'GATE' ? ink(faultDivider.repeat(width), p.dirtyDim) : ink(divider.repeat(width), p.rule);
+  const timer = examClock(view.exam, clock);
+  const topLine = view.count ? ink(faultDivider.repeat(width), p.dirtyDim)
+    : timer ? ink(divider.repeat(width), timer.timedOut ? p.dirtyDim : p.amber)
+      : ink(divider.repeat(width), p.rule);
+  const bottomLine = view.approvalKind === 'exam'
+    ? ink(divider.repeat(width), view.exam?.verdict === 'PASS' ? p.clean : p.amber)
+    : view.approval ? ink(divider.repeat(width), p.amber)
+      : timer ? ink(divider.repeat(width), timer.timedOut ? p.dirtyDim : p.amber)
+        : view.mode === 'GATE' ? ink(faultDivider.repeat(width), p.dirtyDim)
+          : ink(divider.repeat(width), p.rule);
   const [top, bottom] = chrome
-    ? [[status(view, width), topLine], [bottomLine, ...editor.lines, footer(view, width, length > room, quickOnScreen)]]
-    : [[room === 0 && wait.length ? wait[0] : status(view, width)], editor.lines];
+    ? [[status(view, width, clock), topLine], [bottomLine, ...editor.lines, footer(view, width, length > room, quickOnScreen)]]
+    : [[room === 0 && wait.length ? wait[0] : status(view, width, clock)], editor.lines];
   const waitFrom = Math.max(length - wait.length, start);
   const waitCount = wait.length ? Math.max(0, length - offset - waitFrom) : 0;
   const waitRows = !room && wait.length ? { from: 0, count: 1 }

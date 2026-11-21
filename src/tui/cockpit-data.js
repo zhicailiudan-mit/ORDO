@@ -53,7 +53,7 @@ function distill(text, maxWidth = 84) {
   return (widthOf(safe) >= maxWidth * 0.55 ? safe : raw.trimEnd()) + '…';
 }
 
-export async function readCockpit(module, { state, hasMemory }) {
+export async function readCockpit(module, { state, hasMemory, loadedSkills = [] }) {
   const { directory, resources } = module;
   const [mtime, memory, skills, evidence] = await Promise.all([
     stat(join(directory, 'state.md')).then(({ mtimeMs }) => mtimeMs),
@@ -68,6 +68,7 @@ export async function readCockpit(module, { state, hasMemory }) {
   const next = matched ?? lines.slice(0, 2).join('；');
   const mission = [statusLine, checkpointBody && distill(checkpointBody)].filter(Boolean);
   const records = memory === undefined ? [] : memoryEntries(memory);
+  const globalSkills = loadedSkills.filter(({ scope }) => scope === 'global').map(({ name }) => name);
   return {
     mtime,
     stateLines: state.replace(/\r?\n$/u, '').split(/\r?\n/u).length,
@@ -78,6 +79,7 @@ export async function readCockpit(module, { state, hasMemory }) {
     memoryCount: records.length,
     watchouts: records.slice(-2).reverse(),
     skills: skills.filter((name) => /\.md$/iu.test(name)).sort(),
+    globalSkills,
     resources: Object.entries(resources),
     evidenceCount: evidence.length,
   };

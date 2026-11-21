@@ -1,3 +1,4 @@
+import { parseExamArgs } from './exam.js';
 import { parseQuote } from './quotes.js';
 
 export const findModule = (modules, id) => modules.find((module) => module.id === id);
@@ -9,6 +10,13 @@ function quoteCommand(text, module) {
   if (!quote) return { type: 'notice', text: '用法：/quote add [--global] <正文> | <出处>（出处可省略）' };
   if (!module && !global) return { type: 'notice', text: '请先进入模块，或用 /quote add --global 写入全局语录。' };
   return { type: 'quote', global, quote };
+}
+
+function examCommand(text, activeModule) {
+  if (!activeModule) return { type: 'notice', text: '请先进入模块再用 /exam。' };
+  const parsed = parseExamArgs(text.slice('/exam'.length));
+  if (parsed.error) return { type: 'notice', text: parsed.error };
+  return { type: 'exam', ...parsed };
 }
 
 function incidentCommand(text, activeModule) {
@@ -27,7 +35,7 @@ function incidentCommand(text, activeModule) {
   return { type: 'notice', text: '用法：/incident add <描述>；/incident list；/incident dismiss <ID> <理由>；/incident close <ID> <回执文件>。' };
 }
 
-export function routeInput(input, modules, activeModule) {
+export function routeInput(input, modules, activeModule, { inExam = false } = {}) {
   const text = input.trim();
   if (!text) return { type: 'ignore' };
   if (text.startsWith('/')) {
@@ -49,22 +57,24 @@ export function routeInput(input, modules, activeModule) {
     if (command === '/close' && !args.length) {
       return activeModule ? { type: 'close' } : { type: 'notice', text: '请先进入模块再用 /close。' };
     }
+    if (command === '/exam') return examCommand(text, activeModule);
+    if (command === '/explain' && !args.length && inExam) return { type: 'exam', action: 'end' };
     if (command === '/incident') return incidentCommand(text, activeModule);
     if (command === '/quote') return quoteCommand(text, activeModule);
-    return { type: 'notice', text: '可用命令：/list、/use <模块>、/open <目标>、/paste、/brief、/close、/incident、/quote、/quit。' };
+    return { type: 'notice', text: '可用命令：/list、/use <模块>、/exam、/open <目标>、/paste、/brief、/close、/incident、/quote、/quit。' };
   }
   if (activeModule) return { type: 'message', text: input };
   if (/^[0-9]+$/u.test(text)) {
     const module = modules[Number(text) - 1];
-    return module ? { type: 'mount', module } :
-      { type: 'notice', text: '没有这个编号，请输入大厅列表显示的编号。' };
+    return module ? { type: 'mount', module }
+      : { type: 'notice', text: '没有这个编号，请输入大厅列表显示的编号。' };
   }
   if (text.startsWith('@')) {
     const address = /^\s*@(\S+)\s+(\S[\s\S]*)$/u.exec(input);
     if (!address) return { type: 'notice', text: '用法：@<模块 ID> <问题>。只进模块可输入编号。' };
     const module = findModule(modules, address[1]);
-    return module ? { type: 'mount', module, text: address[2] } :
-      { type: 'notice', text: '没有模块「' + address[1] + '」。请使用大厅显示的模块 ID。' };
+    return module ? { type: 'mount', module, text: address[2] }
+      : { type: 'notice', text: '没有模块「' + address[1] + '」。请使用大厅显示的模块 ID。' };
   }
   return { type: 'choose' };
 }

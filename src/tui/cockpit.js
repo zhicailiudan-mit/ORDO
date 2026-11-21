@@ -22,7 +22,11 @@ function row(tag, text, width, { tagColor = p.graphite, color = p.silver, markdo
 
 function compactMount(board, width) {
   const parts = [];
-  if (board.skills.length) parts.push(`${board.skills.length} skill${board.skills.length > 1 ? 's' : ''}`);
+  const localCount = board.skills.length;
+  const globalCount = board.globalSkills?.length ?? 0;
+  if (localCount && globalCount) parts.push(`${localCount + globalCount} skills (${globalCount} global)`);
+  else if (localCount) parts.push(`${localCount} skill${localCount > 1 ? 's' : ''}`);
+  else if (globalCount) parts.push(`${globalCount} global skill${globalCount > 1 ? 's' : ''}`);
   for (const [name] of board.resources) parts.push(inline(name));
   if (board.hasMemory) parts.push(`memory(${board.memoryCount})`);
   parts.push(`${board.evidenceCount} evidence`);
@@ -77,8 +81,12 @@ function rightColumn(board, width, shortAge) {
   ];
   const skills = board.skills.length
     ? board.skills.map((file) => '[' + inline(skillName(file)) + ']').join(' ')
-    : '暂无 Skill';
-  lines.push(...row('· ', skills, width, { tagColor: p.brass, color: p.silver }));
+    : (board.globalSkills?.length ? '' : '暂无 Skill');
+  if (skills) lines.push(...row('· ', skills, width, { tagColor: p.brass, color: p.silver }));
+  if (board.globalSkills?.length) {
+    const globals = 'global: ' + board.globalSkills.map((name) => '[' + inline(name) + ']').join(' ');
+    lines.push(...row('· ', globals, width, { tagColor: p.dim, color: p.graphite }));
+  }
   for (const [name, path] of board.resources) {
     lines.push(...row('· ', `${inline(name)}: ${inline(path)}`, width, { tagColor: p.dim, color: p.graphite }));
   }

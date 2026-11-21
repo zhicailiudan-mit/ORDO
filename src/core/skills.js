@@ -1,0 +1,107 @@
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+
+async function optional(read, fallback) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error.code === 'ENOENT') return fallback;
+    throw error;
+  }
+}
+
+function parseFrontmatter(text) {
+  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(text);
+  if (!match) return {};
+  const meta = {};
+  for (const line of match[1].split(/\r?\n/u)) {
+    const pair = /^([A-Za-z0-9_-]+)\s*:\s*(.+?)\s*$/u.exec(line);
+    if (!pair) continue;
+    const key = pair[1].toLowerCase();
+    if (key === 'name' || key === 'description') {
+      meta[key] = pair[2].replace(/^(['"])(.*)\1$/u, '$2').trim();
+    }
+  }
+  return meta;
+}
+
+async function scanDirectory(root, scope) {
+  const info = await optional(() => lstat(root), null);
+  if (!info?.isDirectory()) return [];
+  const entries = await readdir(root, { withFileTypes: true });
+  const results = [];
+  for (const entry of entries) {
+    let file, path, stem;
+    if (entry.isFile() && /\.md$/iu.test(entry.name)) {
+      file = entry.name;
+      path = join(root, entry.name);
+      stem = entry.name.replace(/\.md$/iu, '');
+    } else if (entry.isDirectory()) {
+      const candidate = join(root, entry.name, 'SKILL.md');
+      const child = await optional(() => lstat(candidate), null);
+      if (!child?.isFile()) continue;
+      file = `${entry.name}/SKILL.md`;
+      path = candidate;
+      stem = entry.name;
+    } else continue;
+    const content = await readFile(path, 'utf8');
+    const meta = parseFrontmatter(content);
+    const name = (meta.name || stem).trim();
+    results.push({
+      id: name.toLowerCase(),
+      name,
+      description: meta.description || '',
+      scope,
+      file,
+      path,
+      contextPath: scope === 'module' ? `skills/${file}` : `global/skills/${file}`,
+    });
+  }
+  return results;
+}
+
+export async function scanSkills(workspace, moduleDirectory) {
+  const [globalSkills, moduleSkills] = await Promise.all([
+    scanDirectory(join(workspace, 'global', 'skills'), 'global'),
+    moduleDirectory ? scanDirectory(join(moduleDirectory, 'skills'), 'module') : [],
+  ]);
+  const merged = new Map();
+  for (const skill of globalSkills) merged.set(skill.id, skill);
+  for (const skill of moduleSkills) merged.set(skill.id, skill);
+  return [...merged.values()].sort((a, b) => a.scope === b.scope
+    ? a.name.localeCompare(b.name)
+    : a.scope === 'module' ? -1 : 1);
+}
+
+export function formatSkillInventory(skills) {
+  if (!skills.length) return '无';
+  return skills.map((skill) => {
+    const label = skill.scope === 'module'
+      ? skill.contextPath
+      : `[global] ${skill.name} (${skill.path})`;
+    return skill.description ? `${label} — ${skill.description}` : label;
+  }).join('\n');
+}
+
+export async function readSkillByName(workspace, moduleDirectory, name) {
+  const target = name.trim().toLowerCase();
+  const skills = await scanSkills(workspace, moduleDirectory);
+  const found = skills.find((skill) => skill.id === target);
+  if (!found) return null;
+  const content = await readFile(found.path, 'utf8');
+  return { skill: found, content: content.replace(/^\uFEFF/u, '').trim() };
+}
+
+export async function skillStampTargets(workspace, moduleDirectory) {
+  const roots = [join(workspace, 'global', 'skills'), ...(moduleDirectory ? [join(moduleDirectory, 'skills')] : [])];
+  const targets = [...roots];
+  for (const root of roots) {
+    const info = await optional(() => lstat(root), null);
+    if (!info?.isDirectory()) continue;
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (entry.isFile() && /\.md$/iu.test(entry.name)) targets.push(join(root, entry.name));
+      else if (entry.isDirectory()) targets.push(join(root, entry.name), join(root, entry.name, 'SKILL.md'));
+    }
+  }
+  return targets;
+}

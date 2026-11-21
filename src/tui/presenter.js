@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/codex-session.js';
 import { openInZed } from '../adapters/zed.js';
+import { examOpeningDisplay, parseExamArgs } from '../core/exam.js';
 import { openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
 import { openingDisplay, openingPrompt, readCockpit } from './cockpit-data.js';
@@ -146,8 +147,8 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       anchor = view.text;
     } else if (!view.home && !view.approval && view.text.startsWith(anchor)) {
       note = view.text.slice(anchor.length).trim();
-      if (note.startsWith('错误：')) {
-        entries.push({ type: 'notice', text: note });
+      if (note.startsWith('错误：') || note.startsWith('系统：')) {
+        entries.push({ type: 'notice', text: note.replace(/^系统：/u, '') });
         anchor = view.text;
         note = '';
       }
@@ -176,11 +177,18 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     if (!first && !folded && !view.approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
     if (quick === '2') input = '/open note';
     const opening = quick === 'enter' || quick === '1';
-    const phase = (view.approval ? /^other\s+\S/u.test(input.trim()) : opening || first ||
+    const trimmed = input.trim();
+    const examParsed = !first && !folded && !view.home && !view.approval && /^\/exam(?:\s|$)/iu.test(trimmed)
+      ? parseExamArgs(trimmed.slice('/exam'.length)) : undefined;
+    const examStart = examParsed?.action === 'start' && !view.exam;
+    const examEnd = (examParsed?.action === 'end' || (!first && !folded && !view.home && !view.approval && /^\/explain$/iu.test(trimmed))) && Boolean(view.exam);
+    const phase = (view.approval ? /^other\s+\S/u.test(trimmed) : opening || first || examStart || examEnd ||
       (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close(?:\s|$))/u.test(input))
       ? 'mounting' : undefined;
-    const turn = { input, home: view.home, oldIds: new Set(view.incidentRecords.map(({ id }) => id)),
-      phase, at: performance.now(), display };
+    const turn = {
+      input, home: view.home, oldIds: new Set(view.incidentRecords.map(({ id }) => id)),
+      phase, at: performance.now(), display: display ?? (examStart ? examOpeningDisplay(examParsed) : undefined),
+    };
     pending = turn;
     note = '';
     archiveReceipt = false;
@@ -205,9 +213,10 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       const view = read();
       const live = pending?.prefix ? [{ type: 'user', text: pending.message },
         ...(pending.reply ? [{ type: 'agent', text: pending.reply, elapsed: pending.elapsed, modelSettings: pending.modelSettings }] : [])] : [];
+      const examNotice = view.exam?.timedOut && view.notice && !view.approval ? view.notice : '';
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
-        quickStart: Boolean(view.mounted && !asked && !view.approval),
-        note: [note, view.editWarning].filter(Boolean).join('\n'),
+        quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam),
+        note: [note, examNotice, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
         archiveReceipt,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,

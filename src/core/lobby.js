@@ -3,6 +3,7 @@ import { archivePreview, proposeArchive } from './archive.js';
 import { saveArchive } from './archive-files.js';
 import { loadModuleContext, readFocus } from './context.js';
 import { createDialogue } from './dialogue.js';
+import { buildExamContext, examOpeningPrompt, examSettlementPreview, proposeExamSettlement, saveExamSettlement } from './exam.js';
 import { resolveOpenTarget } from './open-target.js';
 import { workspaceStamp } from './workspace-refresh.js';
 import { readHygiene } from './hygiene.js';
@@ -10,12 +11,15 @@ import { addQuote, readQuotePools } from './quotes.js';
 import { changeIncidents, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
 import { findModule, routeInput } from './router.js';
+import { readSkillByName } from './skills.js';
 
 export async function openLobby(workspace, { connect = openCodexSession, openFile, describeModule, initialModule } = {}) {
   let modules;
   let incidents;
   let module;
   let dialogue;
+  let baseContext = '';
+  let exam;
   let body = '';
   let notice = '';
   let reply = '';
@@ -29,26 +33,53 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   let activeInput, briefVersion = 0;
   let quotes;
 
+  function examSnapshot() {
+    if (!exam) return undefined;
+    return {
+      startedAt: exam.startedAt,
+      durationMs: exam.durationMs,
+      durationLabel: exam.durationLabel,
+      topic: exam.topic,
+      timedOut: exam.timedOut,
+      settling: Boolean(exam.settlement),
+      verdict: exam.settlement?.verdict,
+    };
+  }
+
   function snapshot() {
     const count = openIncidents(incidents).length;
     const hygiene = count ? `DIRTY (${count})` : 'CLEAN';
     const name = module?.id ?? 'lobby';
     const gate = name === 'ops' && count > 0;
-    const mode = gate ? 'GATE' : 'EXPLORE';
+    const mode = exam ? 'EXAM' : gate ? 'GATE' : 'EXPLORE';
+    const approvalKind = draft ? 'archive' : exam?.settlement ? 'exam' : undefined;
     return {
       header: `[ORDO] MODULE: ${name} | MODE: ${mode} | HYGIENE: ${hygiene}`,
       compactHeader: `ORDO ${name} ${mode} ${hygiene}`,
       body: [
-        gate && !draft && incidentOverview(incidents) + '\n用 /incident close <ID> <回执文件> 结案。',
-        draft ? archivePreview(draft) : body, reply && `Codex: ${reply}`, notice,
+        gate && !draft && !exam?.settlement && incidentOverview(incidents) + '\n用 /incident close <ID> <回执文件> 结案。',
+        draft ? archivePreview(draft) : exam?.settlement ? examSettlementPreview(exam.settlement) : body,
+        reply && `Codex: ${reply}`,
+        notice,
       ].filter(Boolean).join('\n\n'),
       home: !module,
       busy,
-      approval: Boolean(draft),
+      approval: Boolean(approvalKind),
+      approvalKind,
+      exam: examSnapshot(),
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
       conversation: body, reply, notice, activeInput, briefVersion, quotes,
       stopped,
     };
+  }
+
+  function clearExam({ restoreContext = false } = {}) {
+    if (!exam) return;
+    clearTimeout(exam.timer);
+    exam = undefined;
+    if (restoreContext && dialogue) {
+      dialogue.updateContext(baseContext + '\n\n[EXAM 闭卷考核已结束，恢复常规对话模式。]');
+    }
   }
 
   async function refresh() {
@@ -57,7 +88,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
 
   async function readMount(target) {
     const next = await loadModuleContext(workspace, target);
-    const visible = { id: target.id, name: target.name, status: next.status, state: next.state, hasMemory: next.hasMemory };
+    const visible = {
+      id: target.id, name: target.name, status: next.status,
+      state: next.state, hasMemory: next.hasMemory, loadedSkills: next.skills,
+    };
     return { ...next, visible: { ...visible, ...await describeModule?.(target, visible) } };
   }
 
@@ -69,10 +103,11 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     if (stopped) return;
     module = target;
     mounted = next.visible;
+    baseContext = next.context;
     quotes = nextQuotes;
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
-    dialogue = createDialogue({ directory: module.directory, context: next.context, connect });
+    dialogue = createDialogue({ directory: module.directory, context: baseContext, connect });
     body = moduleWelcome(module, next);
     onChange();
   }
@@ -91,7 +126,8 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     if (next) {
       module = current;
       mounted = next.visible;
-      dialogue.updateContext(next.context);
+      baseContext = next.context;
+      dialogue.updateContext(exam ? baseContext + '\n\n' + exam.overlay : baseContext);
     } else body = overview(modules, incidents);
     workspaceUpdate = { modules, incidents, focus };
     editWarning = undefined;
@@ -104,6 +140,8 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   }
 
   async function release() {
+    clearExam();
+    baseContext = '';
     const previous = dialogue;
     dialogue = undefined;
     if (previous) await previous.close();
@@ -124,7 +162,26 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     body = overview(modules, incidents);
   }
 
+  async function decideExam(input) {
+    const choice = input.trim();
+    if (choice === 'n') {
+      const target = exam.settlement.file;
+      clearExam({ restoreContext: true });
+      body += `\n\n系统：已放弃写入 ${target}，考核已结束并恢复常规模式。`;
+      return;
+    }
+    if (choice !== 'y') return;
+    const settlement = exam.settlement;
+    busy = true;
+    onChange();
+    const receipt = await saveExamSettlement(settlement);
+    clearExam({ restoreContext: true });
+    await reloadWorkspace(true);
+    body += `\n\n系统：${receipt}`;
+  }
+
   async function decide(input) {
+    if (exam?.settlement) return decideExam(input);
     const choice = input.trim();
     if (choice === 'n') {
       draft = undefined;
@@ -199,9 +256,61 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     onChange();
   }
 
+  async function handleExam(action) {
+    if (action.action === 'abort') {
+      if (!exam) { notice = '当前未在 EXAM 考核模式。'; return; }
+      clearExam({ restoreContext: true });
+      body += '\n\n系统：已取消 EXAM 考核（未写入文件），已恢复常规模式。';
+      return;
+    }
+    if (action.action === 'end') {
+      if (!exam) { notice = '当前未在 EXAM 考核模式。用 /exam [时长] [主题] 开始闭卷考核。'; return; }
+      busy = true;
+      onChange();
+      const session = await dialogue.getSession();
+      if (!session || stopped || !exam) return;
+      const slice = dialogue.transcript.slice(exam.transcriptStart);
+      const settlement = await proposeExamSettlement({ module, exam, session, transcript: slice });
+      if (!stopped && exam) exam.settlement = settlement;
+      return;
+    }
+    if (exam) {
+      notice = '当前已在 EXAM 考核中；用 /exam end 结案落盘，或 /exam abort 取消。';
+      return;
+    }
+    await refreshIfChanged();
+    if (stopped) return;
+    const gate = await readSkillByName(workspace, module.directory, 'active-gate');
+    if (!gate) throw new Error('未找到 active-gate Skill，请确认 workspace/global/skills/active-gate/SKILL.md 存在。');
+    const overlay = buildExamContext(gate.content, { module, topic: action.topic, durationLabel: action.durationLabel });
+    const started = {
+      startedAt: Date.now(),
+      durationMs: action.durationMs,
+      durationLabel: action.durationLabel,
+      topic: action.topic,
+      timedOut: false,
+      timer: undefined,
+      transcriptStart: dialogue.transcript.length,
+      overlay,
+      settlement: undefined,
+    };
+    const timer = setTimeout(() => {
+      if (!exam || exam.timer !== timer || stopped) return;
+      exam.timedOut = true;
+      notice = 'EXAM 时间到：请收尾本轮回答后输入 /exam end 结案落盘。';
+      onChange();
+    }, action.durationMs);
+    timer.unref?.();
+    started.timer = timer;
+    exam = started;
+    dialogue.updateContext(baseContext + '\n\n' + overlay);
+    onChange();
+    await speak(examOpeningPrompt(started));
+  }
+
   async function act(input, attachments, asMessage) {
-    if (draft && input.trim() !== '/quit') return decide(input);
-    const action = asMessage && module ? { type: 'message', text: input } : routeInput(input, modules, module);
+    if ((draft || exam?.settlement) && input.trim() !== '/quit') return decide(input);
+    const action = asMessage && module ? { type: 'message', text: input } : routeInput(input, modules, module, { inExam: Boolean(exam) });
     notice = '';
     switch (action.type) {
       case 'quit':
@@ -217,7 +326,14 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         notice = target.repository ? '已交给 Zed 打开资料根。' : `已交给 Zed：${target.paths[0]}`;
         return;
       }
+      case 'exam':
+        await handleExam(action);
+        return;
       case 'close': {
+        if (exam) {
+          notice = '当前处于 EXAM 考核中，请先用 /exam end 结案落盘，或用 /exam abort 取消后再 /close。';
+          return;
+        }
         const current = dialogue;
         if (!current?.transcript.length) {
           notice = '当前模块没有可结算的对话；可以用 /list 回大厅。';
@@ -288,7 +404,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   function run(operation) {
     inFlight = Promise.resolve().then(operation).catch((error) => {
       const message = '错误：' + error.message;
-      if (!module || draft) notice = message;
+      if (!module || draft || exam?.settlement) notice = message;
       else body += '\n\n' + message;
     }).finally(() => {
       busy = revising = reloading = false;
