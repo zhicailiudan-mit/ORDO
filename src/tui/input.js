@@ -3,16 +3,16 @@ import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
 const prefix = '\x1b[<';
-const report = /^\x1b\[<(\d{1,5});\d{1,5};\d{1,5}([Mm])/u;
+const report = /^\x1b\[<(\d{1,5});(\d{1,5});(\d{1,5})([Mm])/u;
 const partialReport = /^\x1b\[<(?:\d{1,5};){0,2}\d{0,5}$/u;
 const pasteStart = '\x1b[200~';
 const pasteEnd = '\x1b[201~';
-export const mouseOn = '\x1b[?1000h\x1b[?1006h';
-export const mouseOff = '\x1b[?1006l\x1b[?1000l';
+export const mouseOn = '\x1b[?1002h\x1b[?1006h';
+export const mouseOff = '\x1b[?1006l\x1b[?1002l';
 
 // SGR reports can share a read with keyboard input or be split across reads.
 // Strip them before readline so mouse coordinates never reach the editor.
-export function listenToTerminalInput(input, onWheel, onPaste) {
+export function listenToTerminalInput(input, onWheel, onPaste, onPointer) {
   const keys = new PassThrough();
   emitKeypressEvents(keys);
   keys.on('keypress', (...args) => input.emit('keypress', ...args));
@@ -59,8 +59,13 @@ export function listenToTerminalInput(input, onWheel, onPaste) {
       const match = report.exec(pending);
       if (match) {
         pending = pending.slice(match[0].length);
-        const button = Number(match[1]) & ~28; // Shift/Alt/Ctrl modifier bits
-        if (match[2] === 'M' && (button === 64 || button === 65)) onWheel(button === 64 ? 1 : -1);
+        const code = Number(match[1]) & ~28; // Shift/Alt/Ctrl modifier bits
+        const down = match[4] === 'M';
+        if (down && (code === 64 || code === 65)) onWheel(code === 64 ? 1 : -1);
+        else if ([0, 2, 32].includes(code) || code === 3 && !down) onPointer?.({
+          row: Number(match[3]) - 1, column: Number(match[2]) - 1,
+          type: code === 32 ? 'move' : down ? 'press' : 'release', right: code === 2,
+        });
       } else if (partialReport.test(pending)) break;
       else pending = pending.slice(prefix.length);
     }

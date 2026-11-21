@@ -1,5 +1,6 @@
 import { center, clean, clip, pad, spaces, spread, widthOf, wrapColumns } from './layout.js';
 import { renderText } from './markdown.js';
+import { markLink } from './reference-links.js';
 import { breathMs, divider, faultDivider, ink, palette as p } from './theme.js';
 
 const letters = [
@@ -64,7 +65,8 @@ function moduleRows(modules, width) {
   const idWidth = Math.max(3, ...modules.map(({ id }) => widthOf(clean(id))));
   const indent = 3 + idWidth + 2;
   modules.forEach(({ id, name, status: stateText }, i) => {
-    out.push(clip(`${ink(String(i + 1), p.brass, weight)}  ${ink(pad(clean(id), idWidth), p.bone, weight)}  ${ink(clean(name ?? '').replace(/\n/gu, ' '), p.silver)}`, width));
+    const label = `${ink(String(i + 1), p.brass, weight)}  ${ink(pad(clean(id), idWidth), p.bone, { ...weight, underline: true })}  ${ink(clean(name ?? '').replace(/\n/gu, ' '), p.silver)}`;
+    out.push(clip(markLink(label, id, 'module'), width));
     const summary = clean(stateText ?? '').replace(/\n/gu, ' ').replace(/^STATUS\s*:\s*/iu, '').trim();
     if (summary) {
       const room = Math.max(6, width - indent);
@@ -79,9 +81,9 @@ function moduleRows(modules, width) {
   return out;
 }
 
-function dashboardItem(text, width, mark, color, textColor = p.silver) {
+function dashboardItem(text, width, mark, color, textColor = p.silver, markdown = false) {
   if (width <= 2) return [clip(clean(text), width)];
-  return renderText(text, width - 2, { color: textColor, markdown: false }).map((line, i) =>
+  return renderText(text, width - 2, { color: textColor, markdown }).map((line, i) =>
     (i ? '  ' : ink(mark + ' ', color)) + clip(line, width - 2));
 }
 
@@ -93,8 +95,8 @@ export function renderLobby(view, width, heroLines, dual) {
   const infoWidth = dual ? right : width;
   const modulesList = moduleRows(modules, moduleWidth);
   const info = [
-    heading('FOCUS'),
-    ...(focus.length ? focus.flatMap((line) => dashboardItem(line, infoWidth, '·', p.dim, p.silver)) : [ink('—', p.dim)]),
+    markLink(ink('FOCUS', p.graphite, { ...weight, underline: true }), 'focus'),
+    ...(focus.length ? focus.flatMap((line) => dashboardItem(line, infoWidth, '·', p.dim, p.silver, true)) : [ink('—', p.dim)]),
     '',
     heading('HYGIENE'),
     ...(count

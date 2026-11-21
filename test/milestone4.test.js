@@ -346,7 +346,7 @@ test('滚轮可上下翻历史，拆包的鼠标事件不会污染输入或触�
   }, { input, output });
   const flush = () => new Promise(setImmediate);
   try {
-    assert.match(painting, /\x1b\[\?1000h\x1b\[\?1006h/u);
+    assert.match(painting, /\x1b\[\?1002h\x1b\[\?1006h/u);
     assert.match(plain(painting), /HISTORY-20/u);
     painting = '';
     const draft = Buffer.from('中', 'utf8');
@@ -379,7 +379,7 @@ test('滚轮可上下翻历史，拆包的鼠标事件不会污染输入或触�
     input.end();
     await terminal;
   }
-  assert.match(painting, /\x1b\[\?1006l\x1b\[\?1000l/u);
+  assert.match(painting, /\x1b\[\?1006l\x1b\[\?1002l/u);
 });
 
 test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不重解协议', () => withWorkspace(async (workspace) => {

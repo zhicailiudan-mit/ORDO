@@ -83,3 +83,15 @@ export async function readWindowsClipboard(workspace) {
     throw new Error('读取 Windows 剪贴板失败，请重试或拖入本地文件。', { cause: error });
   }
 }
+
+export function writeWindowsClipboard(text) {
+  const copy = "$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); " +
+    'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetDataObject([Console]::In.ReadToEnd(), $true, 5, 35)';
+  return new Promise((resolve, reject) => {
+    const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', copy],
+      { windowsHide: true, timeout: 5000 }, (error) => error
+        ? reject(new Error('无法写入系统剪贴板，请重试。', { cause: error })) : resolve());
+    child.stdin.on('error', () => {}); // execFile reports child failure, including a closed input pipe.
+    child.stdin.end(text, 'utf8');
+  });
+}

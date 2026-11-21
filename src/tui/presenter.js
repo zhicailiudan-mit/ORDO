@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/codex-session.js';
-import { openInZed } from '../adapters/zed.js';
+import { openDestination } from '../adapters/open-reference.js';
+import { resolveOpenTarget } from '../core/open-target.js';
 import { examOpeningDisplay, parseExamArgs } from '../core/exam.js';
 import { openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
@@ -35,7 +36,7 @@ function takeAlerts(text, incidents) {
 }
 
 export async function createPresenter(workspace, { connect = openCodexSession, discover = readCodexModels,
-  open = openInZed, initialModule, refreshEvery = 850 } = {}) {
+  open = openDestination, initialModule, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
   let core, pending, mounted, note = '', anchor = '', entries = [], notify = () => {};
   let archiveReceipt = false;
@@ -229,6 +230,15 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       return () => { notify = () => {}; };
     },
     submit,
+    async openReference(value) {
+      const view = read();
+      if (view.exam || view.approval) throw new Error('当前视图不打开引用。');
+      const module = view.home ? undefined : view.modules.find(({ id }) => id === view.module);
+      const target = await resolveOpenTarget(workspace, module, value, { existingOnly: true });
+      if (disposed || read().module !== view.module || read().exam || read().approval) return;
+      await open(target);
+      return target.page ? `已打开 PDF 第 ${target.page} 页` : target.line ? `已在 Zed 定位到第 ${target.line} 行` : '已打开引用';
+    },
     sendFirst: (input) => submit(input, { first: true }),
     quickKey: (key) => submit('', { quick: key }),
     modelKey: (name) => picker.key(name),

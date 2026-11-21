@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cleanupScreenshots, readWindowsClipboard } from '../adapters/windows-clipboard.js';
+import { cleanupScreenshots, readWindowsClipboard, writeWindowsClipboard } from '../adapters/windows-clipboard.js';
 import { createPresenter } from './presenter.js';
 import { driveTerminal } from './terminal.js';
 
@@ -16,7 +16,8 @@ export async function startTui(workspace = workspaceRoot, { initialModule, first
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端中运行 ORDO。');
   await cleanupScreenshots(workspace).catch((error) => console.error('ORDO：未能清理临时截图：' + error.message));
   await driveTerminal(await createPresenter(workspace, { initialModule }), { firstQuestion,
-    clipboard: () => readWindowsClipboard(workspace) });
+    clipboard: () => readWindowsClipboard(workspace),
+    copyText: process.platform === 'win32' ? writeWindowsClipboard : undefined });
 }
 
 export async function runTuiCommand(args = process.argv.slice(2)) {

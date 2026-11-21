@@ -26,16 +26,20 @@ export async function findZed(env = process.env, platform = process.platform) {
   throw new Error('找不到 Zed CLI。请将 Zed 的 bin 目录加入 PATH。');
 }
 
-export async function openInZed({ paths, createNote, repository }, { locate = findZed, launch = spawn } = {}) {
+export async function openInZed({ paths, createNote, repository, line, column }, { locate = findZed, launch = spawn } = {}) {
   const executable = await locate();
   if (createNote) {
     try { await writeFile(paths[0], '', { flag: 'wx' }); } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
   }
-  const args = [...(repository ? ['-a'] : []), '--', ...paths];
+  const args = [...(repository ? ['-a'] : []), '--', ...paths.map((path) => line ? `${path}:${line}:${column ?? 1}` : path)];
+  await launchDetached(executable, args, {}, launch);
+}
+
+export async function launchDetached(executable, args, options = {}, launch = spawn) {
   await new Promise((resolve, reject) => {
-    const child = launch(executable, args, { detached: true, stdio: 'ignore', shell: false, windowsHide: true });
+    const child = launch(executable, args, { ...options, detached: true, stdio: 'ignore', shell: false, windowsHide: true });
     child.once('error', reject);
     child.once('spawn', () => { child.unref(); resolve(); });
   });

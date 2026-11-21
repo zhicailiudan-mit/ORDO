@@ -1,6 +1,7 @@
 import { skillName } from './cockpit-data.js';
 import { clean, clip, pad, spaces, spread, widthOf } from './layout.js';
 import { renderText } from './markdown.js';
+import { markLink } from './reference-links.js';
 import { ink, palette as p } from './theme.js';
 
 const inline = (text) => clean(text ?? '').replace(/\n/gu, ' ').trim();
@@ -27,10 +28,13 @@ function compactMount(board, width) {
   if (localCount && globalCount) parts.push(`${localCount + globalCount} skills (${globalCount} global)`);
   else if (localCount) parts.push(`${localCount} skill${localCount > 1 ? 's' : ''}`);
   else if (globalCount) parts.push(`${globalCount} global skill${globalCount > 1 ? 's' : ''}`);
-  for (const [name] of board.resources) parts.push(inline(name));
+  for (const [key] of board.resources) {
+    const name = inline(key);
+    parts.push(`[${name}](<${name}:.>)`);
+  }
   if (board.hasMemory) parts.push(`memory(${board.memoryCount})`);
   parts.push(`${board.evidenceCount} evidence`);
-  return row('挂载  ', parts.join(' · '), width, { color: p.graphite });
+  return row('挂载  ', parts.join(' · '), width, { color: p.graphite, markdown: true });
 }
 
 function leftColumn(board, width, incidents, dual) {
@@ -76,8 +80,8 @@ function leftColumn(board, width, incidents, dual) {
 function rightColumn(board, width, shortAge) {
   const lines = [
     ink('CONTEXT', p.graphite, { bold: true }),
-    clip(ink('· ', p.dim) + ink(`state.md (${board.stateLines} lines · ${shortAge})`, p.graphite), width),
-    ...(board.hasMemory ? [clip(ink('· ', p.dim) + ink(`memory.md (${board.memoryCount} 条)`, p.graphite), width)] : []),
+    clip(ink('· ', p.dim) + markLink(ink('state.md', p.file, { underline: true }), 'state') + ink(` (${board.stateLines} lines · ${shortAge})`, p.graphite), width),
+    ...(board.hasMemory ? [clip(ink('· ', p.dim) + markLink(ink('memory.md', p.file, { underline: true }), 'memory') + ink(` (${board.memoryCount} 条)`, p.graphite), width)] : []),
   ];
   const skills = board.skills.length
     ? board.skills.map((file) => '[' + inline(skillName(file)) + ']').join(' ')
@@ -88,7 +92,8 @@ function rightColumn(board, width, shortAge) {
     lines.push(...row('· ', globals, width, { tagColor: p.dim, color: p.graphite }));
   }
   for (const [name, path] of board.resources) {
-    lines.push(...row('· ', `${inline(name)}: ${inline(path)}`, width, { tagColor: p.dim, color: p.graphite }));
+    const source = row('· ', `${inline(name)}: ${inline(path)}`, width, { tagColor: p.dim, color: p.graphite });
+    lines.push(...source.map((line) => markLink(line, `${name}:.`)));
   }
   lines.push(clip(ink('· ', p.dim) + ink(`${board.evidenceCount} 份回执`, p.graphite), width));
   return lines;

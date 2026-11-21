@@ -163,7 +163,7 @@ function footerHints(view, overflowing, quickOnScreen) {
   if (view.revising) return [['Esc 中止修订', 'Esc'], '原草案保留'];
   if (view.approvalKind === 'exam') return [['[y] 落盘并结束', '[y]'], ['[n] 放弃并结束', '[n]'], 'PgUp/PgDn 翻阅'];
   if (view.approval) return [['[y] 写入', '[y]'], ['[n] 丢弃', '[n]'], ['[o] 修订', '[o]'], 'PgUp/PgDn 翻阅'];
-  if (view.home) return [['编号 / /use 进入', '编号 /use'], ['@模块 提问', '@模块'], ['/incident 台账', '/incident'],
+  if (view.home) return [['点击模块或输入编号', '点选模块'], ['@模块 提问', '@模块'], '拖选复制', ['/incident 台账', '/incident'],
     ['/quit 退出', '/quit'], ...(overflowing ? ['滚轮翻阅'] : [])];
   if (view.exam) return [['Enter 作答', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['/exam end 结案落盘', '/exam end'], ['/exam abort 取消', '/exam abort']];
   if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], ['/exam 闭卷考核', '/exam'], ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
@@ -172,7 +172,7 @@ function footerHints(view, overflowing, quickOnScreen) {
     const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';
     return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], ['/exam 考核', '/exam']];
   }
-  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['/exam 考核', '/exam'], ['/open 文件', '/open'],
+  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['点击打开 / 拖选复制', '拖选复制'], ['/exam 考核', '/exam'], ['/open 文件', '/open'],
     ['/brief 简报', '/brief'], ['/close 归档', '/close'], ['/list 大厅', '/list'], ['/model 模型', '/model']];
 }
 
@@ -250,6 +250,6 @@ export function terminalFrame(view, input, caret, scroll, columns, rows,
     lines: [...top, ...visible, ...bottom].map((line) => spaces(inset) + clip(line, width)),
     cursorRow: rows - (chrome ? 1 : 0) - editor.lines.length + 1 + editor.row,
     cursor: inset + editor.column,
-    offset, length, room, waitRows, animatedHero: artwork?.animated,
+    offset, length, room, inset, bodyFrom: top.length, waitRows, animatedHero: artwork?.animated,
   };
 }

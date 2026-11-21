@@ -323,7 +323,8 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         await refreshIfChanged();
         const target = await resolveOpenTarget(workspace, module, action.target);
         await openFile(target);
-        notice = target.repository ? '已交给 Zed 打开资料根。' : `已交给 Zed：${target.paths[0]}`;
+        notice = target.url ? '已交给浏览器打开网页。' : target.page ? `已打开 PDF 第 ${target.page} 页。`
+          : target.repository ? '已交给 Zed 打开资料根。' : `已交给 Zed：${target.paths[0]}${target.line ? `:${target.line}` : ''}`;
         return;
       }
       case 'exam':

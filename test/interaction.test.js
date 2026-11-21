@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+import { resolveOpenTarget } from '../src/core/open-target.js';
+import { openDestination } from '../src/adapters/open-reference.js';
+import { openInZed } from '../src/adapters/zed.js';
+import { driveTerminal, terminalFrame } from '../src/tui/terminal.js';
+import { plain, widthOf } from '../src/tui/layout.js';
+import { linkAt } from '../src/tui/reference-links.js';
+import { withWorkspace } from './workspace-fixture.js';
+
+test('引用通过资源名寻址，Zed 参数保留行列，本地 PDF、网页各保留其定位信息', () => withWorkspace(async (workspace) => {
+  const root = join(workspace, 'Linux 资料');
+  const source = join(root, 'kernel', 'fork.c');
+  const pdf = join(root, '进程资料.pdf');
+  await mkdir(join(root, 'kernel'), { recursive: true });
+  await writeFile(source, 'int fork(void);\n');
+  await writeFile(pdf, '%PDF-1.7\n');
+  const module = { directory: join(workspace, 'modules', 'os'), resources: { linux: root } };
+  const resolve = (value) => resolveOpenTarget(workspace, module, value, { existingOnly: true });
+  const code = await resolve('linux/kernel/fork.c:42:8');
+  assert.deepEqual(code.paths, [source]);
+  let args;
+  await openInZed(code, { locate: async () => 'zed.exe', launch(_file, argv, options) {
+    assert.equal(options.shell, false);
+    args = argv;
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  } });
+  assert.deepEqual(args, ['--', `${source}:42:8`]);
+  assert.equal((await resolve('linux:kernel/fork.c#L42-L51')).line, 42);
+  assert.deepEqual((await resolve(`${pathToFileURL(source)}#L42`)).paths, [source]);
+  await openDestination(await resolve('linux:进程资料.pdf#page=6'), { platform: 'win32',
+    viewer: async () => 'edge.exe', launch(bin, argv) { assert.equal(bin, 'edge.exe'); args = argv; } });
+  assert.match(args[0], /^file:\/\/\/.+#page=6$/u);
+  const url = 'https://docs.example.test/org?ref=a&view=b#L31';
+  await openDestination(await resolve(url), { platform: 'win32', launch(_bin, argv, options) {
+    assert.equal(options.env.ORDO_WEB_URL, url);
+    assert.ok(!argv.some((arg) => arg.includes(url)));
+  } });
+  await assert.rejects(resolve('linux:missing.c:12'), /找不到文件/);
+  await assert.rejects(resolve('linux:../outside.c:12'), /不能越出/);
+  await assert.rejects(resolve('file://example.test/share/a.txt'), /不是可打开/);
+  await assert.rejects(resolve('javascript:doNotOpen()'), /不是可打开/);
+}));
+
+test('折行链接在每行保留命中区域，中文按屏幕列寻址', () => {
+  const caption = '这里查阅一个有中文标题并足够长的外部参考链接';
+  const url = 'https://docs.example.test/guide#chapter';
+  const frame = terminalFrame({ module: 'os', entries: [{ type: 'agent', text: `前缀 [${caption}](${url})` }] }, [], 0, 0, 25, 18);
+  const linked = frame.lines.filter((row) => row.includes(url));
+  assert.ok(linked.length >= 2);
+  for (const row of linked) {
+    const end = widthOf(row) - 1;
+    assert.equal(linkAt(row, end)?.value, url);
+  }
+});
+
+test('大厅点选，拖过链接只复制中文；点击链接不清草稿，考核不代开', { timeout: 7000 }, async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  const screen = [], copied = [], opened = [], submitted = [];
+  let outputText = '', notify;
+  const output = Object.assign(new Writable({ write(chunk, _encoding, done) {
+    const data = chunk.toString();
+    outputText += data;
+    for (const [, row, line] of data.matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/gu)) screen[Number(row) - 1] = plain(line);
+    done();
+  } }), { columns: 60, rows: 42 });
+  let view = { home: true, module: 'lobby', modules: [{ id: 'os', name: '操作系统', status: 'STATUS: 就绪' }] };
+  const reply = '[内核源码第一处](kernel/fork.c:43) [外部网页](https://docs.example.test/#x)';
+  const terminal = driveTerminal({ snapshot: () => view, listen(fn) { notify = fn; return () => {}; },
+    async submit(command) {
+      submitted.push(command);
+      view = { module: 'os', entries: [{ type: 'agent', text: reply }] };
+      notify();
+    },
+    async openReference(target) { opened.push(target); }, async shutdown() {},
+  }, { input, output, copyText: async (text) => { copied.push(text); } });
+  const tick = () => new Promise(setImmediate);
+  const where = (text) => {
+    const row = screen.findIndex((line) => line.includes(text));
+    assert.ok(row >= 0, `没看到 ${text}`);
+    return [widthOf(screen[row].slice(0, screen[row].indexOf(text))) + 1, row + 1];
+  };
+  const send = (button, [x, y], state = 'M') => input.write(`\x1b[<${button};${x};${y}${state}`);
+  try {
+    const module = where('操作系统');
+    send(0, module); send(0, module, 'm'); await tick();
+    assert.deepEqual(submitted, ['/use os']);
+    const head = where('内核源码第一处');
+    const tail = [head[0] + 7, head[1]];
+    send(0, head); send(32, tail); await tick();
+    assert.match(outputText, /\x1b\[7m/u);
+    send(0, tail, 'm'); await tick();
+    assert.deepEqual(copied, ['内核源码']);
+    assert.deepEqual(opened, []);
+    input.write('draft'); await tick();
+    const web = where('外部网页');
+    input.write('\x1b[<0;'); input.write(`${web[0]};${web[1]}M`); send(0, web, 'm'); await tick();
+    assert.deepEqual(opened, ['https://docs.example.test/#x']);
+    assert.match(screen.join('\n'), /draft/);
+    send(2, head); await tick();
+    assert.equal(copied.at(-1), 'kernel/fork.c:43');
+    view = { ...view, exam: { startedAt: Date.now(), durationMs: 60_000 } }; notify(); await tick();
+    const examLink = where('外部网页');
+    send(0, examLink); send(0, examLink, 'm'); await tick();
+    assert.equal(opened.length, 1);
+    assert.doesNotMatch(outputText, /\x1b\]8;;ordo-/u);
+  } finally { input.end(); await terminal; }
+});

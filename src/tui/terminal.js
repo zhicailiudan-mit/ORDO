@@ -5,11 +5,13 @@ import { clipboardUnits, pastedUnits, serializeDraft } from './attachments.js';
 import { canvas, clean, segments } from './layout.js';
 import { activityMs, breathMs } from './theme.js';
 import { createQuoteRotation } from './quote-bag.js';
+import { createPointer } from './pointer.js';
+import { terminalLinks } from './reference-links.js';
 export { terminalFrame } from './frame.js';
 
 const holdsRow = (range, row) => range && row >= range.from && row < range.from + range.count;
 
-export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard } = {}) {
+export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText } = {}) {
   const wait = Promise.withResolvers();
   const originalRaw = Boolean(input.isRaw);
   let buffer = [];
@@ -30,9 +32,11 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let animation;
   let cadence;
   let quoteTimer, quoteAt;
+  let pointerTimer, pointerNotice = '';
   let previous;
   let preserveTop = false;
   const rotateQuote = createQuoteRotation();
+  const pointer = createPointer();
 
   function paint() {
     if (closed) return;
@@ -69,7 +73,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
         redraw();
       }, Math.ceil(Math.max(0, nextAt - performance.now())));
     }
-    const frame = terminalFrame({ ...view, reviewOther, inputNotice }, buffer, caret, scroll, columns, rows,
+    const frame = terminalFrame({ ...view, reviewOther, inputNotice: inputNotice || pointerNotice }, buffer, caret, scroll, columns, rows,
       { now, quote: item, horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
         previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
     showingBrief = view.briefVersion ?? 0;
@@ -83,14 +87,16 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     }
     if (!view.modelMenu) scroll = frame.offset;
     preserveTop = true;
-    const changes = frame.lines.map((line, i) => {
+    const pickFrame = { ...frame, rows, columns, module: view.module };
+    const lines = pointer.update(pickFrame).map((line) => terminalLinks(line, !view.exam && !view.approval));
+    const changes = lines.map((line, i) => {
       const departed = holdsRow(previous?.waitRows, i) && !holdsRow(frame.waitRows, i);
       return !departed && sameSize && previous.lines[i] === line ? '' : `\x1b[${i + 1};1H${line}\x1b[0m\x1b[K`;
     }).join('');
     const cursor = `\x1b[${frame.cursorRow};${frame.cursor}H` + (view.modelMenu ? '\x1b[?25l' : '\x1b[?25h');
     if (changes) output.write('\x1b[?2026h\x1b[?25l' + changes + cursor + '\x1b[?2026l');
     else if (cursor !== previous?.cursor) output.write(cursor);
-    previous = { ...frame, columns, rows, cursor, archiveReceipt: view.archiveReceipt, overlay: Boolean(view.modelMenu) };
+    previous = { ...frame, lines, pickFrame, columns, rows, cursor, archiveReceipt: view.archiveReceipt, overlay: Boolean(view.modelMenu) };
   }
 
   function redraw() {
@@ -152,9 +158,43 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   }
 
   function scrollBy(lines) {
+    pointer.cancel();
     scroll = Math.max(0, scroll + lines);
     preserveTop = false;
     redraw();
+  }
+
+  function showPointerNotice(text) {
+    if (closed) return;
+    clearTimeout(pointerTimer);
+    pointerNotice = text;
+    pointerTimer = setTimeout(() => { pointerNotice = ''; redraw(); }, 2200);
+    redraw();
+  }
+
+  function mouse(event) {
+    const view = lobby.snapshot();
+    const action = pointer.event(event, previous?.pickFrame, !view.exam && !view.approval && !view.modelMenu);
+    redraw();
+    if (!action) return;
+    if (action.type === 'module') {
+      if (!view.home || view.busy) return;
+      if (buffer.length) return showPointerNotice('输入框还有草稿；清空后可点击切换。');
+      return afterSubmit(lobby.submit(`/use ${action.value}`));
+    }
+    if (action.type === 'copy') {
+      const write = copyText ?? ((text) => {
+        output.write(`\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`);
+      });
+      clipboardQueue = clipboardQueue.then(async () => {
+        if (closed) return;
+        await write(action.value);
+        showPointerNotice('已复制');
+      }).catch((error) => showPointerNotice(error.message));
+    } else if (lobby.openReference) {
+      void lobby.openReference(action.value).then((message) => { if (message) showPointerNotice(message); },
+        (error) => showPointerNotice(error.message));
+    }
   }
 
   function afterSubmit(turn) {
@@ -171,6 +211,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   }
 
   function keypress(text, key = {}) {
+    pointer.cancel();
     const name = key.name;
     if (key.ctrl && (name === 'c' || name === 'd')) return wait.resolve();
     const view = lobby.snapshot();
@@ -232,7 +273,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let stopInput;
   try {
     input.setRawMode(true);
-    stopInput = listenToTerminalInput(input, (direction) => scrollBy(direction * 3), pasteText);
+    stopInput = listenToTerminalInput(input, (direction) => scrollBy(direction * 3), pasteText, mouse);
     input.resume();
     output.write('\x1b[?1049h\x1b[?2004h' + mouseOn + '\x1b[2J');
     paint();
@@ -242,6 +283,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     closed = true;
     clearInterval(animation);
     clearTimeout(quoteTimer);
+    clearTimeout(pointerTimer);
     if (pending) clearImmediate(pending);
     stopListening();
     stopInput?.();
