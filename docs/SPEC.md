@@ -78,7 +78,7 @@ ordo/
 
 ### 4.1 确定性模块直达（控制面）
 - **CLI**：`ordo` 打开大厅；`ordo <模块 ID>` 跳过大厅直接挂载；`ordo <模块 ID> "首句问题"` 进入后发送一轮问题。
-- **Alma 手机入口**：`ordo --mobile [模块 ID ["首句问题"]]` 使用已有 Herdr Core（`hc`）单独打开 `ordo-mobile` 终端，在 Alma 选择这个终端。初次连接和断开回到后台时以 44 列 × 34 行呈现；查看器接管并传来新的行列时按实际大小重排。不改其它面板或全局配置。
+- **Alma 手机入口**：`ordo --mobile [模块 ID ["首句问题"]]` 使用已有 Herdr Core（`hc`）单独打开 `ordo-mobile` 终端。优先归入匹配 ORDO 目录的现有 Herdr 工作区，其次沿用发起命令的工作区，供 Alma 列出。初次连接和断开回到后台时以 44 列 × 34 行呈现；查看器接管并传来新的行列时按实际大小重排。不改其它面板或全局配置。
 - **大厅**：输入列表编号或 `/use <模块 ID>` 只挂载，不启动 Codex；`@<模块 ID> <问题>` 挂载并发送剥离前缀后的问题。编号与当前列表顺序一致。其余自然语言仅提示直达入口；旧 `aliases` 不参与导航。
 - **模块内**：用 `/use <模块 ID>` 切换，`/brief` 重显座舱，`/list` 回大厅。正常对话中的数字和 `@` 不是导航。已挂载同一模块时 `/use` 保留当前会话。
 - **其它命令**：`/exam [时长，默认 30m] [可选主题]`（`ops` 不使用）、`/exam end`（`EXAM` 态下 `/explain` 等价）、`/exam abort`、`/open <目标>`、`/paste`、`/incident add <描述>`、`/incident list`、`/incident dismiss <ID> <理由>`、`/incident reopen <ID> <理由>`、`/incident close <ID> <回执文件>`、`/close`、`/quit`。

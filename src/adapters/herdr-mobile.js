@@ -1,9 +1,21 @@
 import { spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
+import { relative } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const size = { cols: 44, rows: 34 };
 const terminalName = 'ordo-mobile';
+
+function workspaceLabels(terminals, cwd) {
+  const local = terminals.filter((t) => t.state === 'live' && typeof t.cwd === 'string' &&
+    !t.address.includes('/') && t.labels?.['herdr.space']);
+  const matches = local.filter((t) => relative(cwd, t.cwd) === '');
+  const caller = process.env.HC_TERMINAL_ID;
+  const spaces = new Set(matches.map((t) => t.labels['herdr.space']));
+  const space = matches.find((t) => t.address === caller)?.labels['herdr.space'] ??
+    (spaces.size === 1 ? spaces.values().next().value : local.find((t) => t.address === caller)?.labels['herdr.space']);
+  return { where: 'ORDO / ordo-mobile', ...(space && { 'herdr.space': space }) };
+}
 
 // Only launch our own program. Leave terminal sizing after attach to the viewer.
 export function openMobileTerminal({ cwd, entry, args = [] }, launch = spawn) {
@@ -32,20 +44,27 @@ export function openMobileTerminal({ cwd, entry, args = [] }, launch = spawn) {
     bridge.stdin.on('error', (error) => finish(undefined, error));
     bridge.stdout.on('error', (error) => finish(undefined, error));
     bridge.once('exit', () => finish(undefined, new Error(stderr.trim() || 'Herdr 连接未返回终端。')));
+    function request(id, method, params) {
+      bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    }
     lines.on('line', (line) => {
       let reply;
       try { reply = JSON.parse(line); } catch { return finish(undefined, new Error('Herdr 返回了无法解析的响应。')); }
-      if (reply.id !== 1) return;
+      if (reply.id === 1) {
+        if (reply.error) return finish(undefined, new Error(reply.error.message));
+        if (!Array.isArray(reply.result?.terminals)) return finish(undefined, new Error('Herdr 未返回终端列表。'));
+        request(2, 'terminal.run', { argv: [process.execPath, entry, ...args], cwd, size, name: terminalName,
+          env: { ORDO_HERDR_MOBILE: '1' }, labels: workspaceLabels(reply.result.terminals, cwd),
+          no_parent: true, no_notify: true, rm: true });
+        return;
+      }
+      if (reply.id !== 2) return;
       if (reply.error) return finish(undefined, new Error(`${reply.error.message}。若已打开 ordo-mobile，直接在 Alma 选它。`));
       if (!reply.result?.address) return finish(undefined, new Error('Herdr 未返回新终端地址。'));
       finish(reply.result);
     });
 
-    bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.run', params: {
-      argv: [process.execPath, entry, ...args], cwd, size, name: terminalName,
-      env: { ORDO_HERDR_MOBILE: '1' }, labels: { where: 'ORDO / ordo-mobile' },
-      no_parent: true, no_notify: true, rm: true,
-    } }) + '\n');
+    request(1, 'terminal.list', {});
   });
 }
 

@@ -30,15 +30,24 @@ test('Alma 手机入口只启动指定尺寸的独立 ORDO，不把用户首句�
     assert.deepEqual(args, ['connect']);
     assert.equal(opts.shell, false);
     const bridge = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
-    bridge.stdin.once('data', (chunk) => {
+    bridge.stdin.on('data', (chunk) => {
       const request = JSON.parse(chunk);
+      if (request.id === 1) {
+        assert.equal(request.method, 'terminal.list');
+        bridge.stdout.write(JSON.stringify({ id: 1, result: { terminals: [
+          { address: 'server/t8', cwd: 'fixture', state: 'live', labels: { 'herdr.space': 'remote' } },
+          { address: 't9', cwd: 'fixture', state: 'live', labels: { 'herdr.space': 'ordo-space' } },
+        ] } }) + '\n');
+        return;
+      }
       assert.equal(request.method, 'terminal.run');
       assert.deepEqual(request.params.argv.slice(1), ['src/ordo.js', 'os', prompt]);
       assert.deepEqual(request.params.size, { cols: 44, rows: 34 });
       assert.equal(request.params.name, 'ordo-mobile');
       assert.equal(request.params.env.ORDO_HERDR_MOBILE, '1');
       assert.equal(request.params.no_parent, true);
-      bridge.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"address":"t7"}}\n');
+      assert.equal(request.params.labels['herdr.space'], 'ordo-space');
+      bridge.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"address":"t7"}}\n');
     });
     return bridge;
   });

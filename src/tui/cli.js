@@ -21,6 +21,7 @@ export async function startTui(workspace = workspaceRoot, { initialModule, first
   if (process.env.ORDO_HERDR_MOBILE === '1') {
     delete process.env.ORDO_HERDR_MOBILE;
     releaseViewport = await keepMobileViewport(process.env.HC_TERMINAL_SOCKET, process.env.HC_TERMINAL_ID);
+    process.stdout.write('\x1b]0;ordo-mobile\x07');
   }
   try {
     await cleanupScreenshots(workspace).catch((error) => console.error('ORDO：未能清理临时截图：' + error.message));
