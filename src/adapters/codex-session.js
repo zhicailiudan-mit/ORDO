@@ -113,7 +113,7 @@ export async function openCodexSession({ directory, context }, connect = openCod
     async models() { return { settings, models: await modelCatalog(rpc) }; },
     refreshContext(context) {
       return rpc.request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer',
-        content: [{ type: 'input_text', text: 'ORDO 工作区已由用户编辑。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + context }],
+        content: [{ type: 'input_text', text: 'ORDO 工作区已更新。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + context }],
       }] });
     },
     async send(text, onDelta = () => {}, { outputSchema, model, effort, images = [], onProgress = () => {} } = {}) {

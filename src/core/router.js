@@ -60,8 +60,9 @@ export function routeInput(input, modules, activeModule, { inExam = false } = {}
     if (command === '/brief' && !args.length) {
       return activeModule ? { type: 'brief' } : { type: 'notice', text: '请先进入模块再用 /brief。' };
     }
-    if (command === '/close' && !args.length) {
-      return activeModule ? { type: 'close' } : { type: 'notice', text: '请先进入模块再用 /close。' };
+    if (command === '/close' && (!args.length || (args.length === 1 && args[0] === 'review'))) {
+      return activeModule ? { type: 'close', review: args[0] === 'review' } :
+        { type: 'notice', text: '请先进入模块再用 /close。' };
     }
     if (command === '/exam') return examCommand(text, activeModule);
     if (command === '/explain' && !args.length && inExam) return { type: 'exam', action: 'end' };

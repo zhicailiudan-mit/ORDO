@@ -434,7 +434,7 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
     assert.match(screen(), /Codex: 这行也是正文。[\s\S]*系统：卫生提醒 INC-EXAMPLE[\s\S]*┃ HYGIENE · INC-/u);
     assert.match(screen(), /▪ HYGIENE DIRTY \(1\)/u);
     assert.doesNotMatch(screen(), /\[\[HYGIENE_FLAG|checking hygiene/u);
-    await presenter.submit('/close');
+    await presenter.submit('/close review');
     assert.match(screen(), /原文：[\s\S]*拟写：[\s\S]*\[y\] 写入  ·  \[n\] 丢弃/u);
     assert.equal(await readFile(join(workspace, 'modules/os/state.md'), 'utf8'), original);
     await presenter.submit('n');

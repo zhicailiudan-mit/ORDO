@@ -205,7 +205,7 @@ test('/close 全会话深审；拒绝无审批和预览后冲突，y 同批保�
     await lobby.submit('第一轮的用户原话');
     await lobby.submit('后续的用户原话');
     const before = await readFile(index, 'utf8');
-    await lobby.submit('/close');
+    await lobby.submit('/close review');
     const view = lobby.snapshot();
     assert.equal(view.approval, true, view.body);
     assert.match(view.body, /global\/incidents\.json[\s\S]*早期回合的用户表述/);

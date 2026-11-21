@@ -55,7 +55,7 @@ async function accept(workspace) {
   async function propose(notes) {
     await lobby.submit('/use os');
     await lobby.submit(recordOnly + notes);
-    await lobby.submit('/close');
+    await lobby.submit('/close review');
     await new Promise(setImmediate);
     const view = lobby.snapshot();
     assert.ok(view.approval, view.body);

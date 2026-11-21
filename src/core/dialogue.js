@@ -56,8 +56,8 @@ export function createDialogue({ directory, context, connect }) {
         if (closed) return null;
         const visible = filterHygieneReply(stream || final || '').text;
         if (visible) transcript.push({ role: 'assistant', text: visible });
-        const { flags, reopens } = filterHygieneReply(typeof final === 'string' ? final : '');
-        return { text: visible, flags, reopens };
+        const { flags, reopens, progress } = filterHygieneReply(typeof final === 'string' ? final : '');
+        return { text: visible, flags, reopens, progress };
       } catch (error) {
         if (!closed) {
           const visible = filterHygieneReply(stream, true).text;

@@ -10,6 +10,7 @@ import { readHygiene } from './hygiene.js';
 import { addQuote, readQuotePools } from './quotes.js';
 import { changeIncidents, liveIncidentNotice, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
+import { saveProgress, savedProgress } from './progress.js';
 import { findModule, routeInput } from './router.js';
 import { readSkillByName } from './skills.js';
 
@@ -19,6 +20,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   let module;
   let dialogue;
   let baseContext = '';
+  let checkpoint, progressWarning;
   let exam, examRequest;
   let body = '';
   let notice = '';
@@ -61,6 +63,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         draft ? archivePreview(draft) : exam?.settlement ? examSettlementPreview(exam.settlement) : body,
         reply && `Codex: ${reply}`,
         notice,
+        !approvalKind && progressWarning,
       ].filter(Boolean).join('\n\n'),
       home: !module,
       busy,
@@ -69,7 +72,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       exam: examSnapshot(),
       examRequest,
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
-      conversation: body, reply, notice, activeInput, briefVersion, quotes,
+      conversation: body, reply, notice, progressWarning, activeInput, briefVersion, quotes,
       stopped,
     };
   }
@@ -89,7 +92,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   }
 
   async function readMount(target) {
-    const next = await loadModuleContext(workspace, target);
+    const next = await loadModuleContext(workspace, target, { progress: true });
     const visible = {
       id: target.id, name: target.name, status: next.status,
       state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
@@ -106,6 +109,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     module = target;
     mounted = next.visible;
     baseContext = next.context;
+    checkpoint = { state: next.state, memory: next.memory };
     quotes = nextQuotes;
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
@@ -129,6 +133,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       module = current;
       mounted = next.visible;
       baseContext = next.context;
+      checkpoint = { state: next.state, memory: next.memory };
       dialogue.updateContext(exam ? baseContext + '\n\n' + exam.overlay : baseContext);
     } else body = overview(modules, incidents);
     workspaceUpdate = { modules, incidents, focus };
@@ -144,6 +149,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   async function release() {
     clearExam();
     baseContext = '';
+    checkpoint = progressWarning = undefined;
     const previous = dialogue;
     dialogue = undefined;
     if (previous) await previous.close();
@@ -233,6 +239,9 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     await refreshIfChanged();
     if (stopped) return;
     const current = dialogue;
+    const before = checkpoint;
+    const directory = module.directory;
+    const autosave = !exam;
     activeInput = input;
     body += `\n\n你: ${input}`;
     busy = true;
@@ -247,6 +256,17 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       throw error;
     } finally {
       reply = '';
+    }
+    if (autosave && result.text?.trim()) {
+      try {
+        const { changed, warning } = await saveProgress(directory, before, result.progress);
+        if (!stopped) {
+          progressWarning = warning;
+          if (changed) await refreshIfChanged();
+        }
+      } catch (error) {
+        progressWarning = '本轮状态或记忆未自动保存：' + error.message;
+      }
     }
     if ((!result.flags.length && !result.reopens.length) || stopped) return;
     try {
@@ -355,6 +375,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         if (exam) {
           notice = '当前处于 EXAM 考核中，请先用 /exam end 结案落盘，或用 /exam abort 取消后再 /close。';
           return;
+        }
+        if (!action.review) {
+          const summary = await savedProgress(module.directory);
+          return returnAfterArchive([summary, progressWarning].filter(Boolean).join('\n\n'));
         }
         const current = dialogue;
         if (!current?.transcript.length) {

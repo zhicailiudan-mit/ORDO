@@ -187,7 +187,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     const examStart = examParsed?.action === 'start' && !view.exam;
     const examEnd = (examParsed?.action === 'end' || (!first && !folded && !view.home && !view.approval && /^\/explain$/iu.test(trimmed))) && Boolean(view.exam);
     const phase = (view.approval ? /^other\s+\S/u.test(trimmed) : opening || first || examStart && view.mounted?.hasGoal || examEnd ||
-      (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close(?:\s|$))/u.test(input))
+      (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close\s+review\s*$)/u.test(input))
       ? 'mounting' : undefined;
     const turn = {
       input, home: view.home, openIds: new Set(openIncidents(view.incidentRecords).map(({ id }) => id)),
@@ -221,7 +221,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       const examNotice = view.exam?.timedOut && view.notice && !view.approval ? view.notice : '';
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
         quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam && !view.examRequest),
-        note: [note, examNotice, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
+        note: [note, examNotice, view.progressWarning, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
         archiveReceipt,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,

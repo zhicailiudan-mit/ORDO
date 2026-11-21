@@ -43,17 +43,17 @@ async function readScopedFile(directory, file) {
   }
 }
 
-export async function saveArchive({ directory, workspace, changes }) {
+export async function saveArchive({ directory, workspace, changes, conflict = '在归档期间已变化，请重新 /close review。' }) {
   const target = ({ file, scope }) => join(scope === 'global' ? join(workspace, 'global') : directory, file);
   async function expect(entry, previous) {
     const value = entry.scope === 'global'
       ? await readGlobalArchiveFile(workspace, entry.file)
       : await readArchiveFile(directory, entry.file);
-    if (value !== previous) throw new Error(`${entry.file} 在归档期间已变化，请重新 /close。`);
+    if (value !== previous) throw new Error(`${entry.file} ${conflict}`);
   }
   const ordered = [...changes.filter(({ file }) => file !== 'state.md'), ...changes.filter(({ file }) => file === 'state.md')];
   for (const entry of ordered) await expect(entry, entry.before);
-  // All bytes and recovery copies are staged on the same volume, after approval.
+  // Stage all writes and recovery copies on the same volume before publishing.
   const stage = await mkdtemp(join(directory, '.ordo-archive-'));
   const applied = [];
   let skillDirCreated = false;

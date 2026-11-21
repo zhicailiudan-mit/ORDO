@@ -1,18 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readArchiveFile } from './archive-files.js';
+import { progressProtocol } from './progress.js';
 import { formatGoal, readGoal } from './goal.js';
 import { hygieneProtocol, readHygiene } from './hygiene.js';
 import { readState } from './modules.js';
 import { formatSkillInventory, scanSkills } from './skills.js';
-
-async function ifMissing(read, empty) {
-  try {
-    return await read();
-  } catch (error) {
-    if (error.code === 'ENOENT') return empty;
-    throw error;
-  }
-}
 
 export async function readFocus(workspace) {
   const file = join(workspace, 'global', 'focus.md');
@@ -23,7 +16,7 @@ export async function readFocus(workspace) {
   return focus;
 }
 
-export async function loadModuleContext(workspace, module, { hygieneSignals = true } = {}) {
+export async function loadModuleContext(workspace, module, { hygieneSignals = true, progress = false } = {}) {
   const { directory, id, name, resources } = module;
   const global = join(workspace, 'global');
   const [operator, focus, hygiene, goal, { state, status }, memory, skills] = await Promise.all([
@@ -32,7 +25,11 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     readHygiene(workspace),
     readGoal(directory),
     readState(directory),
-    ifMissing(() => readFile(join(directory, 'memory.md'), 'utf8'), ''),
+    progress ? readArchiveFile(directory, 'memory.md') :
+      readFile(join(directory, 'memory.md'), 'utf8').catch((error) => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      }),
     scanSkills(workspace, directory),
   ]);
   const context = [
@@ -41,13 +38,14 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     `[全局焦点：focus.md]\n${focus.trimEnd()}`,
     `[全局工程卫生：hygiene.md]\n${hygiene.trimEnd()}`,
     hygieneSignals && hygieneProtocol(join(global, 'incidents.json')),
+    progress && progressProtocol,
     formatGoal(goal),
     `[模块状态：state.md]\n${state.trimEnd()}`,
     memory && `[模块记忆：memory.md]\n${memory.trimEnd()}`,
     `[可用 Skill 清单（同名时模块优先，正文按需读取）]\n${formatSkillInventory(skills)}`,
     `[外部资料路径]\n${Object.entries(resources).map(([label, path]) => `${label}: ${path}`).join('\n') || '无'}`,
   ].filter(Boolean).join('\n\n');
-  return { context, state, status, focus, goal, hasMemory: Boolean(memory), skills };
+  return { context, state, memory, status, focus, goal, hasMemory: Boolean(memory), skills };
 }
 
 export async function assembleContext(workspace, module, options) {

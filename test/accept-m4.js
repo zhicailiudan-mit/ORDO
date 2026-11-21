@@ -36,7 +36,7 @@ async function accept(workspace) {
     await writeFile(samples, revised);
     const before = await readFile(index, 'utf8');
     console.log('[M4] 真实 Codex：挂载后更新了样本，/close 回扫此前的对话。');
-    await lobby.submit('/close');
+    await lobby.submit('/close review');
     const proposal = lobby.snapshot();
     assert.ok(proposal.approval, proposal.body);
     assert.match(proposal.body, /global\/incidents\.json[\s\S]*依据：/);

@@ -360,7 +360,7 @@ test('/close 提示词包含四层职责分离、合并 Skill 清单与轻量演
   try {
     await lobby.submit('/use os');
     await lobby.submit('分析这两条路径');
-    await lobby.submit('/close');
+    await lobby.submit('/close review');
     assert.match(closePrompt, /四层职责分离/);
     assert.match(closePrompt, /严禁把未验证的猜测/);
     assert.match(closePrompt, /轻量 Skill 演进观察/);

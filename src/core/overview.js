@@ -48,5 +48,5 @@ export function moduleWelcome({ id, name, resources }, { state, status }) {
     next ?? (notes.length === 1 ? notes[0] : ''),
     titles.length ? `资料索引：${titles.join('、')}` : '',
   ].filter(Boolean);
-  return [...entry, '', '直接提问；/close 归档 · /list 回大厅（不保存）。'].join('\n');
+  return [...entry, '', '直接提问；状态与记忆按轮保存。/close 查看并回大厅。'].join('\n');
 }
