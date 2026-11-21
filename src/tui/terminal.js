@@ -11,7 +11,7 @@ export { terminalFrame } from './frame.js';
 
 const holdsRow = (range, row) => range && row >= range.from && row < range.from + range.count;
 
-export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText } = {}) {
+export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText, replayable = false } = {}) {
   const wait = Promise.withResolvers();
   const originalRaw = Boolean(input.isRaw);
   let buffer = [];
@@ -34,6 +34,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let quoteTimer, quoteAt;
   let pointerTimer, pointerNotice = '';
   let previous;
+  let replayBytes = 0;
   let preserveTop = false;
   const rotateQuote = createQuoteRotation();
   const pointer = createPointer();
@@ -93,13 +94,21 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     preserveTop = true;
     const pickFrame = { ...frame, rows, columns, module: view.module };
     const lines = pointer.update(pickFrame).map((line) => terminalLinks(line, !view.exam && !view.approval));
+    // Alma replays a bounded tail of PTY bytes, which can omit the initial alternate
+    // screen switch. DECSM 1047 reasserts that buffer without saving the cursor again.
+    const checkpoint = replayable && (!sameSize || replayBytes >= 16 * 1024);
+    const reset = !sameSize || checkpoint;
     const changes = lines.map((line, i) => {
       const departed = holdsRow(previous?.waitRows, i) && !holdsRow(frame.waitRows, i);
-      return !departed && sameSize && previous.lines[i] === line ? '' : `\x1b[${i + 1};1H${line}\x1b[0m\x1b[K`;
+      return !reset && !departed && previous.lines[i] === line ? '' : `\x1b[${i + 1};1H${line}\x1b[0m\x1b[K`;
     }).join('');
     const cursor = `\x1b[${frame.cursorRow};${frame.cursor}H` + (view.modelMenu ? '\x1b[?25l' : '\x1b[?25h');
-    if (changes) output.write('\x1b[?2026h\x1b[?25l' + changes + cursor + '\x1b[?2026l');
-    else if (cursor !== previous?.cursor) output.write(cursor);
+    if (changes) {
+      const modes = checkpoint ? '\x1b[?1047h\x1b[?2004h' + mouseOn : '';
+      const clear = reset ? '\x1b[2J' : '';
+      output.write('\x1b[?2026h\x1b[?25l' + modes + clear + changes + cursor + '\x1b[?2026l');
+      if (replayable) replayBytes = checkpoint ? 0 : replayBytes + Buffer.byteLength(changes);
+    } else if (cursor !== previous?.cursor) output.write(cursor);
     previous = { ...frame, lines, pickFrame, columns, rows, cursor, archiveReceipt: view.archiveReceipt, overlay: Boolean(view.modelMenu) };
   }
 
@@ -279,7 +288,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     input.setRawMode(true);
     stopInput = listenToTerminalInput(input, (direction) => scrollBy(direction * 3), pasteText, mouse);
     input.resume();
-    output.write('\x1b[?1049h\x1b[?2004h' + mouseOn + '\x1b[2J');
+    output.write('\x1b[?1049h\x1b[?2004h' + mouseOn);
     paint();
     if (firstQuestion !== undefined) afterSubmit(lobby.sendFirst(firstQuestion));
     await wait.promise;

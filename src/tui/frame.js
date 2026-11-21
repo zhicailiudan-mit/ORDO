@@ -178,7 +178,8 @@ function footerHints(view, overflowing, quickOnScreen) {
     const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';
     return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], activity];
   }
-  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['点击打开 / 拖选复制', '拖选复制'], activity, ['/open 文件', '/open'],
+  return [['Enter 发送', 'Enter'], ...(overflowing ? [['PgUp/PgDn 翻阅', 'PgUp/PgDn']] : []),
+    ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['点击打开 / 拖选复制', '拖选复制'], activity, ['/open 文件', '/open'],
     ['/brief 简报', '/brief'], ['/close 归档', '/close'], ['/list 大厅', '/list'], ['/model 模型', '/model']];
 }
 

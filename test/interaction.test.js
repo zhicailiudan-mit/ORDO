@@ -113,3 +113,45 @@ test('大厅点选，拖过链接只复制中文；点击链接不清草稿，�
     assert.doesNotMatch(outputText, /\x1b\]8;;ordo-/u);
   } finally { input.end(); await terminal; }
 });
+
+test('Alma 截断启动帧后，回放仍可恢复全屏与当前长回复位置', async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  const writes = [];
+  const output = Object.assign(new Writable({ write(chunk, _encoding, done) {
+    writes.push(chunk.toString());
+    done();
+  } }), { columns: 44, rows: 22 });
+  const entries = [{ type: 'agent', text: Array.from({ length: 66 }, (_, i) =>
+    '段落-' + (i + 1) + ' 新任务的内核栈需要和 CPU 的寄存器一起恢复。').join('\n') }];
+  const terminal = driveTerminal({ snapshot: () => ({ module: 'os', entries }),
+    listen: () => () => {}, async shutdown() {} }, { input, output, replayable: true });
+  const alternate = '\x1b[?1047h';
+  const page = async (key) => { input.write(key); await new Promise(setImmediate); };
+  function screenFromTail(tail) {
+    const stream = tail.join('');
+    const start = stream.lastIndexOf(alternate);
+    assert.ok(start >= 0, '截断启动输出后仍应包含进入全屏的指令');
+    const screen = [];
+    for (const [, row, line] of stream.slice(start).matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/gu)) {
+      screen[Number(row) - 1] = plain(line);
+    }
+    assert.equal(screen.filter((line) => line.includes('ORDO') && line.includes('CLEAN')).length, 1);
+    assert.equal(screen.filter((line) => line !== undefined).length, output.rows);
+    return screen.join('\n');
+  }
+  try {
+    for (let i = 0; i < 50; i++) await page(i % 2 ? '\x1b[6~' : '\x1b[5~');
+    assert.match(screenFromTail(writes.slice(2)), /段落-66\b/u);
+    for (let i = 0; i < 20; i++) await page('\x1b[5~');
+    const first = screenFromTail(writes.slice(2));
+    assert.match(first, /段落-1\b/u);
+    assert.doesNotMatch(first, /段落-66\b/u);
+    assert.match(first, /PgUp\/PgDn/u);
+    const from = writes.length;
+    Object.assign(output, { columns: 36, rows: 15 });
+    output.emit('resize');
+    await new Promise(setImmediate);
+    assert.match(writes.slice(from).join(''), /\x1b\[2J/u);
+    assert.match(screenFromTail(writes.slice(from)), /段落-\d+/u);
+  } finally { input.end(); await terminal; }
+});

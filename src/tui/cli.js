@@ -26,6 +26,7 @@ export async function startTui(workspace = workspaceRoot, { initialModule, first
   try {
     await cleanupScreenshots(workspace).catch((error) => console.error('ORDO：未能清理临时截图：' + error.message));
     await driveTerminal(await createPresenter(workspace, { initialModule }), { firstQuestion,
+      replayable: Boolean(process.env.ALMA_APP_PATH),
       clipboard: () => readWindowsClipboard(workspace),
       copyText: process.platform === 'win32' ? writeWindowsClipboard : undefined });
   } finally { releaseViewport?.(); }
