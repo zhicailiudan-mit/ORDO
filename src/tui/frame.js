@@ -165,8 +165,9 @@ function footerHints(view, overflowing, quickOnScreen) {
   if (view.modelMenu) return ['↑/↓ 移动', ['Enter 确认', 'Enter'], ['Esc 返回', 'Esc']];
   if (view.reviewOther) return [['Enter 生成新版', 'Enter'], ['Esc 返回预览', 'Esc'], ['Ctrl+O 换行', 'Ctrl+O']];
   if (view.revising) return [['Esc 中止修订', 'Esc'], '原草案保留'];
-  if (view.approvalKind === 'exam') return [['[y] 落盘并结束', '[y]'], ['[n] 放弃并结束', '[n]'], 'PgUp/PgDn 翻阅'];
-  if (view.approval) return [['[y] 写入', '[y]'], ['[n] 丢弃', '[n]'], ['[o] 修订', '[o]'], 'PgUp/PgDn 翻阅'];
+  const page = view.scrollKeys ? ['↑/↓ 翻页', '↑/↓'] : ['PgUp/PgDn 翻阅', 'PgUp/PgDn'];
+  if (view.approvalKind === 'exam') return [['[y] 落盘并结束', '[y]'], ['[n] 放弃并结束', '[n]'], page];
+  if (view.approval) return [['[y] 写入', '[y]'], ['[n] 丢弃', '[n]'], ['[o] 修订', '[o]'], page];
   if (view.home) return [['点击模块或输入编号', '点选模块'], ['@模块 提问', '@模块'], '拖选复制', ['/incident 台账', '/incident'],
     ['/quit 退出', '/quit'], ...(overflowing ? ['滚轮翻阅'] : [])];
   if (view.exam) return [['Enter 作答', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['/exam end 结案落盘', '/exam end'], ['/exam abort 取消', '/exam abort']];
@@ -178,7 +179,7 @@ function footerHints(view, overflowing, quickOnScreen) {
     const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';
     return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], activity];
   }
-  return [['Enter 发送', 'Enter'], ...(overflowing ? [['PgUp/PgDn 翻阅', 'PgUp/PgDn']] : []),
+  return [['Enter 发送', 'Enter'], ...(overflowing ? [page] : []),
     ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['点击打开 / 拖选复制', '拖选复制'], activity, ['/open 文件', '/open'],
     ['/brief 简报', '/brief'], ['/close 归档', '/close'], ['/list 大厅', '/list'], ['/model 模型', '/model']];
 }

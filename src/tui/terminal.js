@@ -11,7 +11,7 @@ export { terminalFrame } from './frame.js';
 
 const holdsRow = (range, row) => range && row >= range.from && row < range.from + range.count;
 
-export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText, replayable = false } = {}) {
+export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText, replayable = false, scrollKeys = false } = {}) {
   const wait = Promise.withResolvers();
   const originalRaw = Boolean(input.isRaw);
   let buffer = [];
@@ -78,7 +78,8 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
         redraw();
       }, Math.ceil(Math.max(0, nextAt - performance.now())));
     }
-    const frame = terminalFrame({ ...view, reviewOther, inputNotice: inputNotice || pointerNotice }, buffer, caret, scroll, columns, rows,
+    const frame = terminalFrame({ ...view, reviewOther, inputNotice: inputNotice || pointerNotice,
+      scrollKeys: scrollKeys && !buffer.length }, buffer, caret, scroll, columns, rows,
       { now, quote: item, horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
         previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
     showingBrief = view.briefVersion ?? 0;
@@ -239,9 +240,11 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
       return redraw();
     }
     const enter = name === 'return' || name === 'enter';
-    if (name === 'pageup' || name === 'pagedown') {
+    const arrowPage = scrollKeys && !buffer.length && !key.ctrl && !key.meta && !key.shift &&
+      (name === 'up' || name === 'down');
+    if (name === 'pageup' || name === 'pagedown' || arrowPage) {
       const step = Math.max(1, (previous?.room ?? 1) - 1);
-      return scrollBy(name === 'pageup' ? step : -step);
+      return scrollBy(name === 'pageup' || name === 'up' ? step : -step);
     } else if (key.shift && (name === 'left' || name === 'right') && !view.home) {
       horizontal = Math.max(0, horizontal + (name === 'right' ? 16 : -16));
     } else if (view.approval && !reviewOther) {

@@ -114,6 +114,37 @@ test('大厅点选，拖过链接只复制中文；点击链接不清草稿，�
   } finally { input.end(); await terminal; }
 });
 
+test('Alma 的手机键盘箭头翻正文，编辑草稿时仍移动光标', async () => {
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  const screen = [], submitted = [];
+  const output = Object.assign(new Writable({ write(chunk, _encoding, done) {
+    for (const [, row, line] of chunk.toString().matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/gu)) {
+      screen[Number(row) - 1] = plain(line);
+    }
+    done();
+  } }), { columns: 44, rows: 15 });
+  const entries = [{ type: 'agent', text: Array.from({ length: 45 }, (_, i) => '标记-' + (i + 1)).join('\n') }];
+  const terminal = driveTerminal({ snapshot: () => ({ module: 'os', entries }), listen: () => () => {},
+    async submit(text) { submitted.push(text); }, async shutdown() {},
+  }, { input, output, scrollKeys: true });
+  const send = async (keys) => { input.write(keys); await new Promise(setImmediate); };
+  const body = () => screen.slice(2, -3).join('\n');
+  try {
+    assert.match(screen.at(-1), /↑\/↓/u);
+    assert.match(body(), /标记-45\b/u);
+    for (let i = 0; i < 8; i++) await send('\x1b[A');
+    assert.match(body(), /标记-1\b/u);
+    await send('\x1b[B');
+    assert.doesNotMatch(body(), /标记-1\b/u);
+    const scrolled = body();
+    await send('abc\x0fdef\x1b[AX\x1b[BY');
+    assert.equal(screen.slice(2, -4).join('\n'), scrolled.split('\n').slice(1).join('\n'));
+    await send('\r');
+    assert.deepEqual(submitted, ['abcX\ndefY']);
+    assert.match(body(), /标记-45\b/u);
+  } finally { input.end(); await terminal; }
+});
+
 test('Alma 截断启动帧后，回放仍可恢复全屏与当前长回复位置', async () => {
   const input = Object.assign(new PassThrough(), { setRawMode() {} });
   const writes = [];

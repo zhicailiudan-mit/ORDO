@@ -18,7 +18,9 @@ export function parseTuiArgs(args) {
 export async function startTui(workspace = workspaceRoot, { initialModule, firstQuestion } = {}) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端中运行 ORDO。');
   let releaseViewport;
-  if (process.env.ORDO_HERDR_MOBILE === '1') {
+  const mobile = process.env.ORDO_HERDR_MOBILE === '1';
+  const alma = Boolean(process.env.ALMA_APP_PATH);
+  if (mobile) {
     delete process.env.ORDO_HERDR_MOBILE;
     releaseViewport = await keepMobileViewport(process.env.HC_TERMINAL_SOCKET, process.env.HC_TERMINAL_ID);
     process.stdout.write('\x1b]0;ordo-mobile\x07');
@@ -26,7 +28,7 @@ export async function startTui(workspace = workspaceRoot, { initialModule, first
   try {
     await cleanupScreenshots(workspace).catch((error) => console.error('ORDO：未能清理临时截图：' + error.message));
     await driveTerminal(await createPresenter(workspace, { initialModule }), { firstQuestion,
-      replayable: Boolean(process.env.ALMA_APP_PATH),
+      replayable: alma, scrollKeys: alma || mobile,
       clipboard: () => readWindowsClipboard(workspace),
       copyText: process.platform === 'win32' ? writeWindowsClipboard : undefined });
   } finally { releaseViewport?.(); }
