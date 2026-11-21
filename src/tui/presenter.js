@@ -37,6 +37,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
   open = openInZed, initialModule, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
   let core, pending, mounted, note = '', anchor = '', entries = [], notify = () => {};
+  let archiveReceipt = false;
   let asked = false, focus = await readFocus(), seenBrief = 0;
   let connected, defaults, preference;
   let seenWorkspace, disposed = false;
@@ -150,7 +151,10 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
         anchor = view.text;
         note = '';
       }
-    } else if (view.home && !view.stopped) note = view.notice;
+    } else if (view.home && !view.stopped) {
+      note = view.notice;
+      archiveReceipt = !turn.home && Boolean(note);
+    }
     pending = undefined;
     notify();
   }
@@ -179,6 +183,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       phase, at: performance.now(), display };
     pending = turn;
     note = '';
+    archiveReceipt = false;
     notify();
     async function dispatch() {
       if (opening) {
@@ -201,6 +206,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
         quickStart: Boolean(view.mounted && !asked && !view.approval),
         note: [note, view.editWarning].filter(Boolean).join('\n'),
+        archiveReceipt,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,
         entries: [...entries, ...live], busy: view.busy || Boolean(pending),

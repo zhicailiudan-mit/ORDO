@@ -428,7 +428,7 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
     assert.match(screen(), /原文：[\s\S]*拟写：[\s\S]*\[y\] 写入  \[n\] 丢弃/u);
     assert.equal(await readFile(join(workspace, 'modules/os/state.md'), 'utf8'), original);
     await presenter.submit('n');
-    assert.match(screen(), /MODULES \(2\)[\s\S]*已丢弃归档草案/u);
+    assert.match(screen(), /已丢弃归档草案[\s\S]*MODULES \(2\)/u);
     await presenter.submit('/use ops');
     assert.match(screen(), /ops · GATE[\s\S]*INCIDENT COCKPIT · 1 OPEN DEBT[\s\S]*回执文件/u);
   } finally {

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { proposeArchive } from '../src/core/archive.js';
 import { saveArchive } from '../src/core/archive-files.js';
 import { openLobby } from '../src/core/lobby.js';
 import { driveTerminal } from '../src/tui/terminal.js';
+import { createPresenter } from '../src/tui/presenter.js';
+import { plain } from '../src/tui/layout.js';
 import { withWorkspace } from './workspace-fixture.js';
 
 const skill = {
@@ -100,7 +103,7 @@ test('可补强已有 Skill，不抹掉原文；跳过已经存在的记忆条�
   const archive = await proposeArchive(workspace, directory, model({
     state: existingState,
     memory: { ...draft.memory, entries: ['测试记忆：先复述，再求证。'] },
-    skills: [{ ...skill, action: 'append', file: 'trace.md', content }],
+    skills: [{ ...skill, action: 'append', file: 'skills/trace.md', content }],
     hygiene: draft.hygiene,
   }));
   assert.deepEqual(archive.changes.map(({ file }) => file), ['skills/trace.md']);
@@ -127,8 +130,10 @@ test('非法状态、重复写入目标、越界 Skill 路径不会进入预览'
   for (const [proposal, error] of [
     [{ ...draft, state: '没有 STATUS' }, /STATUS/],
     [{ ...draft, state: 'STATUS: 有效\n' + '下一行\n'.repeat(30) }, /30 行/],
-    [{ ...draft, skills: [skill, skill] }, /多次修改/],
-    [{ ...draft, skills: [{ ...skill, file: '../memory.md' }] }, /文件名无效/],
+    [{ ...draft, skills: [skill, { ...skill, file: 'skills/Schedule-Trace/SKILL.md' }] }, /多次修改.*schedule-trace\.md/],
+    [{ ...draft, skills: [{ ...skill, file: 'skills/../memory.md' }] }, /文件名无效.*skills\/\.\.\/memory\.md/],
+    [{ ...draft, skills: [{ ...skill, file: 'ops/skills/work.md' }] }, /文件名无效/],
+    [{ ...draft, skills: [{ ...skill, file: 'skills/AUX.md' }] }, /文件名无效/],
     [{ ...draft, skills: [{ ...skill, file: 'trace.md' }] }, /与磁盘.*不一致/],
   ]) await assert.rejects(proposeArchive(workspace, directory, model(proposal)), error);
   await mkdir(join(workspace, 'outside-skills'));
@@ -137,6 +142,62 @@ test('非法状态、重复写入目标、越界 Skill 路径不会进入预览'
   await assert.rejects(proposeArchive(workspace, ops, model(draft)), /普通目录/);
   assert.deepEqual(await readdir(join(workspace, 'outside-skills')), []);
 }, 'ordo-m3-'));
+
+test('Other 只说方法，归档预览显示实际 Skill 名，y 写入后大厅首屏可见回执', { timeout: 12_000 }, () => withWorkspace(async (workspace) => {
+  const instructions = '把这次按源码对照两条分支的做法做成 Skill，偏好继续留在记忆。';
+  const directory = join(workspace, 'modules', 'os', 'skills');
+  const name = 'compare-kernel-branches.md';
+  const content = '# 对照内核分支\n在同一版本定位两条分支，按真实源码核对字段差异。';
+  const first = { ...draft, skills: [] };
+  let previews = 0;
+  const presenter = await createPresenter(workspace, { initialModule: 'os', refreshEvery: 0, connect: async () => ({
+    async send(input, delta, options) {
+      if (!options?.outputSchema) {
+        assert.doesNotMatch(input, /\[内置 Skill：create-skill\]/u);
+        delta('已说明源码对照方法。');
+        return '已说明源码对照方法。';
+      }
+      assert.match(input, /\[内置 Skill：create-skill\][\s\S]*何时用、怎么做、如何知道做对了/u);
+      if (!previews++) return JSON.stringify(first);
+      assert.ok(input.includes(JSON.stringify(instructions)));
+      return JSON.stringify({ ...first, skills: [
+        { ...skill, file: '`skills\\Compare-Kernel-Branches\\SKILL.md`', content },
+        { ...skill, file: 'skills/Kernel-Checkpoint' },
+      ] });
+    },
+    async close() {},
+  }) });
+  await presenter.submit('怎样核对两条分支？');
+  const input = Object.assign(new PassThrough(), { setRawMode() {} });
+  const screen = [];
+  const output = Object.assign(new Writable({ write(chunk, _encoding, done) {
+    for (const [, row, line] of chunk.toString().matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/gu)) {
+      screen[Number(row) - 1] = plain(line);
+    }
+    done();
+  } }), { columns: 72, rows: 25 });
+  const running = driveTerminal(presenter, { input, output });
+  async function see(pattern) {
+    for (let i = 0; i < 200 && !pattern.test(screen.join('\n')); i++) await delay(15);
+    assert.match(screen.join('\n'), pattern);
+  }
+  try {
+    input.write('/close\r');
+    await see(/归档预览/);
+    assert.doesNotMatch(screen.join('\n'), /compare-kernel-branches/);
+    input.write('o');
+    await see(/Enter 生成新版/);
+    input.write(`\x1b[200~${instructions}\x1b[201~\r`);
+    await see(/skills\/compare-kernel-branches\.md · 新建/);
+    await see(/skills\/kernel-checkpoint\.md · 新建/);
+    assert.deepEqual(await readdir(directory), ['trace.md']);
+    input.write('y');
+    await see(/lobby[\s\S]*已保存：[\s\S]*skills\/compare-kernel-branches\.md/);
+    assert.equal(await readFile(join(directory, name), 'utf8'), content + '\n');
+    assert.ok((await readdir(directory)).includes('kernel-checkpoint.md'));
+    assert.equal(previews, 2);
+  } finally { input.end(); await running; }
+}));
 
 test('Windows 覆写失败时回滚已写入的记忆和 Skill', { skip: process.platform !== 'win32' }, () => withWorkspace(async (workspace) => {
   const directory = join(workspace, 'modules', 'os');

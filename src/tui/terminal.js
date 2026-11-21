@@ -52,6 +52,10 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
       horizontal = 0;
       preserveTop = false;
     }
+    if (view.archiveReceipt && !previous?.archiveReceipt) {
+      scroll = Infinity;
+      preserveTop = false;
+    }
     const rows = Math.max(2, output.rows || 24);
     const columns = output.columns || 80;
     const sameSize = previous?.columns === columns && previous?.rows === rows;
@@ -85,7 +89,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     const cursor = `\x1b[${frame.cursorRow};${frame.cursor}H` + (view.modelMenu ? '\x1b[?25l' : '\x1b[?25h');
     if (changes) output.write('\x1b[?25l' + changes + cursor);
     else if (cursor !== previous?.cursor) output.write(cursor);
-    previous = { ...frame, columns, rows, cursor, overlay: Boolean(view.modelMenu) };
+    previous = { ...frame, columns, rows, cursor, archiveReceipt: view.archiveReceipt, overlay: Boolean(view.modelMenu) };
   }
 
   function redraw() {

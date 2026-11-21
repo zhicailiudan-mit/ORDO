@@ -67,7 +67,10 @@ function panels(view, width, dual) {
 function home(view, width, body, dual) {
   const half = Math.floor((width - 3) / 2);
   if (width >= 8) body.push(rule(half) + ink(' ◈ ', p.rail) + rule(width - half - 3));
-  return [...body, ...panels(view, width, dual), ...(view.note ? ['', ...renderText(view.note, width, { markdown: false })] : [])];
+  const notes = view.note ? renderText(view.note, width, { markdown: false }) : [];
+  const dashboard = [...body, ...panels(view, width, dual)];
+  if (!notes.length) return dashboard;
+  return view.archiveReceipt ? [...notes, '', ...dashboard] : [...dashboard, '', ...notes];
 }
 
 function tracked(text, width, offset, { mark, color, textColor, markdown = false, bg }, entry) {
