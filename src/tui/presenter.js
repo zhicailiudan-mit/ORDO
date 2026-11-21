@@ -4,7 +4,7 @@ import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/
 import { openDestination } from '../adapters/open-reference.js';
 import { resolveOpenTarget } from '../core/open-target.js';
 import { examOpeningDisplay, parseExamArgs } from '../core/exam.js';
-import { openIncidents } from '../core/incidents.js';
+import { liveIncidentNotice, openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
 import { openingDisplay, openingPrompt, readCockpit } from './cockpit-data.js';
 import { createModelPicker } from './model-picker.js';
@@ -24,12 +24,14 @@ function unpack(view) {
 
 function takeAlerts(text, incidents) {
   const alerts = [];
-  for (const { id, description, source, origin } of incidents.toReversed()) {
-    if (source !== 'auto' || origin !== 'live') continue;
-    const suffix = `\n\n系统：卫生提醒 ${id} · ${description}`;
+  for (const incident of incidents.toReversed()) {
+    const { id, description, source, origin, history } = incident;
+    const reopened = history?.at(-1)?.kind === 'reopen';
+    if (!reopened && (source !== 'auto' || origin !== 'live')) continue;
+    const suffix = '\n\n系统：' + liveIncidentNotice(incident);
     if (text.endsWith(suffix)) {
       text = text.slice(0, -suffix.length);
-      alerts.unshift({ type: 'alert', text: description, id });
+      alerts.unshift({ type: 'alert', text: reopened ? history.at(-1).reason : description, id, reopened });
     }
   }
   return [text, alerts];
@@ -135,7 +137,8 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       focus = await readFocus();
     }
     if (turn.prefix && view.text.startsWith(turn.prefix)) {
-      const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length), view.incidentRecords.filter(({ id }) => !turn.oldIds.has(id)));
+      const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length),
+        openIncidents(view.incidentRecords).filter(({ id }) => !turn.openIds.has(id)));
       entries.push({ type: 'user', text: turn.message });
       if (tail.startsWith(agentStart)) {
         const body = tail.slice(agentStart.length);
@@ -173,22 +176,23 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       }
       return;
     }
-    if (quick !== undefined && (asked || !view.mounted || view.approval)) return;
+    if (quick !== undefined && (asked || !view.mounted || view.approval || view.examRequest)) return;
     if (!input.trim() && quick === undefined) return;
     if (!first && !folded && !view.approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
     if (quick === '2') input = '/open note';
     const opening = quick === 'enter' || quick === '1';
     const trimmed = input.trim();
-    const examParsed = !first && !folded && !view.home && !view.approval && /^\/exam(?:\s|$)/iu.test(trimmed)
+    const examParsed = !first && !folded && !view.home && view.module !== 'ops' && !view.approval && /^\/exam(?:\s|$)/iu.test(trimmed)
       ? parseExamArgs(trimmed.slice('/exam'.length)) : undefined;
     const examStart = examParsed?.action === 'start' && !view.exam;
     const examEnd = (examParsed?.action === 'end' || (!first && !folded && !view.home && !view.approval && /^\/explain$/iu.test(trimmed))) && Boolean(view.exam);
-    const phase = (view.approval ? /^other\s+\S/u.test(trimmed) : opening || first || examStart || examEnd ||
+    const phase = (view.approval ? /^other\s+\S/u.test(trimmed) : opening || first || examStart && view.mounted?.hasGoal || examEnd ||
       (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close(?:\s|$))/u.test(input))
       ? 'mounting' : undefined;
     const turn = {
-      input, home: view.home, oldIds: new Set(view.incidentRecords.map(({ id }) => id)),
-      phase, at: performance.now(), display: display ?? (examStart ? examOpeningDisplay(examParsed) : undefined),
+      input, home: view.home, openIds: new Set(openIncidents(view.incidentRecords).map(({ id }) => id)),
+      phase, at: performance.now(), display: display ?? (examStart ? examOpeningDisplay(examParsed)
+        : view.examRequest && !trimmed.startsWith('/') ? '确认考核范围：' + input : undefined),
     };
     pending = turn;
     note = '';
@@ -216,7 +220,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
         ...(pending.reply ? [{ type: 'agent', text: pending.reply, elapsed: pending.elapsed, modelSettings: pending.modelSettings }] : [])] : [];
       const examNotice = view.exam?.timedOut && view.notice && !view.approval ? view.notice : '';
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
-        quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam),
+        quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam && !view.examRequest),
         note: [note, examNotice, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
         archiveReceipt,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,

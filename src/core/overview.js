@@ -9,12 +9,19 @@ export function incidentOverview(incidents, { audit = false } = {}) {
   const active = openIncidents(incidents);
   const summary = active.length ? [
     '未闭环 Incident：',
-    ...active.map(({ id, description, source }) => `- ${id} · ${description}${audit ? `（${source === 'auto' ? '自动' : '人工'}）` : ''}`),
+    ...active.map(({ id, description, source, history }) => {
+      const latest = history?.at(-1);
+      return `- ${id} · ${description}${audit ? `（${source === 'auto' ? '自动' : '人工'}）` : ''}` +
+        (audit && latest?.kind === 'reopen' ? `；返工：${latest.reason}` : '');
+    }),
   ].join('\n') : '无未闭环 Incident。';
   if (!audit) return summary;
   const dismissed = incidents.filter(({ status }) => status === 'dismissed');
+  const closed = incidents.filter(({ status }) => status === 'closed');
   return [summary, dismissed.length ? '已驳回（保留原记录）：' : '无已驳回记录。',
     ...dismissed.map(({ id, description, dismissal }) => `- ${id} · ${description}；理由：${dismissal.reason}`),
+    closed.length ? '已结案（有复发证据可重开）：' : '',
+    ...closed.map(({ id, description, history }) => `- ${id} · ${description}；回执：ops/evidence/${history.at(-1).receipt}`),
   ].join('\n');
 }
 

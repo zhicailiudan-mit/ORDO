@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { reference } from './references.js';
+import { goalSkeleton } from './goal.js';
 
 async function inspect(path) {
   try { return await stat(path); } catch (error) {
@@ -61,6 +62,14 @@ async function resolvePath(workspace, module, input, existingOnly) {
       return path;
     }));
     return { paths: [...new Set(paths)], repository: true };
+  }
+  if (name === 'goal') {
+    if (!module) throw new Error('请先进入模块再打开 goal。');
+    const path = await inRoot(directory, 'goal.md');
+    const info = await inspect(path);
+    if (info && !info.isFile()) throw new Error(`目标不是文件：${path}`);
+    const file = await target(path, !existingOnly);
+    return file.missing ? { ...file, initialContent: goalSkeleton } : file;
   }
   if (['state', 'memory', 'note'].includes(name)) {
     if (!module) throw new Error(`请先进入模块再打开 ${name}。`);

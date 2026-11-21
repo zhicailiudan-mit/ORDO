@@ -1,8 +1,12 @@
 import { readGlobalArchiveFile } from './archive-files.js';
 
-const prefix = '[[HYGIENE_FLAG:';
-const protocolLine = /^ {0,3}\[\[HYGIENE_FLAG:[ \t]*(.*?)\]\][ \t]*$/;
-export const hygieneProtocol = '仅当你高度确信操作者本人出现了 hygiene.md 中的真实盲区时，在回复末尾另起一行静默附带 [[HYGIENE_FLAG: <简短客观描述>]]；平时禁止主动说教打断心流。';
+const prefixes = ['[[HYGIENE_FLAG:', '[[INCIDENT_REOPEN:'];
+const protocolLine = /^ {0,3}\[\[(HYGIENE_FLAG|INCIDENT_REOPEN):[ \t]*(.*?)\]\][ \t]*$/;
+export const hygieneProtocol = (ledger) => [
+  '仅当高度确信操作者本人出现了 hygiene.md 中的真实盲区时，在回复末尾另起一行静默附带 [[HYGIENE_FLAG: <简短客观描述>]]；平时禁止主动说教打断心流。',
+  `全局卫生台账：${ledger}。任何模块聊到具体故障、修复或复测时，才按需核对相关 Incident 与回执；不巡检无关问题。未结案且未根治就保留原债；若本轮有新的失败证据，简短指出原 ID 和没通过的验证，不重复记账。`,
+  '仅当本轮有具体的新报错或复测证据、且能确认是同一条已结案 Incident 复发时，在回复末尾另起一行静默附带 [[INCIDENT_REOPEN: <原ID> | <简短客观复发证据>]]，不为同一复发再附 HYGIENE_FLAG。驳回的条目不能自动重开。没有新证据、仅疑似同类问题，就不重开；不擅自切模块、修环境或结案。',
+].join('\n');
 
 export async function readHygiene(workspace) {
   const value = await readGlobalArchiveFile(workspace, 'hygiene.md');
@@ -16,7 +20,9 @@ export function filterHygieneReply(input, partial = false) {
   const lines = input.replace(/\r\n/g, '\n').split('\n');
   const visible = [];
   let flags = [];
+  let reopens = [];
   let fence;
+  const clear = () => { flags = []; reopens = []; };
   for (const [i, line] of lines.entries()) {
     const boundary = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
     if (boundary) {
@@ -24,7 +30,7 @@ export function filterHygieneReply(input, partial = false) {
       if (!fence) fence = token;
       else if (token[0] === fence[0] && token.length >= fence.length && !boundary[2].trim()) fence = undefined;
       visible.push(line);
-      flags = [];
+      clear();
       continue;
     }
     const indent = /^ {0,3}(?=\[)/.exec(line);
@@ -32,21 +38,26 @@ export function filterHygieneReply(input, partial = false) {
       const content = line.slice(indent[0].length);
       const match = protocolLine.exec(line);
       if (match) {
-        const description = match[1].trim();
-        if (description && !/\[\[|\]\]|[\x00-\x1f\x7f-\x9f]/.test(description)) flags.push(description);
-        else flags = [];
+        const value = match[2].trim();
+        if (!value || /\[\[|\]\]|[\x00-\x1f\x7f-\x9f]/u.test(value)) clear();
+        else if (match[1] === 'HYGIENE_FLAG') flags.push(value);
+        else {
+          const reopen = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})\s*\|\s*(\S.{0,299})$/u.exec(value);
+          if (reopen) reopens.push({ id: reopen[1], reason: reopen[2] });
+          else clear();
+        }
         continue;
       }
-      if (content.startsWith(prefix)) {
-        flags = [];
+      if (prefixes.some((prefix) => content.startsWith(prefix))) {
+        clear();
         continue;
       }
-      if (partial && i === lines.length - 1 && prefix.startsWith(content)) break;
+      if (partial && i === lines.length - 1 && prefixes.some((prefix) => prefix.startsWith(content))) break;
     }
-    if (line.trim()) flags = [];
+    if (line.trim()) clear();
     visible.push(line);
   }
-  return { text: visible.join('\n'), flags: partial ? [] : flags };
+  return { text: visible.join('\n'), flags: partial ? [] : flags, reopens: partial ? [] : reopens };
 }
 
 export function calibrateHygiene(before, proposal) {

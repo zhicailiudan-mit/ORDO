@@ -66,7 +66,9 @@ async function accept(workspace) {
     assert.match(lobby.snapshot().body, /未找到回执/);
     for (const { id } of open) await lobby.submit(`/incident close ${id} check.txt`);
     assert.match(lobby.snapshot().header, /CLEAN$/);
-    assert.deepEqual(await ledger(), [dismissed]);
+    const settled = await ledger();
+    assert.deepEqual(settled.filter(({ status }) => status === 'dismissed'), [dismissed]);
+    assert.deepEqual(settled.filter(({ status }) => status === 'closed').map(({ id }) => id), open.map(({ id }) => id));
     assert.equal(await readFile(join(evidence, 'check.txt'), 'utf8'), proof);
     console.log('[M4] 驳回原记录和理由保留；缺回执不能结案，有回执后恢复 CLEAN。');
   } finally {

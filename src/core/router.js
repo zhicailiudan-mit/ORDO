@@ -14,6 +14,7 @@ function quoteCommand(text, module) {
 
 function examCommand(text, activeModule) {
   if (!activeModule) return { type: 'notice', text: '请先进入模块再用 /exam。' };
+  if (activeModule.id === 'ops') return { type: 'notice', text: 'ops 不使用 EXAM；用 /incident list 查看债务，按实测回执结案。' };
   const parsed = parseExamArgs(text.slice('/exam'.length));
   if (parsed.error) return { type: 'notice', text: parsed.error };
   return { type: 'exam', ...parsed };
@@ -23,6 +24,11 @@ function incidentCommand(text, activeModule) {
   if (/^\/incident\s+list$/.test(text)) return { type: 'incident', kind: 'list' };
   const add = /^\/incident\s+add\s+(.+)$/.exec(text);
   if (add) return { type: 'incident', kind: 'add', description: add[1] };
+  const reopen = /^\/incident\s+reopen\s+(\S+)\s+(.+)$/.exec(text);
+  if (reopen) return { type: 'incident', kind: 'reopen', id: reopen[1], reason: reopen[2] };
+  if (/^\/incident\s+reopen(?:\s|$)/.test(text)) {
+    return { type: 'notice', text: '返工需要理由：/incident reopen <ID> <非空理由>。' };
+  }
   const dismiss = /^\/incident\s+dismiss\s+(\S+)\s+(.+)$/.exec(text);
   if (dismiss) return { type: 'incident', kind: 'dismiss', id: dismiss[1], reason: dismiss[2] };
   if (/^\/incident\s+dismiss(?:\s|$)/.test(text)) {
@@ -32,7 +38,7 @@ function incidentCommand(text, activeModule) {
   if (close) return activeModule?.id === 'ops'
     ? { type: 'incident', kind: 'close', id: close[1], receipt: close[2] }
     : { type: 'notice', text: '请先用 /use ops 进入工程卫生模块，再提交回执结案。' };
-  return { type: 'notice', text: '用法：/incident add <描述>；/incident list；/incident dismiss <ID> <理由>；/incident close <ID> <回执文件>。' };
+  return { type: 'notice', text: '用法：/incident add <描述>；/incident list；/incident dismiss <ID> <理由>；/incident reopen <ID> <理由>；/incident close <ID> <回执文件>。' };
 }
 
 export function routeInput(input, modules, activeModule, { inExam = false } = {}) {

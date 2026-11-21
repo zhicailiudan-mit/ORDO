@@ -8,7 +8,7 @@ import { resolveOpenTarget } from './open-target.js';
 import { workspaceStamp } from './workspace-refresh.js';
 import { readHygiene } from './hygiene.js';
 import { addQuote, readQuotePools } from './quotes.js';
-import { changeIncidents, openIncidents, recordAutoIncidents } from './incidents.js';
+import { changeIncidents, liveIncidentNotice, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
 import { findModule, routeInput } from './router.js';
 import { readSkillByName } from './skills.js';
@@ -19,7 +19,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   let module;
   let dialogue;
   let baseContext = '';
-  let exam;
+  let exam, examRequest;
   let body = '';
   let notice = '';
   let reply = '';
@@ -67,6 +67,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       approval: Boolean(approvalKind),
       approvalKind,
       exam: examSnapshot(),
+      examRequest,
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
       conversation: body, reply, notice, activeInput, briefVersion, quotes,
       stopped,
@@ -74,6 +75,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   }
 
   function clearExam({ restoreContext = false } = {}) {
+    examRequest = undefined;
     if (!exam) return;
     clearTimeout(exam.timer);
     exam = undefined;
@@ -90,7 +92,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     const next = await loadModuleContext(workspace, target);
     const visible = {
       id: target.id, name: target.name, status: next.status,
-      state: next.state, hasMemory: next.hasMemory, loadedSkills: next.skills,
+      state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
     };
     return { ...next, visible: { ...visible, ...await describeModule?.(target, visible) } };
   }
@@ -193,6 +195,8 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       notice = '';
       onChange();
       try {
+        await refreshIfChanged();
+        if (editWarning) throw new Error(editWarning);
         const session = await dialogue.getSession();
         if (session && !stopped) {
           const previous = draft;
@@ -209,7 +213,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     const approved = draft;
     if (!approved.changes.length) {
       draft = undefined;
-      return returnAfterArchive('本次没有需要保存的变更。');
+      return returnAfterArchive(['本次没有需要保存的变更。', approved.advisory].filter(Boolean).join('\n'));
     }
     busy = true;
     onChange();
@@ -222,7 +226,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       return;
     }
     draft = undefined;
-    await returnAfterArchive(`已保存：${approved.changes.map(({ file }) => file).join('、')}。${warning ?? ''}`);
+    await returnAfterArchive([`已保存：${approved.changes.map(({ file }) => file).join('、')}。${warning ?? ''}`, approved.advisory].filter(Boolean).join('\n'));
   }
 
   async function speak(input, attachments) {
@@ -244,27 +248,34 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     } finally {
       reply = '';
     }
-    if (!result.flags.length || stopped) return;
+    if ((!result.flags.length && !result.reopens.length) || stopped) return;
     try {
-      const update = await recordAutoIncidents(workspace, result.flags);
+      const update = await recordAutoIncidents(workspace, result.flags, result.reopens);
       incidents = update.incidents;
       for (const description of result.flags) current.signaled.add(description);
-      for (const { id, description } of update.added) body += `\n\n系统：卫生提醒 ${id} · ${description}`;
+      const affected = new Set([...update.added, ...update.reopened].map(({ id }) => id));
+      for (const incident of incidents) if (affected.has(incident.id)) {
+        current.signaled.add(incident.description);
+        body += '\n\n系统：' + liveIncidentNotice(incident);
+      }
     } catch (error) {
-      body += `\n\n系统：卫生提醒未记账（${result.flags.join('；')}）：${error.message}`;
+      body += `\n\n系统：卫生提醒未记账：${error.message}`;
     }
     onChange();
   }
 
   async function handleExam(action) {
     if (action.action === 'abort') {
-      if (!exam) { notice = '当前未在 EXAM 考核模式。'; return; }
+      if (!exam && !examRequest) { notice = '当前未在 EXAM 考核模式。'; return; }
       clearExam({ restoreContext: true });
       body += '\n\n系统：已取消 EXAM 考核（未写入文件），已恢复常规模式。';
       return;
     }
     if (action.action === 'end') {
       if (!exam) { notice = '当前未在 EXAM 考核模式。用 /exam [时长] [主题] 开始闭卷考核。'; return; }
+      await refreshIfChanged();
+      if (editWarning) throw new Error(editWarning);
+      if (exam.goalRequired && !mounted.hasGoal) throw new Error('本场使用的 goal.md 已移除，请恢复后再裁决，或用 /exam abort 取消。');
       busy = true;
       onChange();
       const session = await dialogue.getSession();
@@ -279,15 +290,24 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       return;
     }
     await refreshIfChanged();
-    if (stopped) return;
+    if (stopped || editWarning) return;
     const gate = await readSkillByName(workspace, module.directory, 'active-gate');
     if (!gate) throw new Error('未找到 active-gate Skill，请确认 workspace/global/skills/active-gate/SKILL.md 存在。');
-    const overlay = buildExamContext(gate.content, { module, topic: action.topic, durationLabel: action.durationLabel });
+    if (!mounted.hasGoal && !action.scope) {
+      examRequest = action;
+      notice = `本模块没有 goal.md。请确认本场考核侧重（拟${action.topic ? `考「${action.topic}」` : '沿用当前断点'}）和禁考项，回复后开始计时。`;
+      return;
+    }
+    examRequest = undefined;
+    const overlay = buildExamContext(gate.content, { module, topic: action.topic, durationLabel: action.durationLabel,
+      goal: mounted.hasGoal, scope: action.scope });
     const started = {
       startedAt: Date.now(),
       durationMs: action.durationMs,
       durationLabel: action.durationLabel,
       topic: action.topic,
+      goalRequired: mounted.hasGoal,
+      scope: action.scope,
       timedOut: false,
       timer: undefined,
       transcriptStart: dialogue.transcript.length,
@@ -323,6 +343,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         await refreshIfChanged();
         const target = await resolveOpenTarget(workspace, module, action.target);
         await openFile(target);
+        if (target.initialContent !== undefined) await refreshIfChanged();
         notice = target.url ? '已交给浏览器打开网页。' : target.page ? `已打开 PDF 第 ${target.page} 页。`
           : target.repository ? '已交给 Zed 打开资料根。' : `已交给 Zed：${target.paths[0]}${target.line ? `:${target.line}` : ''}`;
         return;
@@ -340,6 +361,8 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
           notice = '当前模块没有可结算的对话；可以用 /list 回大厅。';
           return;
         }
+        await refreshIfChanged();
+        if (editWarning) throw new Error(editWarning);
         busy = true;
         onChange();
         const directory = module.directory;
@@ -348,7 +371,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         const proposed = await proposeArchive(workspace, directory, session, current.transcript, current.signaled);
         if (!stopped) {
           if (proposed.changes.length) draft = proposed;
-          else await returnAfterArchive('本次没有需要保存的变更。');
+          else await returnAfterArchive(['本次没有需要保存的变更。', proposed.advisory].filter(Boolean).join('\n'));
         }
         return;
       }
@@ -380,6 +403,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         if (action.text !== undefined) await speak(action.text, attachments);
         return;
       case 'message':
+        if (examRequest) return handleExam({ ...examRequest, scope: action.text.trim() });
         await speak(action.text, attachments);
         return;
       case 'quote':

@@ -22,7 +22,7 @@ function row(tag, text, width, { tagColor = p.graphite, color = p.silver, markdo
 }
 
 function compactMount(board, width) {
-  const parts = [];
+  const parts = [board.hasGoal ? '[goal.md](goal)' : '无 goal.md'];
   const localCount = board.skills.length;
   const globalCount = board.globalSkills?.length ?? 0;
   if (localCount && globalCount) parts.push(`${localCount + globalCount} skills (${globalCount} global)`);
@@ -34,7 +34,7 @@ function compactMount(board, width) {
   }
   if (board.hasMemory) parts.push(`memory(${board.memoryCount})`);
   parts.push(`${board.evidenceCount} evidence`);
-  return row('挂载  ', parts.join(' · '), width, { color: p.graphite, markdown: true });
+  return row('挂载  ', parts.join(' · '), width, { color: p.graphite, markdown: true }).slice(0, 1);
 }
 
 function leftColumn(board, width, incidents, dual) {
@@ -80,6 +80,7 @@ function leftColumn(board, width, incidents, dual) {
 function rightColumn(board, width, shortAge) {
   const lines = [
     ink('CONTEXT', p.graphite, { bold: true }),
+    clip(ink('· ', p.dim) + (board.hasGoal ? markLink(ink('goal.md', p.file, { underline: true }), 'goal') : ink('无 goal.md', p.graphite)), width),
     clip(ink('· ', p.dim) + markLink(ink('state.md', p.file, { underline: true }), 'state') + ink(` (${board.stateLines} lines · ${shortAge})`, p.graphite), width),
     ...(board.hasMemory ? [clip(ink('· ', p.dim) + markLink(ink('memory.md', p.file, { underline: true }), 'memory') + ink(` (${board.memoryCount} 条)`, p.graphite), width)] : []),
   ];

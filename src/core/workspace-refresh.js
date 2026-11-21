@@ -11,7 +11,7 @@ export async function workspaceStamp(workspace, modules, active) {
     ...globalFiles.map((file) => join(workspace, 'global', file)),
     ...skillTargets,
     ...modules.flatMap(({ directory }) => ['module.yaml', 'state.md'].map((file) => join(directory, file))),
-    ...(active ? ['memory.md', 'evidence', 'quotes.md'].map((file) => join(active.directory, file)) : []),
+    ...(active ? ['memory.md', 'goal.md', 'evidence', 'quotes.md'].map((file) => join(active.directory, file)) : []),
   ];
   return (await Promise.all(files.map(async (file) => {
     try {

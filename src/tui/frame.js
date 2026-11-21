@@ -146,7 +146,7 @@ function chat(view, width, offset, dual, onBrief) {
     } else if (entry.type === 'alert') {
       const tip = `/incident list 查看 · 误报：/incident dismiss ${entry.id} <理由>`;
       lines.push('',
-        ...tracked(`HYGIENE · ${entry.id}  ${entry.text}`, width, offset, { mark: '┃', color: p.dirty, textColor: p.dirty }),
+        ...tracked(`${entry.reopened ? '卫生返工' : 'HYGIENE'} · ${entry.id}  ${entry.text}`, width, offset, { mark: '┃', color: p.dirty, textColor: p.dirty }),
         ...tracked(tip, width, offset, { mark: '┃', color: p.dirty, textColor: p.graphite }));
     } else {
       lines.push('', ...tracked(entry.text, width, offset, { mark: '│', color: p.rule, textColor: p.graphite }));
@@ -166,13 +166,15 @@ function footerHints(view, overflowing, quickOnScreen) {
   if (view.home) return [['点击模块或输入编号', '点选模块'], ['@模块 提问', '@模块'], '拖选复制', ['/incident 台账', '/incident'],
     ['/quit 退出', '/quit'], ...(overflowing ? ['滚轮翻阅'] : [])];
   if (view.exam) return [['Enter 作答', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['/exam end 结案落盘', '/exam end'], ['/exam abort 取消', '/exam abort']];
-  if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], ['/exam 闭卷考核', '/exam'], ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
+  if (view.examRequest) return [['Enter 确认考核范围', 'Enter'], ['/exam abort 取消', '/exam abort']];
+  const activity = view.module === 'ops' ? ['/incident list 台账', '/incident list'] : ['/exam 考核', '/exam'];
+  if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], activity, ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
   if (view.quickStart) {
     const skill = view.cockpit?.skills[0];
     const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';
-    return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], ['/exam 考核', '/exam']];
+    return [['Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], activity];
   }
-  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['点击打开 / 拖选复制', '拖选复制'], ['/exam 考核', '/exam'], ['/open 文件', '/open'],
+  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['点击打开 / 拖选复制', '拖选复制'], activity, ['/open 文件', '/open'],
     ['/brief 简报', '/brief'], ['/close 归档', '/close'], ['/list 大厅', '/list'], ['/model 模型', '/model']];
 }
 

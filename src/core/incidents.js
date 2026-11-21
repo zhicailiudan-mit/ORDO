@@ -29,7 +29,10 @@ export async function readIndex(workspace) {
   const valid = incidents.every((entry) => entry && typeof entry.id === 'string' &&
     /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(entry.id) &&
     typeof entry.description === 'string' && entry.description.trim() &&
-    ['auto', 'manual'].includes(entry.source) && ['open', 'dismissed'].includes(entry.status) &&
+    ['auto', 'manual'].includes(entry.source) && ['open', 'dismissed', 'closed'].includes(entry.status) &&
+    (!entry.history || Array.isArray(entry.history) && entry.history.every((event) => event && typeof event.at === 'string' &&
+      (event.kind === 'close' && typeof event.receipt === 'string' || event.kind === 'reopen' && typeof event.reason === 'string'))) &&
+    (entry.status !== 'closed' || entry.history?.at(-1)?.kind === 'close') &&
     (entry.status !== 'dismissed' || typeof entry.dismissal?.reason === 'string' && entry.dismissal.reason.trim()));
   if (!valid || new Set(incidents.map(({ id }) => id.toUpperCase())).size !== incidents.length) {
     throw new Error('incidents.json 有无效或重复的 Incident，未修改索引。');
@@ -41,8 +44,18 @@ export async function readIncidents(workspace) {
   return (await readIndex(workspace)).incidents;
 }
 
-export const openIncidents = (incidents) => incidents.filter(({ status }) => status !== 'dismissed');
+export const openIncidents = (incidents) => incidents.filter(({ status }) => !status || status === 'open');
 export const serializeIncidents = (incidents) => JSON.stringify(incidents, null, 2) + '\n';
+
+function transition(incident, status, event) {
+  return { ...incident, status, history: [...(incident.history ?? []), { ...event, at: new Date().toISOString() }] };
+}
+
+export function liveIncidentNotice(incident) {
+  const last = incident.history?.at(-1);
+  return last?.kind === 'reopen'
+    ? `卫生返工 ${incident.id} · ${last.reason}` : `卫生提醒 ${incident.id} · ${incident.description}`;
+}
 
 function newRecord(incidents, description, source) {
   let id;
@@ -68,11 +81,20 @@ export function planAutoIncidents(previous, descriptions, origin) {
   return { incidents, added };
 }
 
-export async function recordAutoIncidents(workspace, descriptions) {
+export async function recordAutoIncidents(workspace, descriptions, reopens = []) {
   const baseline = await readIndex(workspace);
   const proposed = planAutoIncidents(baseline.incidents, descriptions, 'live');
-  if (proposed.added.length) await writeIndex(workspace, baseline.contents, proposed.incidents);
-  return proposed;
+  const requests = new Map(reopens.map(({ id, reason }) => [id.toUpperCase(), reason]));
+  const reopened = [];
+  const incidents = proposed.incidents.map((incident) => {
+    const reason = requests.get(incident.id.toUpperCase());
+    if (incident.status !== 'closed' || !reason) return incident;
+    const entry = transition(incident, 'open', { kind: 'reopen', reason, source: 'auto' });
+    reopened.push(entry);
+    return entry;
+  });
+  if (proposed.added.length || reopened.length) await writeIndex(workspace, baseline.contents, incidents);
+  return { incidents, added: proposed.added, reopened };
 }
 
 async function verifyReceipt(workspace, name) {
@@ -128,7 +150,17 @@ export async function changeIncidents(workspace, action) {
     await writeIndex(workspace, contents, updated);
     return { incidents: updated, message: `已记债 ${record.id}：${action.description}` };
   }
-  const match = openIncidents(incidents).find((incident) => incident.id.toUpperCase() === action.id.toUpperCase());
+  const candidates = action.kind === 'reopen' ? incidents.filter(({ status }) => status === 'closed') : openIncidents(incidents);
+  const match = candidates.find((incident) => incident.id.toUpperCase() === action.id.toUpperCase());
+  if (action.kind === 'reopen') {
+    if (!match) throw new Error(`未找到已结案的 ${action.id}；未结案条目可直接继续处理。`);
+    const reason = action.reason?.trim();
+    if (!reason) throw new Error('返工需要非空理由。');
+    const entry = transition(match, 'open', { kind: 'reopen', reason, source: 'manual' });
+    const updated = incidents.map((incident) => incident === match ? entry : incident);
+    await writeIndex(workspace, contents, updated);
+    return { incidents: updated, message: `已重开 ${match.id} · ${reason}` };
+  }
   if (!match) throw new Error(`未找到未结案的 ${action.id}。`);
   if (action.kind === 'dismiss') {
     const reason = action.reason?.trim();
@@ -138,8 +170,12 @@ export async function changeIncidents(workspace, action) {
     await writeIndex(workspace, contents, updated);
     return { incidents: updated, message: `已驳回 ${match.id}（原记录保留）：${reason}` };
   }
+  if (match.history?.some(({ kind, receipt }) => kind === 'close' && receipt.toLowerCase() === action.receipt.toLowerCase())) {
+    throw new Error('返工后不能复用旧回执；请用本次复测的新回执结案。');
+  }
   await verifyReceipt(workspace, action.receipt);
-  const updated = incidents.filter((incident) => incident !== match);
+  const closed = transition(match, 'closed', { kind: 'close', receipt: action.receipt });
+  const updated = incidents.map((incident) => incident === match ? closed : incident);
   await writeIndex(workspace, contents, updated);
   return { incidents: updated, message: `已结案 ${match.id} · 回执：ops/evidence/${action.receipt}` };
 }

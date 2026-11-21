@@ -54,12 +54,16 @@ test('显式记债、只在 ops 用回执结案；关闭一条债务不会误清
   const [, second] = await read();
   assert.match(resumed.snapshot().header, /MODE: GATE.*DIRTY \(2\)$/);
   await resumed.submit(`/incident close ${first.id.toLowerCase()} proof one.txt`);
-  assert.deepEqual(await read(), [second]);
+  let [closed, stillOpen] = await read();
+  assert.equal(closed.id, first.id);
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.history.at(-1).receipt, 'proof one.txt');
+  assert.deepEqual(stillOpen, second);
   assert.match(resumed.snapshot().header, /MODE: GATE.*DIRTY \(1\)$/);
   assert.match(resumed.snapshot().body, /回执：ops\/evidence\/proof one\.txt/);
   await resumed.submit(`/incident close ${second.id} proof one.txt`);
   assert.match(resumed.snapshot().header, /MODE: EXPLORE.*HYGIENE: CLEAN$/);
-  assert.deepEqual(await read(), []);
+  assert.deepEqual((await read()).map(({ id, status }) => [id, status]), [[first.id, 'closed'], [second.id, 'closed']]);
   assert.equal(await readFile(join(evidence, 'proof one.txt'), 'utf8'), proof);
   assert.ok(!(await readdir(join(workspace, 'global'))).some((file) => file.endsWith('.tmp')));
   await resumed.shutdown();

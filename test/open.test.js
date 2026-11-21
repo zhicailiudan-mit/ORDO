@@ -6,6 +6,8 @@ import test from 'node:test';
 import { openInZed } from '../src/adapters/zed.js';
 import { resolveOpenTarget } from '../src/core/open-target.js';
 import { createPresenter } from '../src/tui/presenter.js';
+import { terminalFrame } from '../src/tui/terminal.js';
+import { plain } from '../src/tui/layout.js';
 import { withWorkspace } from './workspace-fixture.js';
 
 test('/open 查外部资料后回退模块；多根 repo、带空格路径、文件和目录均不误寻址', () => withWorkspace(async (root) => {
@@ -40,8 +42,53 @@ test('/open 查外部资料后回退模块；多根 repo、带空格路径、文
     options: { detached: true, windowsHide: true, shell: false, stdio: 'ignore' } });
 }));
 
+test('/open goal 仅显式首次建骨架；窄栏与同会话热更新使用新摘要', () => withWorkspace(async (root) => {
+  const directory = join(root, 'modules', 'ops'), path = join(directory, 'goal.md');
+  const opened = [], contexts = [];
+  let connections = 0;
+  const presenter = await createPresenter(root, { initialModule: 'ops', refreshEvery: 0,
+    open: (target) => openInZed(target, { locate: async () => 'zed.exe', launch(_file, args) {
+      opened.push(args);
+      const child = new EventEmitter();
+      child.unref = () => {};
+      queueMicrotask(() => child.emit('spawn'));
+      return child;
+    } }),
+    async connect({ context }) {
+      ++connections;
+      contexts.push(context);
+      return {
+        async refreshContext(next) { contexts.push(next); },
+        async send() { return '收到'; },
+        async close() {},
+      };
+    },
+  });
+  try {
+    assert.match(terminalFrame(presenter.snapshot(), [], 0, Infinity, 46, 24).lines.map(plain).join('\n'), /挂载 +无 goal\.md/);
+    await assert.rejects(presenter.openReference('goal'), /找不到文件/);
+    await assert.rejects(stat(path), { code: 'ENOENT' });
+    await presenter.submit('当前情况');
+    await presenter.submit('/open goal');
+    assert.deepEqual(opened[0], ['--', path]);
+    assert.match(await readFile(path, 'utf8'), /第一性原理[\s\S]*考核蓝图与禁考项[\s\S]*ORDO:GOAL_DIGEST_START[\s\S]*ORDO:GOAL_DIGEST_END/);
+    const saved = '# 我的纲领\n## 根治标准\n不注入：详细标准\n<!-- ORDO:GOAL_DIGEST_START -->\n新摘要\n<!-- ORDO:GOAL_DIGEST_END -->\n';
+    await writeFile(path, saved);
+    await presenter.submit('/open goal');
+    await presenter.submit('/brief');
+    await presenter.submit('继续原对话');
+    assert.deepEqual(opened[1], ['--', path]);
+    assert.equal(await readFile(path, 'utf8'), saved);
+    assert.equal(connections, 1);
+    assert.match(contexts.at(-1), /L2 ## 根治标准[\s\S]*新摘要[\s\S]*STATUS: OPS_ONLY/);
+    assert.doesNotMatch(contexts.at(-1), /不注入：详细标准/);
+    assert.match(terminalFrame(presenter.snapshot(), [], 0, Infinity, 46, 24).lines.map(plain).join('\n'), /挂载 +goal\.md/);
+  } finally { await presenter.shutdown(); }
+}));
+
 test('Zed 保存后空闲更新；有未扫到的最新编辑时下一轮仍会同步到同一会话', () => withWorkspace(async (root) => {
   const state = join(root, 'modules', 'os', 'state.md');
+  const goal = join(root, 'modules', 'os', 'goal.md');
   const index = join(root, 'global', 'incidents.json');
   const opened = [], sends = [], contexts = [];
   let connections = 0;
@@ -63,11 +110,12 @@ test('Zed 保存后空闲更新；有未扫到的最新编辑时下一轮仍会�
     await presenter.submit('上文');
     const changed = Promise.withResolvers();
     const stop = presenter.listen(() => {
-      if (presenter.snapshot().cockpit.status === 'STATUS: 新进度' && presenter.snapshot().count === 0) changed.resolve();
+      if (presenter.snapshot().cockpit.status === 'STATUS: 新进度' && presenter.snapshot().cockpit.hasGoal && presenter.snapshot().count === 0) changed.resolve();
     });
     const timer = setTimeout(() => changed.reject(new Error('没自动同步')), 2500);
     try {
       await writeFile(state, 'STATUS: 新进度\n下一步：核对栈。\n');
+      await writeFile(goal, '# 总体目标\n## 稳定原则\n空闲热加载后使用这一条。\n');
       await writeFile(index, '[]\n');
       await changed.promise;
     } finally { clearTimeout(timer); stop(); }
@@ -75,7 +123,7 @@ test('Zed 保存后空闲更新；有未扫到的最新编辑时下一轮仍会�
     await presenter.submit('接着说');
     assert.equal(connections, 1);
     assert.deepEqual(sends, ['上文', '接着说']);
-    assert.match(contexts.at(-1), /新焦点[\s\S]*STATUS: 新进度/);
+    assert.match(contexts.at(-1), /新焦点[\s\S]*空闲热加载后使用这一条[\s\S]*STATUS: 新进度/);
     assert.deepEqual(presenter.snapshot().focus, ['新焦点']);
   } finally { await presenter.shutdown(); }
 }));

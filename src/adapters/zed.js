@@ -26,10 +26,10 @@ export async function findZed(env = process.env, platform = process.platform) {
   throw new Error('找不到 Zed CLI。请将 Zed 的 bin 目录加入 PATH。');
 }
 
-export async function openInZed({ paths, createNote, repository, line, column }, { locate = findZed, launch = spawn } = {}) {
+export async function openInZed({ paths, createNote, initialContent, repository, line, column }, { locate = findZed, launch = spawn } = {}) {
   const executable = await locate();
-  if (createNote) {
-    try { await writeFile(paths[0], '', { flag: 'wx' }); } catch (error) {
+  if (createNote || initialContent !== undefined) {
+    try { await writeFile(paths[0], initialContent ?? '', { flag: 'wx' }); } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
   }

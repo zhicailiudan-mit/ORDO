@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 import { assembleContext } from '../src/core/context.js';
 import { formatCountdown, parseExamArgs } from '../src/core/exam.js';
 import { openLobby } from '../src/core/lobby.js';
+import { readGoal } from '../src/core/goal.js';
 import { readSkillByName, scanSkills } from '../src/core/skills.js';
 import { plain, widthOf } from '../src/tui/layout.js';
 import { createPresenter } from '../src/tui/presenter.js';
@@ -30,11 +31,22 @@ description: 批判性审查与压力测试。
 CRITICAL_AUDIT_BODY_MARKER
 `;
 
+const examGoal = `# OS 目标
+## 当前阶段标准
+能独立解释机制并推演一个边界条件。
+## 考核蓝图与禁考项
+不考代码行号；用两个场景核对因果链。
+<!-- ORDO:GOAL_DIGEST_START -->
+把核心机制讲透。
+<!-- ORDO:GOAL_DIGEST_END -->
+`;
+
 async function seedGlobalSkills(workspace) {
   await mkdir(join(workspace, 'global', 'skills', 'active-gate'), { recursive: true });
   await mkdir(join(workspace, 'global', 'skills', 'critical-audit'), { recursive: true });
   await writeFile(join(workspace, 'global', 'skills', 'active-gate', 'SKILL.md'), activeGateBody);
   await writeFile(join(workspace, 'global', 'skills', 'critical-audit', 'SKILL.md'), criticalAuditBody);
+  await writeFile(join(workspace, 'modules', 'os', 'goal.md'), examGoal);
 }
 
 test('双层 Skill 自动合并且同名模块优先；普通上下文只列清单不塞正文', () => withWorkspace(async (workspace) => {
@@ -61,7 +73,7 @@ test('双层 Skill 自动合并且同名模块优先；普通上下文只列清�
   assert.match(loaded.content, /OS_LOCAL_ACTIVE_GATE/);
 }, 'ordo-exam-'));
 
-test('/exam 参数默认 30m 且支持自定义时长；ops GATE 态允许开启考核并在结束后恢复 GATE', () => withWorkspace(async (workspace) => {
+test('考核参数保持兼容；ops 不启动考核或计时，学习模块照常使用', () => withWorkspace(async (workspace) => {
   await seedGlobalSkills(workspace);
   assert.deepEqual(parseExamArgs(''), { action: 'start', durationMs: 30 * 60_000, durationLabel: '30m', topic: '' });
   assert.deepEqual(parseExamArgs('45m 写时复制'), { action: 'start', durationMs: 45 * 60_000, durationLabel: '45m', topic: '写时复制' });
@@ -86,17 +98,63 @@ test('/exam 参数默认 30m 且支持自定义时长；ops GATE 态允许开启
     await lobby.submit('/use ops');
     assert.match(lobby.snapshot().header, /MODE: GATE/);
     await lobby.submit('/exam 45m 根因排查');
+    assert.match(lobby.snapshot().header, /MODE: GATE/);
+    assert.match(lobby.snapshot().notice, /ops 不使用 EXAM/);
+    assert.equal(refreshed.length, 0);
+    await lobby.submit('/use os');
+    await lobby.submit('/exam 45m 写时复制');
     assert.match(lobby.snapshot().header, /MODE: EXAM/);
     assert.equal(lobby.snapshot().exam.durationMs, 45 * 60_000);
-    assert.match(refreshed.at(-1), /ACTIVE_GATE_IRON_LAW_MARKER[\s\S]*根因排查|根因排查[\s\S]*ACTIVE_GATE_IRON_LAW_MARKER/);
+    assert.match(refreshed.at(-1), /L4 ## 考核蓝图与禁考项[\s\S]*写时复制[\s\S]*ACTIVE_GATE_IRON_LAW_MARKER/);
     await lobby.submit('/exam abort');
-    assert.match(lobby.snapshot().header, /MODE: GATE/);
+    assert.match(lobby.snapshot().header, /MODE: EXPLORE/);
     assert.equal(lobby.snapshot().exam, undefined);
     await lobby.submit('继续普通排查');
     assert.match(refreshed.at(-1), /EXAM 闭卷考核已结束/);
   } finally {
     await lobby.shutdown();
   }
+}, 'ordo-exam-'));
+
+test('缺少目标先确认考核范围，不启动模型或倒计时；确认后可结束考核', () => withWorkspace(async (workspace) => {
+  await seedGlobalSkills(workspace);
+  await unlink(join(workspace, 'modules', 'os', 'goal.md'));
+  const messages = [];
+  const presenter = await createPresenter(workspace, { initialModule: 'os', refreshEvery: 0, async connect({ context }) {
+    messages.push(context);
+    return { async send(input) {
+      messages.push(input);
+      return '说明页表分级的依据。';
+    }, async close() {} };
+  } });
+  try {
+    await presenter.submit('/exam 30m 页表');
+    assert.equal(messages.length, 0);
+    assert.equal(presenter.snapshot().exam, undefined);
+    assert.equal(presenter.snapshot().quickStart, false);
+    assert.match(presenter.snapshot().note, /侧重.*禁考项.*开始计时/);
+    await presenter.submit('/exam abort');
+    assert.equal(presenter.snapshot().examRequest, undefined);
+    await presenter.submit('/exam 30m 页表');
+    await presenter.submit('侧重页表设计，不考位数背诵。');
+    assert.match(messages[0], /本场侧重与禁考边界：侧重页表设计，不考位数背诵/);
+    assert.equal(presenter.snapshot().mode, 'EXAM');
+    assert.equal(presenter.snapshot().entries.filter(({ type }) => type === 'agent').at(-1).text, '说明页表分级的依据。');
+  } finally { await presenter.shutdown(); }
+}, 'ordo-exam-'));
+
+test('纲领索引保留 CRLF 行号，跳过围栏；无摘要时不倾倒长章节', () => withWorkspace(async (workspace) => {
+  const directory = join(workspace, 'modules', 'os'), goal = join(directory, 'goal.md');
+  assert.equal(await readGoal(directory), undefined);
+  await writeFile(goal, ['# 标题', '正文边界', '```md', '## 伪标题', '<!-- ORDO:GOAL_DIGEST_START -->', '```',
+    '## 阶段', ...Array.from({ length: 40 }, (_, i) => `细则 ${i + 1}`)].join('\r\n'));
+  const fallback = await readGoal(directory);
+  assert.deepEqual(fallback.headings.map(({ line, title }) => [line, title]), [[1, '标题'], [7, '阶段']]);
+  assert.equal(fallback.anchored, false);
+  assert.equal(fallback.digest.split('\n').length, 15);
+  assert.doesNotMatch(fallback.digest, /细则 40|正文边界/);
+  await writeFile(goal, '# 总目标\n' + '细则\n'.repeat(26) + '末尾不注入\n');
+  assert.doesNotMatch((await readGoal(directory)).digest, /末尾不注入/);
 }, 'ordo-exam-'));
 
 test('EXAM PASS 经 [y/n] 落盘 evidence/ 并实时刷新座舱计数；同日同主题自动避重', () => withWorkspace(async (workspace) => {
@@ -108,6 +166,7 @@ test('EXAM PASS 经 [y/n] 落盘 evidence/ 并实时刷新座舱计数；同日�
     verified_points: ['区分 CLONE_VM 共享与 dup_mm 独立地址空间', '解释 copy_pte_range 清写位触发缺页', '说明 _mapcount/refcount 回收边界'],
     gaps: [],
   };
+  let verdictInput = '';
   const presenter = await createPresenter(workspace, {
     initialModule: 'os',
     refreshEvery: 0,
@@ -115,7 +174,7 @@ test('EXAM PASS 经 [y/n] 落盘 evidence/ 并实时刷新座舱计数；同日�
       return {
         async refreshContext() {},
         async send(_input, delta, options) {
-          if (options?.outputSchema) return JSON.stringify(verdict);
+          if (options?.outputSchema) { verdictInput = _input; return JSON.stringify(verdict); }
           delta?.('请脱稿讲清 copy_mm 的两条分支。');
           return '请脱稿讲清 copy_mm 的两条分支。';
         },
@@ -138,6 +197,7 @@ test('EXAM PASS 经 [y/n] 落盘 evidence/ 并实时刷新座舱计数；同日�
 
     // 在 EXAM 态下用 /explain 触发结案
     await presenter.submit('/explain');
+    assert.match(verdictInput, /重新读取考核蓝图、禁考项和当前阶段标准.*适用的及格线/);
     assert.equal(presenter.snapshot().approval, true);
     assert.equal(presenter.snapshot().approvalKind, 'exam');
     assert.match(presenter.snapshot().body, /EXAM 结案裁决 · PASS[\s\S]*evidence\/\d{4}-\d{2}-\d{2}-/);
@@ -290,6 +350,7 @@ test('/close 提示词包含四层职责分离、合并 Skill 清单与轻量演
             memory: { entries: ['Skill 观察：多次需要对照两个分支字段差异（后续可用 create-skill 锻造）'], reason: '反复出现的方法需求' },
             skills: [],
             hygiene: { incidents: [], sample: null },
+            goal_check: { drift: '偏离阶段任务，转去完善配色。', calibration: '实际复测已满足本阶段标准。' },
           });
         },
         async close() {},
@@ -304,9 +365,13 @@ test('/close 提示词包含四层职责分离、合并 Skill 清单与轻量演
     assert.match(closePrompt, /严禁把未验证的猜测/);
     assert.match(closePrompt, /轻量 Skill 演进观察/);
     assert.match(closePrompt, /\[global\] critical-audit/);
+    assert.match(closePrompt, /最新 goal\.md 摘要[\s\S]*把核心机制讲透/);
+    assert.doesNotMatch(closePrompt, /不考代码行号/);
     assert.equal(lobby.snapshot().approval, true);
     assert.match(lobby.snapshot().body, /Skill 观察/);
-    await lobby.submit('n');
+    assert.match(lobby.snapshot().body, /目标偏航：偏离阶段任务[\s\S]*\[GOAL校准建议\].*\/open goal/);
+    await lobby.submit('y');
+    assert.equal(await readFile(join(workspace, 'modules', 'os', 'goal.md'), 'utf8'), examGoal);
   } finally {
     await lobby.shutdown();
   }
