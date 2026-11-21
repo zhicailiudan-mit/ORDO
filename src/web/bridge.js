@@ -1,0 +1,95 @@
+import { randomUUID } from 'node:crypto';
+import { recentJournal } from '../core/session-log.js';
+
+export const invalid = (status, message) => Object.assign(new Error(message), { status });
+
+// The terminal owns the same presenter. A phone reconnect never mounts another module or starts a new turn.
+export function bridge(presenter) {
+  const listeners = new Set();
+  let selected, history = [], historyError = '', loading = Promise.resolve(), generation = 0;
+  let approvalText, approvalKey;
+  const notify = () => { for (const fn of listeners) fn(); };
+  function changed() {
+    const view = presenter.snapshot();
+    const id = view.home ? null : view.module;
+    if (selected !== id) {
+      selected = id;
+      const current = ++generation;
+      history = [];
+      historyError = '';
+      const dir = view.modules.find((m) => m.id === id)?.directory;
+      loading = dir ? recentJournal(dir).then((turns) => {
+        if (generation !== current) return;
+        history = turns.flatMap((turn) => [
+          { role: 'user', text: turn.user },
+          ...(turn.assistant ? [{ role: 'assistant', text: turn.assistant }] : []),
+          ...(turn.status !== 'complete' ? [{ role: 'notice', text: '这轮没有完整结束，未自动重发。' }] : []),
+        ]);
+      }).catch(() => { if (generation === current) historyError = '未能读取近期对话。'; }).finally(notify) : Promise.resolve();
+    }
+    if ((view.approval ? view.body : undefined) !== approvalText) {
+      approvalText = view.approval ? view.body : undefined;
+      approvalKey = approvalText ? randomUUID() : undefined;
+    }
+    notify();
+  }
+  const unsubscribe = presenter.listen(changed);
+  changed();
+  const listen = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+  function snapshot() {
+    const v = presenter.snapshot();
+    const entries = v.entries.filter((item) => ['user','agent','notice','alert'].includes(item.type))
+      .map((item) => ({ role: item.type === 'agent' ? 'assistant' : item.type === 'user' ? 'user' : 'notice', text: item.text ?? item.description ?? '' }));
+    let draftReply = '', pendingUser = '';
+    if (v.activeInput !== undefined && v.busy) {
+      if (entries.at(-1)?.role === 'assistant') draftReply = entries.pop().text;
+      if (entries.at(-1)?.role === 'user') pendingUser = entries.pop().text;
+    }
+    return { module: selected, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
+      busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status: status.replace(/^STATUS:\s*/u,'') })),
+      entries: [...history,...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey} : null,
+      notice: [historyError, v.notice, v.note, !entries.length && !v.home && v.cockpit?.checkpoint].filter(Boolean)
+        .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel: Boolean(v.waiting && v.waiting.phase !== 'checking' && !v.waiting.cancelled) };
+  }
+  function act(request, image) {
+    const s = snapshot();
+    const {action, text = '', module: id} = request;
+    if (action === 'cancel') {
+      if (!s.canCancel || id !== s.module) throw invalid(409,'当前回复已变化，请刷新。');
+      presenter.interrupt(); return;
+    }
+    if (s.busy) throw invalid(409,'另一端正在操作，请稍后。');
+    const decide = ['approve','reject','revise'].includes(action);
+    if (Boolean(s.approval) !== decide || decide && s.approval.key !== request.approvalKey)
+      throw invalid(409,'审批内容已变化，请刷新后重新核对。');
+    if (typeof text !== 'string' || text.length > 64000) throw invalid(400,'消息过长或格式错误。');
+    if (action === 'use' && s.modules.some((m) => m.id === id)) return presenter.submit('/use ' + id);
+    if (action === 'list') return presenter.submit('/list');
+    if (decide && (action !== 'revise' || text.trim()))
+      return presenter.submit(action === 'approve' ? 'y' : action === 'reject' ? 'n' : 'other ' + text.trim());
+    if (action === 'send') {
+      if (!s.module || id !== s.module) throw invalid(409,'模块已改变，草稿未发送。');
+      if (!text.trim() && !image) throw invalid(400,'请写点内容或选择照片。');
+      const cmd = text.trim();
+      if (!image && (/^\/evolve(?: (?:on|off|retry))?$/u.test(cmd) || cmd === '/brief')) return presenter.submit(cmd);
+      if (!image && /^\/[a-z][a-z-]*(?:\s|$)/iu.test(cmd)) throw invalid(400,'此终端命令请在电脑上使用。手机支持 /brief 和 /evolve。');
+      const content = [text.trim(), image && '[image #1]'].filter(Boolean).join('\n');
+      return presenter.submit(content, { folded:true, attachments:image ? [{ref:'image #1',type:'image',path:image}] : [] });
+    }
+    throw invalid(400,'未知操作或缺少所需内容。');
+  }
+  function desktop(pairing) {
+    let show = false;
+    return { ...presenter,listen,
+      snapshot() { const v = presenter.snapshot(); return show ? {...v,note:pairing,archiveReceipt:true} : v; },
+      submit(input,opts) {
+        if (input.trim() === '/phone' && !opts?.folded && !presenter.snapshot().approval) {
+          show = true; notify(); return Promise.resolve();
+        }
+        show = false; return presenter.submit(input,opts);
+      },
+      shutdown() {}, // the host closes both views and the shared presenter together
+    };
+  }
+  return { listen, snapshot, act, desktop, ready: () => loading, dispose:unsubscribe };
+}

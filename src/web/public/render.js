@@ -1,0 +1,339 @@
+import { renderMarkdown } from './markdown.js';
+
+const chipPattern = /(\[(?:image|doc|file|paste) #\d+(?: · [^\]]+)?\])/gu;
+
+export function parseHygiene(raw) {
+  const text = String(raw ?? '').trim();
+  const dirty = /dirty/i.test(text);
+  const label = text.replace(/^hygiene\s*:\s*/i, '').trim() || (dirty ? 'DIRTY' : 'CLEAN');
+  return { dirty, label };
+}
+
+export function renderTopbar(els, { state, authRequired, connStatus }) {
+  const hygiene = state ? parseHygiene(state.hygiene) : null;
+  const inModule = Boolean(state && state.module);
+  const mode = String(state?.mode || 'EXPLORE').toUpperCase();
+
+  els.app.classList.toggle('is-dirty', Boolean(hygiene?.dirty));
+  els.app.classList.toggle('is-exam', mode === 'EXAM');
+  els.backBtn.hidden = authRequired || !inModule;
+
+  els.scopeLabel.textContent = '';
+  if (authRequired || !state) {
+    els.scopeLabel.textContent = '';
+  } else if (!inModule) {
+    els.scopeLabel.textContent = '· 大厅';
+  } else {
+    els.scopeLabel.appendChild(document.createTextNode(`${state.module} · `));
+    const modeSpan = document.createElement('span');
+    modeSpan.textContent = mode;
+    if (mode === 'EXAM') modeSpan.className = 'mode-exam';
+    else if (mode === 'GATE') modeSpan.className = 'mode-gate';
+    els.scopeLabel.appendChild(modeSpan);
+  }
+
+  if (connStatus === 'offline' || connStatus === 'reconnecting') {
+    els.connPill.hidden = false;
+    els.connPill.className = `conn-pill ${connStatus === 'offline' ? 'is-error' : ''}`;
+    els.connPill.textContent = connStatus === 'offline' ? '已断开' : '重连中';
+  } else {
+    els.connPill.hidden = true;
+  }
+
+  if (hygiene && !authRequired) {
+    els.hygienePill.hidden = false;
+    els.hygienePill.className = `hygiene-pill ${hygiene.dirty ? 'is-dirty' : 'is-clean'}`;
+    els.hygienePill.textContent = '';
+    const led = document.createElement('span');
+    led.className = 'led';
+    led.textContent = hygiene.dirty ? '▪' : '•';
+    els.hygienePill.append(led, document.createTextNode(hygiene.label));
+  } else {
+    els.hygienePill.hidden = true;
+  }
+}
+
+export function renderPairing(container, { error, busy, onSubmit }) {
+  container.textContent = '';
+  const box = document.createElement('section');
+  box.className = 'panel-box';
+
+  const title = document.createElement('h1');
+  title.className = 'panel-title';
+  title.textContent = '连接电脑端';
+
+  const desc = document.createElement('p');
+  desc.className = 'panel-desc';
+  desc.textContent = '在电脑的 ORDO 终端输入 /phone，查看 8 位配对码。';
+
+  box.append(title, desc);
+
+  if (error) {
+    const err = document.createElement('p');
+    err.className = 'panel-error';
+    err.textContent = error;
+    box.appendChild(err);
+  }
+
+  const form = document.createElement('form');
+  form.className = 'pair-form';
+  form.noValidate = true;
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.pattern = '[0-9]*';
+  input.maxLength = 12;
+  input.className = 'text-field';
+  input.placeholder = '输入 8 位配对码';
+  input.autocomplete = 'one-time-code';
+  input.autocapitalize = 'off';
+  input.spellcheck = false;
+  input.disabled = busy;
+  input.setAttribute('aria-label', '8 位配对码');
+
+  const btn = document.createElement('button');
+  btn.type = 'submit';
+  btn.className = 'btn btn-primary';
+  btn.disabled = busy;
+  btn.textContent = busy ? '连接中…' : '确认连接';
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = input.value.replace(/\s+/g, '');
+    if (!code) return;
+    onSubmit(code);
+  });
+
+  form.append(input, btn);
+  box.appendChild(form);
+  container.appendChild(box);
+  if (!busy) input.focus();
+}
+
+export function renderConnectionError(container, { message, busy, onRetry }) {
+  container.textContent = '';
+  const box = document.createElement('section');
+  box.className = 'panel-box';
+
+  const title = document.createElement('h1');
+  title.className = 'panel-title';
+  title.textContent = '无法连接 ORDO';
+
+  const err = document.createElement('p');
+  err.className = 'panel-error';
+  err.textContent = message || '连接失败，未加载任何本地假数据。';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-primary';
+  btn.disabled = busy;
+  btn.textContent = busy ? '连接中…' : '重试连接';
+  btn.addEventListener('click', onRetry);
+
+  box.append(title, err, btn);
+  container.appendChild(box);
+}
+
+export function renderLobby(container, { state, busy, onSelectModule }) {
+  container.textContent = '';
+  const modules = Array.isArray(state.modules) ? state.modules : [];
+
+  const head = document.createElement('div');
+  head.className = 'section-head';
+  const left = document.createElement('span');
+  left.textContent = 'MODULES';
+  const count = document.createElement('span');
+  count.textContent = String(modules.length).padStart(2, '0');
+  head.append(left, count);
+  container.appendChild(head);
+
+  if (!modules.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = '当前工作区暂无可用模块。';
+    container.appendChild(empty);
+    return;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'module-list';
+  modules.forEach((mod, index) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'module-card';
+    card.disabled = busy;
+    card.dataset.moduleId = mod.id;
+
+    const row = document.createElement('div');
+    row.className = 'module-row';
+    const num = document.createElement('span');
+    num.className = 'module-index';
+    num.textContent = String(index + 1).padStart(2, '0');
+    const id = document.createElement('span');
+    id.className = 'module-id';
+    id.textContent = mod.id;
+    const name = document.createElement('span');
+    name.className = 'module-name';
+    name.textContent = mod.name || '';
+    const chev = document.createElement('span');
+    chev.className = 'module-chevron';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '›';
+    row.append(num, id, name, chev);
+
+    const status = document.createElement('div');
+    status.className = 'module-status';
+    status.textContent = String(mod.status || '').replace(/^STATUS\s*:\s*/iu, '').trim() || '暂无断点摘要';
+
+    card.append(row, status);
+    card.addEventListener('click', () => onSelectModule(mod.id));
+    list.appendChild(card);
+  });
+  container.appendChild(list);
+}
+
+function buildUserEntry(text, pending = false) {
+  const el = document.createElement('div');
+  el.className = pending ? 'entry-user is-pending' : 'entry-user';
+  const raw = String(text ?? '');
+  let last = 0;
+  for (const m of raw.matchAll(chipPattern)) {
+    if (m.index > last) el.appendChild(document.createTextNode(raw.slice(last, m.index)));
+    const chip = document.createElement('span');
+    chip.className = 'chip-inline';
+    chip.textContent = m[0];
+    el.appendChild(chip);
+    last = m.index + m[0].length;
+  }
+  if (last < raw.length) el.appendChild(document.createTextNode(raw.slice(last)));
+  return el;
+}
+
+function buildAssistantEntry(text, streaming = false) {
+  const wrap = document.createElement('article');
+  wrap.className = 'entry-assistant';
+  const meta = document.createElement('div');
+  meta.className = 'entry-meta';
+  if (streaming) {
+    const dot = document.createElement('span');
+    dot.className = 'pulse-dot';
+    dot.textContent = '▪';
+    meta.append(dot, document.createTextNode('CODEX · 生成中'));
+  } else {
+    meta.textContent = 'CODEX';
+  }
+  const body = document.createElement('div');
+  body.className = 'md-body';
+  body.appendChild(renderMarkdown(text));
+  wrap.append(meta, body);
+  return wrap;
+}
+
+function buildNoticeEntry(text) {
+  const el = document.createElement('div');
+  const raw = String(text ?? '');
+  el.className = /HYGIENE|卫生提醒|错误：/u.test(raw) ? 'entry-notice is-alert' : 'entry-notice';
+  el.textContent = raw;
+  return el;
+}
+
+function buildEntryNode(entry) {
+  if (entry.role === 'user') return buildUserEntry(entry.text);
+  if (entry.role === 'assistant') return buildAssistantEntry(entry.text, false);
+  return buildNoticeEntry(entry.text);
+}
+
+export class ConversationRenderer {
+  constructor() {
+    this.moduleId = null;
+    this.streamEl = null;
+    this.committed = [];
+    this.liveWrap = null;
+    this.liveKey = '';
+  }
+
+  reset() {
+    this.moduleId = null;
+    this.streamEl = null;
+    this.committed = [];
+    this.liveWrap = null;
+    this.liveKey = '';
+  }
+
+  render(container, state) {
+    if (this.moduleId !== state.module || !this.streamEl || !container.contains(this.streamEl)) {
+      container.textContent = '';
+      this.streamEl = document.createElement('div');
+      this.streamEl.className = 'stream';
+      this.liveWrap = document.createElement('div');
+      this.liveWrap.className = 'stream live-wrap';
+      container.append(this.streamEl, this.liveWrap);
+      this.moduleId = state.module;
+      this.committed = [];
+      this.liveKey = '';
+    }
+
+    const entries = Array.isArray(state.entries) ? state.entries : [];
+    let common = 0;
+    while (
+      common < this.committed.length &&
+      common < entries.length &&
+      this.committed[common].key === `${entries[common].role}\0${entries[common].text}`
+    ) {
+      common++;
+    }
+    while (this.committed.length > common) {
+      const removed = this.committed.pop();
+      removed.node.remove();
+    }
+    for (let i = common; i < entries.length; i++) {
+      const item = entries[i];
+      const node = buildEntryNode(item);
+      this.streamEl.appendChild(node);
+      this.committed.push({ key: `${item.role}\0${item.text}`, node });
+    }
+
+    const last = entries.at(-1);
+    const pendingUser = state.pendingUser && !(last?.role === 'user' && last.text === state.pendingUser)
+      ? state.pendingUser : '';
+    const draftReply = state.draftReply || '';
+    const approvalText = state.approval?.text || '';
+    const waiting = Boolean(state.busy && !draftReply && !approvalText);
+    const nextLiveKey = `${pendingUser}\0${draftReply}\0${approvalText}\0${waiting}\0${entries.length === 0}`;
+
+    if (nextLiveKey !== this.liveKey) {
+      this.liveKey = nextLiveKey;
+      this.liveWrap.textContent = '';
+      if (!entries.length && !pendingUser && !draftReply && !approvalText && !waiting) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = '已挂载模块。直接输入问题或从相册附加图片开始对话。';
+        this.liveWrap.appendChild(empty);
+      }
+      if (pendingUser) this.liveWrap.appendChild(buildUserEntry(pendingUser, true));
+      if (draftReply) this.liveWrap.appendChild(buildAssistantEntry(draftReply, true));
+      if (waiting) {
+        const w = document.createElement('div');
+        w.className = 'waiting-line';
+        const dot = document.createElement('span');
+        dot.className = 'pulse-dot';
+        dot.textContent = '▪';
+        w.append(dot, document.createTextNode('正在思考与执行…'));
+        this.liveWrap.appendChild(w);
+      }
+      if (approvalText) {
+        const card = document.createElement('section');
+        card.className = 'approval-card';
+        const title = document.createElement('h2');
+        title.className = 'approval-title';
+        title.textContent = '待确认变更 · 尚未写入';
+        const pre = document.createElement('pre');
+        pre.className = 'approval-text';
+        pre.textContent = approvalText;
+        card.append(title, pre);
+        this.liveWrap.appendChild(card);
+      }
+    }
+  }
+}

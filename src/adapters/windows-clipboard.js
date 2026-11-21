@@ -6,9 +6,9 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const ageLimit = 24 * 60 * 60 * 1000;
-const ownScreenshot = /^clip-\d+(?:-[a-f\d-]+)?\.png$/iu;
+const ownScreenshot = /^(?:clip-\d+(?:-[a-f\d-]+)?\.png|phone-[a-f\d-]{36}\.(?:jpg|png|gif|webp))$/iu;
 
-async function cacheDirectory(workspace, create) {
+export async function cacheDirectory(workspace, create) {
   const directory = join(workspace, '.tmp');
   if (create) {
     try { await mkdir(directory); } catch (error) { if (error.code !== 'EEXIST') throw error; }

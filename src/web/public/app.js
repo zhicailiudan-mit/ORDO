@@ -1,0 +1,692 @@
+import { AuthError, fetchState, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
+import { ConversationRenderer, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
+
+const els = {
+  app: document.getElementById('app'),
+  backBtn: document.getElementById('back-btn'),
+  scopeLabel: document.getElementById('scope-label'),
+  connPill: document.getElementById('conn-pill'),
+  hygienePill: document.getElementById('hygiene-pill'),
+  banner: document.getElementById('banner'),
+  main: document.getElementById('main'),
+  content: document.getElementById('content'),
+  jumpBottom: document.getElementById('jump-bottom'),
+  composerWrap: document.getElementById('composer-wrap'),
+  attachmentBar: document.getElementById('attachment-bar'),
+  attachmentThumb: document.getElementById('attachment-thumb'),
+  attachmentName: document.getElementById('attachment-name'),
+  attachmentSize: document.getElementById('attachment-size'),
+  attachmentRemove: document.getElementById('attachment-remove'),
+  approvalBar: document.getElementById('approval-bar'),
+  approvalActions: document.getElementById('approval-actions'),
+  approveBtn: document.getElementById('approve-btn'),
+  reviseBtn: document.getElementById('revise-btn'),
+  rejectBtn: document.getElementById('reject-btn'),
+  revisePanel: document.getElementById('revise-panel'),
+  reviseInput: document.getElementById('revise-input'),
+  reviseCancel: document.getElementById('revise-cancel'),
+  reviseSubmit: document.getElementById('revise-submit'),
+  composerForm: document.getElementById('composer-form'),
+  imageInput: document.getElementById('image-input'),
+  pickImageBtn: document.getElementById('pick-image-btn'),
+  messageInput: document.getElementById('message-input'),
+  cancelBtn: document.getElementById('cancel-btn'),
+  sendBtn: document.getElementById('send-btn'),
+};
+
+const conversation = new ConversationRenderer();
+const STICK_THRESHOLD = 72;
+
+let state = null;
+let authRequired = false;
+let connStatus = 'connecting'; // connecting | connected | reconnecting | offline
+let loadError = '';
+let localError = '';
+let pairError = '';
+let pairBusy = false;
+let actionBusy = false;
+let reviseOpen = false;
+let reviseTargetKey = null;
+let composing = false;
+let stickToBottom = true;
+let activeModule = null;
+let sse = null;
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+let syncing = false;
+let attached = null; // { file, url, imageId }
+let pendingSend = null; // { fingerprint, id, module, text, hadImage }
+let pendingDecision = null; // { fingerprint, id }
+
+function extractFragmentCode() {
+  const hash = window.location.hash;
+  if (!hash || hash.length < 2) return null;
+  const params = new URLSearchParams(hash.slice(1));
+  const code = params.get('code')?.trim() || null;
+  if (code) {
+    params.delete('code');
+    const rest = params.toString();
+    history.replaceState(null, '', window.location.pathname + window.location.search + (rest ? `#${rest}` : ''));
+  }
+  return code;
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function draftFingerprint(moduleId, text, attachment) {
+  const fileSig = attachment?.file
+    ? `${attachment.file.name}:${attachment.file.size}:${attachment.file.lastModified}`
+    : '';
+  return `${moduleId || ''}\0${text}\0${fileSig}`;
+}
+
+function distanceFromBottom() {
+  return els.main.scrollHeight - els.main.scrollTop - els.main.clientHeight;
+}
+
+function scrollToBottom() {
+  els.main.scrollTop = els.main.scrollHeight;
+  stickToBottom = true;
+  els.jumpBottom.hidden = true;
+}
+
+function updateJumpButton() {
+  const inModule = Boolean(state && state.module && !authRequired);
+  els.jumpBottom.hidden = !inModule || stickToBottom || els.main.scrollHeight <= els.main.clientHeight + 24;
+}
+
+function updateComposerHeightVar() {
+  const h = els.composerWrap.hidden ? 0 : els.composerWrap.offsetHeight;
+  els.app.style.setProperty('--composer-height', `${h}px`);
+}
+
+function autoResizeTextarea(el) {
+  el.style.height = 'auto';
+  const next = Math.max(40, el.scrollHeight);
+  el.style.height = `${Math.min(140, next)}px`;
+  el.style.overflowY = next > 140 ? 'auto' : 'hidden';
+  updateComposerHeightVar();
+}
+
+function clearAttachment() {
+  if (attached?.url) URL.revokeObjectURL(attached.url);
+  attached = null;
+  pendingSend = null;
+  els.imageInput.value = '';
+  els.attachmentThumb.removeAttribute('src');
+  els.attachmentThumb.hidden = false;
+  els.attachmentBar.hidden = true;
+  updateComposerControls();
+}
+
+function setAttachment(file) {
+  clearAttachment();
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  attached = { file, url, imageId: null };
+  els.attachmentThumb.hidden = false;
+  els.attachmentThumb.src = url;
+  els.attachmentName.textContent = file.name || '已选图片';
+  els.attachmentSize.textContent = formatBytes(file.size);
+  els.attachmentBar.hidden = false;
+  updateComposerControls();
+}
+
+function showBanner(text, kind = 'info', actionLabel = '', onAction = null) {
+  if (!text) {
+    els.banner.hidden = true;
+    els.banner.textContent = '';
+    return;
+  }
+  els.banner.hidden = false;
+  els.banner.className = `banner ${kind === 'error' ? 'is-error' : kind === 'warn' ? 'is-warn' : ''}`;
+  els.banner.textContent = '';
+  const inner = document.createElement('div');
+  inner.className = 'banner-inner';
+  const span = document.createElement('span');
+  span.textContent = text;
+  inner.appendChild(span);
+  if (actionLabel && onAction) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'banner-action';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', onAction);
+    inner.appendChild(btn);
+  }
+  els.banner.appendChild(inner);
+}
+
+function updateBanner() {
+  if (authRequired || !state) {
+    showBanner('');
+    return;
+  }
+  if (localError) {
+    showBanner(localError, 'error', '关闭', () => { localError = ''; updateBanner(); });
+    return;
+  }
+  if (connStatus === 'offline') {
+    showBanner('连接已断开，重连后将自动同步最新状态（不会重发消息）。', 'error', '重连', () => syncAndReconnect());
+    return;
+  }
+  if (connStatus === 'reconnecting') {
+    showBanner('连接中断，正在重连并同步最新状态…', 'warn');
+    return;
+  }
+  if (state.notice) {
+    showBanner(state.notice, /错误|失败|超时/u.test(state.notice) ? 'warn' : 'info');
+    return;
+  }
+  showBanner('');
+}
+
+function updateComposerControls() {
+  const inModule = Boolean(state && state.module && !authRequired);
+  const hasApproval = Boolean(state?.approval);
+  const canCancel = Boolean(state?.canCancel);
+  const busy = Boolean(state?.busy);
+  const offline = connStatus === 'offline';
+
+  els.composerWrap.hidden = !inModule;
+  if (!inModule) {
+    updateComposerHeightVar();
+    return;
+  }
+
+  els.approvalBar.hidden = !hasApproval;
+  els.composerForm.hidden = hasApproval;
+
+  if (hasApproval) {
+    els.attachmentBar.hidden = true;
+    els.revisePanel.hidden = !reviseOpen;
+    els.approvalActions.hidden = reviseOpen;
+    els.approveBtn.disabled = actionBusy || busy || offline;
+    els.reviseBtn.disabled = actionBusy || busy || offline;
+    els.rejectBtn.disabled = actionBusy || busy || offline;
+    els.reviseSubmit.disabled = actionBusy || busy || offline || !els.reviseInput.value.trim();
+  } else {
+    reviseOpen = false;
+    reviseTargetKey = null;
+    els.attachmentBar.hidden = !attached;
+    const hasContent = Boolean(els.messageInput.value.trim() || attached);
+    els.pickImageBtn.disabled = actionBusy || busy || offline;
+    els.cancelBtn.hidden = !canCancel;
+    els.cancelBtn.disabled = actionBusy || offline;
+    els.sendBtn.hidden = canCancel && !hasContent;
+    els.sendBtn.disabled = actionBusy || busy || offline || !hasContent;
+  }
+  updateComposerHeightVar();
+}
+
+function renderAll({ snapBottom = false } = {}) {
+  renderTopbar(els, { state, authRequired, connStatus });
+  updateBanner();
+
+  if (authRequired) {
+    conversation.reset();
+    els.composerWrap.hidden = true;
+    els.jumpBottom.hidden = true;
+    renderPairing(els.content, { error: pairError, busy: pairBusy, onSubmit: submitPairCode });
+    return;
+  }
+
+  if (!state) {
+    conversation.reset();
+    els.composerWrap.hidden = true;
+    els.jumpBottom.hidden = true;
+    if (loadError) {
+      renderConnectionError(els.content, { message: loadError, busy: syncing, onRetry: () => syncAndReconnect() });
+    } else {
+      els.content.textContent = '';
+      const loading = document.createElement('div');
+      loading.className = 'empty-state';
+      loading.textContent = '正在连接 ORDO…';
+      els.content.appendChild(loading);
+    }
+    return;
+  }
+
+  if (!state.module) {
+    conversation.reset();
+    activeModule = null;
+    clearAttachment();
+    renderLobby(els.content, { state, busy: actionBusy || connStatus === 'offline', onSelectModule: enterModule });
+    updateComposerControls();
+    updateJumpButton();
+    return;
+  }
+
+  const switchedModule = activeModule !== state.module;
+  const shouldFollow = snapBottom || switchedModule || stickToBottom;
+  activeModule = state.module;
+  conversation.render(els.content, state);
+  updateComposerControls();
+
+  if (shouldFollow) {
+    requestAnimationFrame(() => scrollToBottom());
+  } else {
+    updateJumpButton();
+  }
+}
+
+function applyServerState(next) {
+  const prevModule = state?.module ?? null;
+  const prevApprovalKey = state?.approval?.key ?? null;
+  const nextApprovalKey = next?.approval?.key ?? null;
+
+  state = next;
+  authRequired = false;
+  loadError = '';
+
+  if (prevModule !== next.module) {
+    pendingSend = null;
+    pendingDecision = null;
+    reviseOpen = false;
+    reviseTargetKey = null;
+    els.reviseInput.value = '';
+  }
+
+  if (!next.approval || (prevApprovalKey && nextApprovalKey !== prevApprovalKey)) {
+    const changedWhileRevising = reviseOpen && reviseTargetKey && nextApprovalKey !== reviseTargetKey;
+    reviseOpen = false;
+    reviseTargetKey = null;
+    pendingDecision = null;
+    if (changedWhileRevising) {
+      els.reviseInput.value = '';
+      localError = '审批提案已更新，请重新核对后再操作。';
+    } else if (!next.approval) {
+      els.reviseInput.value = '';
+    }
+  }
+
+  renderAll({ snapBottom: prevModule !== next.module });
+}
+
+function stopStream() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (sse) {
+    sse.close();
+    sse = null;
+  }
+}
+
+function enterAuthRequired(message = '') {
+  stopStream();
+  state = null;
+  activeModule = null;
+  authRequired = true;
+  pairError = message;
+  localError = '';
+  pendingSend = null;
+  pendingDecision = null;
+  clearAttachment();
+  renderAll();
+}
+
+function scheduleReconnect() {
+  if (authRequired || reconnectTimer || !navigator.onLine) return;
+  const wait = reconnectDelay;
+  reconnectDelay = Math.min(8000, reconnectDelay * 2);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    void syncAndReconnect();
+  }, wait);
+}
+
+function startStream() {
+  stopStream();
+  if (authRequired) return;
+  sse = openEventStream({
+    onOpen() {
+      connStatus = 'connected';
+      reconnectDelay = 1000;
+      renderTopbar(els, { state, authRequired, connStatus });
+      updateBanner();
+      updateComposerControls();
+    },
+    onState(next) {
+      connStatus = 'connected';
+      reconnectDelay = 1000;
+      applyServerState(next);
+    },
+    onError() {
+      stopStream();
+      if (authRequired) return;
+      connStatus = navigator.onLine ? 'reconnecting' : 'offline';
+      renderTopbar(els, { state, authRequired, connStatus });
+      updateBanner();
+      updateComposerControls();
+      scheduleReconnect();
+    },
+  });
+}
+
+async function refreshStateNow() {
+  try {
+    const fresh = await fetchState();
+    connStatus = 'connected';
+    applyServerState(fresh);
+  } catch (error) {
+    if (error instanceof AuthError) enterAuthRequired('');
+  }
+}
+
+async function syncAndReconnect() {
+  if (syncing || authRequired) return;
+  syncing = true;
+  if (state) {
+    connStatus = navigator.onLine ? 'reconnecting' : 'offline';
+    renderTopbar(els, { state, authRequired, connStatus });
+    updateBanner();
+  } else {
+    renderAll();
+  }
+  try {
+    const fresh = await fetchState();
+    connStatus = 'connected';
+    reconnectDelay = 1000;
+    applyServerState(fresh);
+    startStream();
+  } catch (error) {
+    if (error instanceof AuthError) {
+      enterAuthRequired('');
+    } else {
+      connStatus = 'offline';
+      if (!state) loadError = error.message || '连接失败。';
+      renderAll();
+      scheduleReconnect();
+    }
+  } finally {
+    syncing = false;
+  }
+}
+
+async function submitPairCode(code) {
+  if (pairBusy) return;
+  pairBusy = true;
+  pairError = '';
+  renderAll();
+  try {
+    await pairWithCode(code);
+    authRequired = false;
+    pairError = '';
+    await syncAndReconnect();
+  } catch (error) {
+    authRequired = true;
+    pairError = error.message || '配对码不正确，请重试。';
+    renderAll();
+  } finally {
+    pairBusy = false;
+    if (authRequired) renderAll();
+  }
+}
+
+async function runAction(payload, { snapBottom = false, trackDecision = false } = {}) {
+  if (actionBusy) return false;
+  let id = payload.id;
+  if (trackDecision) {
+    const fp = `${payload.action}\0${payload.approvalKey || ''}\0${payload.text || ''}`;
+    if (pendingDecision?.fingerprint === fp) id = pendingDecision.id;
+    else {
+      id = uid();
+      pendingDecision = { fingerprint: fp, id };
+    }
+  }
+  actionBusy = true;
+  localError = '';
+  updateBanner();
+  updateComposerControls();
+  try {
+    await postAction({ ...payload, ...(id ? { id } : {}) });
+    if (trackDecision) pendingDecision = null;
+    if (snapBottom) stickToBottom = true;
+    return true;
+  } catch (error) {
+    const status = error?.status || 0;
+    if (trackDecision && status >= 400 && status < 500) pendingDecision = null;
+    if (error instanceof AuthError) {
+      enterAuthRequired(error.message);
+    } else {
+      localError = error.message || '请求失败。';
+      updateBanner();
+      if (status === 409) void refreshStateNow();
+    }
+    return false;
+  } finally {
+    actionBusy = false;
+    updateComposerControls();
+  }
+}
+
+async function enterModule(moduleId) {
+  if (await runAction({ action: 'use', module: moduleId }, { snapBottom: true })) {
+    void refreshStateNow();
+  }
+}
+
+async function returnToLobby() {
+  if (await runAction({ action: 'list' })) {
+    void refreshStateNow();
+  }
+}
+
+async function sendCurrentDraft() {
+  if (actionBusy || state?.busy || state?.approval || !state?.module) return;
+  // Capture target module BEFORE image upload so a desktop module switch cannot redirect this draft.
+  const targetModule = state.module;
+  const text = els.messageInput.value.trim();
+  const pendingAttachment = attached;
+  if (!text && !pendingAttachment) return;
+
+  const fp = draftFingerprint(targetModule, text, pendingAttachment);
+  const actionId = pendingSend?.fingerprint === fp ? pendingSend.id : uid();
+  pendingSend = { fingerprint: fp, id: actionId, module: targetModule, text, hadImage: Boolean(pendingAttachment) };
+
+  actionBusy = true;
+  localError = '';
+  updateBanner();
+  updateComposerControls();
+  try {
+    let imageId;
+    if (pendingAttachment) {
+      imageId = pendingAttachment.imageId || await uploadImage(pendingAttachment.file);
+      pendingAttachment.imageId = imageId;
+    }
+    const payload = { id: actionId, action: 'send', module: targetModule, text };
+    if (imageId) payload.imageId = imageId;
+    await postAction(payload);
+    if (
+      state?.module === targetModule &&
+      els.messageInput.value.trim() === text &&
+      attached === pendingAttachment
+    ) {
+      els.messageInput.value = '';
+      autoResizeTextarea(els.messageInput);
+      if (pendingAttachment) clearAttachment();
+    }
+    if (pendingSend?.id === actionId) pendingSend = null;
+    stickToBottom = true;
+    requestAnimationFrame(() => scrollToBottom());
+  } catch (error) {
+    const status = error?.status || 0;
+    // Definite 4xx rejection means the server did not accept the action; unconfirmed (0/5xx) keeps actionId for explicit retry.
+    if (status >= 400 && status < 500) {
+      if (pendingSend?.id === actionId) pendingSend = null;
+      if (pendingAttachment && status === 400) pendingAttachment.imageId = null;
+    }
+    if (error instanceof AuthError) {
+      enterAuthRequired(error.message);
+    } else {
+      localError = error.message || '发送失败，草稿已保留。';
+      updateBanner();
+      if (status === 409) void refreshStateNow();
+    }
+  } finally {
+    actionBusy = false;
+    updateComposerControls();
+  }
+}
+
+function submitApproval(action, extra = {}, expectedKey = state?.approval?.key) {
+  const currentKey = state?.approval?.key;
+  if (!state?.approval || (expectedKey && currentKey !== expectedKey)) {
+    localError = '审批提案已更新，请重新核对。';
+    reviseOpen = false;
+    reviseTargetKey = null;
+    updateBanner();
+    updateComposerControls();
+    return Promise.resolve(false);
+  }
+  const payload = { action, ...(currentKey ? { approvalKey: currentKey } : {}), ...extra };
+  return runAction(payload, { trackDecision: true });
+}
+
+function syncViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const height = Math.round(vv.height);
+  const top = Math.round(vv.offsetTop);
+  const keyboardOpen = window.innerHeight - height > 120;
+  els.app.style.setProperty('--vv-height', `${height}px`);
+  els.app.style.setProperty('--vv-top', `${top}px`);
+  els.app.classList.toggle('kbd-open', keyboardOpen);
+  updateComposerHeightVar();
+  if (stickToBottom && state?.module) {
+    requestAnimationFrame(() => scrollToBottom());
+  }
+}
+
+// Event wiring
+els.backBtn.addEventListener('click', () => void returnToLobby());
+els.jumpBottom.addEventListener('click', () => scrollToBottom());
+
+els.main.addEventListener('scroll', () => {
+  stickToBottom = distanceFromBottom() <= STICK_THRESHOLD;
+  updateJumpButton();
+}, { passive: true });
+
+els.pickImageBtn.addEventListener('click', () => els.imageInput.click());
+els.imageInput.addEventListener('change', () => {
+  const file = els.imageInput.files?.[0];
+  if (file) setAttachment(file);
+});
+els.attachmentThumb.addEventListener('error', () => {
+  els.attachmentThumb.hidden = true;
+});
+els.attachmentRemove.addEventListener('click', () => clearAttachment());
+
+els.messageInput.addEventListener('compositionstart', () => { composing = true; });
+els.messageInput.addEventListener('compositionend', () => {
+  composing = false;
+  updateComposerControls();
+});
+els.messageInput.addEventListener('input', () => {
+  if (pendingSend && els.messageInput.value.trim() !== pendingSend.text) pendingSend = null;
+  autoResizeTextarea(els.messageInput);
+  updateComposerControls();
+});
+els.messageInput.addEventListener('keydown', (e) => {
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !composing && !coarse) {
+    e.preventDefault();
+    void sendCurrentDraft();
+  }
+});
+
+els.composerForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  void sendCurrentDraft();
+});
+
+els.cancelBtn.addEventListener('click', () => {
+  const targetModule = state?.module;
+  if (!targetModule) return;
+  void runAction({ action: 'cancel', module: targetModule });
+});
+
+els.approveBtn.addEventListener('click', () => void submitApproval('approve'));
+els.rejectBtn.addEventListener('click', () => void submitApproval('reject'));
+els.reviseBtn.addEventListener('click', () => {
+  reviseOpen = true;
+  reviseTargetKey = state?.approval?.key ?? null;
+  updateComposerControls();
+  els.reviseInput.focus();
+});
+els.reviseCancel.addEventListener('click', () => {
+  reviseOpen = false;
+  reviseTargetKey = null;
+  els.reviseInput.value = '';
+  updateComposerControls();
+});
+els.reviseInput.addEventListener('input', () => {
+  autoResizeTextarea(els.reviseInput);
+  updateComposerControls();
+});
+els.reviseSubmit.addEventListener('click', async () => {
+  const text = els.reviseInput.value.trim();
+  if (!text) return;
+  if (await submitApproval('revise', { text }, reviseTargetKey)) {
+    reviseOpen = false;
+    reviseTargetKey = null;
+    els.reviseInput.value = '';
+    updateComposerControls();
+  }
+});
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncViewport);
+  window.visualViewport.addEventListener('scroll', syncViewport);
+  syncViewport();
+}
+window.addEventListener('resize', syncViewport);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !authRequired) {
+    void syncAndReconnect();
+  }
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted && !authRequired) void syncAndReconnect();
+});
+window.addEventListener('online', () => {
+  if (!authRequired) void syncAndReconnect();
+});
+window.addEventListener('offline', () => {
+  stopStream();
+  connStatus = 'offline';
+  renderTopbar(els, { state, authRequired, connStatus });
+  updateBanner();
+  updateComposerControls();
+});
+window.addEventListener('hashchange', () => {
+  const code = extractFragmentCode();
+  if (code) {
+    authRequired = true;
+    void submitPairCode(code);
+  }
+});
+
+if ('serviceWorker' in navigator && (window.isSecureContext || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+// Boot
+async function boot() {
+  const fragmentCode = extractFragmentCode();
+  if (fragmentCode) {
+    authRequired = true;
+    await submitPairCode(fragmentCode);
+    return;
+  }
+  await syncAndReconnect();
+}
+
+void boot();
