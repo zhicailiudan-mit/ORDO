@@ -1,4 +1,15 @@
+import { parseQuote } from './quotes.js';
+
 export const findModule = (modules, id) => modules.find((module) => module.id === id);
+
+function quoteCommand(text, module) {
+  const argument = /^\/quote[ \t]+add[ \t]+([^\r\n]+)$/u.exec(text)?.[1];
+  const global = /^--global(?:[ \t]+|$)/u.test(argument ?? '');
+  const quote = argument && parseQuote(global ? argument.replace(/^--global[ \t]*/u, '') : argument);
+  if (!quote) return { type: 'notice', text: '用法：/quote add [--global] <正文> | <出处>（出处可省略）' };
+  if (!module && !global) return { type: 'notice', text: '请先进入模块，或用 /quote add --global 写入全局语录。' };
+  return { type: 'quote', global, quote };
+}
 
 function incidentCommand(text, activeModule) {
   if (/^\/incident\s+list$/.test(text)) return { type: 'incident', kind: 'list' };
@@ -39,7 +50,8 @@ export function routeInput(input, modules, activeModule) {
       return activeModule ? { type: 'close' } : { type: 'notice', text: '请先进入模块再用 /close。' };
     }
     if (command === '/incident') return incidentCommand(text, activeModule);
-    return { type: 'notice', text: '可用命令：/list、/use <模块>、/open <目标>、/paste、/brief、/close、/incident、/quit。' };
+    if (command === '/quote') return quoteCommand(text, activeModule);
+    return { type: 'notice', text: '可用命令：/list、/use <模块>、/open <目标>、/paste、/brief、/close、/incident、/quote、/quit。' };
   }
   if (activeModule) return { type: 'message', text: input };
   if (/^[0-9]+$/u.test(text)) {

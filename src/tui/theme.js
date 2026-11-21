@@ -2,6 +2,7 @@ export const palette = {
   white: '#F8FAFC', primary: '#E2E8F0', body: '#CBD5E1', muted: '#94A3B8',
   meta: '#64748B', rail: '#334155', code: '#1E293B', user: '#243249', ice: '#38BDF8', file: '#60A5FA', bottom: '#475569',
   mist: '#8293A8', mistDim: '#667992', activityLit: '#D4D4D4', activityDim: '#858585',
+  quote: '#89919D', quoteSource: '#697384',
   clean: '#2DD4BF', dirty: '#F43F5E', ember: '#A64359', amber: '#F59E0B',
   syntax: { keyword: '#E7AEDE', type: '#8DD7EC', call: '#9DBCFF', string: '#B4D9A1',
     number: '#F2C58D', comment: '#8D99AB', directive: '#E1AD8A' },

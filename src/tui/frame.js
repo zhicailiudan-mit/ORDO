@@ -5,17 +5,12 @@ import { editorFrame } from './editor.js';
 import { canvas, center, clean, clip, pad, plain, spaces, widthOf } from './layout.js';
 import { renderText, textViewport } from './markdown.js';
 import { modelPanel } from './model-picker.js';
-import { activityMs, badge, divider, ink, palette as p, stages } from './theme.js';
+import { badge, divider, ink, palette as p } from './theme.js';
+import { elapsedTime, waitingLines } from './waiting.js';
+export { elapsedTime } from './waiting.js';
 
 const rule = (width) => ink(divider.repeat(width), p.rail);
 const weight = { bold: true };
-export function elapsedTime(ms) {
-  const s = Math.floor(Math.max(0, ms) / 1000);
-  const digits = (number) => String(number).padStart(2, '0');
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${digits(s % 60)}s`;
-  return `${Math.floor(s / 3600)}h ${digits(Math.floor(s / 60) % 60)}m ${digits(s % 60)}s`;
-}
 const label = (text) => ink(text, p.primary, weight);
 const quiet = (text) => ink(text, p.muted);
 const heading = (text) => ink(text, p.muted, weight);
@@ -106,9 +101,8 @@ function archive(text, width, offset) {
   });
 }
 
-function chat(view, width, offset, now, dual, onBrief) {
-  if (view.approval) return [...archive(view.text ?? view.body, width, offset),
-    ...(view.revising && view.waiting ? ['', activity(view, width, now)] : [])];
+function chat(view, width, offset, dual, onBrief) {
+  if (view.approval) return archive(view.text ?? view.body, width, offset);
   const lines = [];
   if (view.cockpit) {
     const incidents = view.incidents ?? [];
@@ -137,26 +131,49 @@ function chat(view, width, offset, now, dual, onBrief) {
   }
   const note = view.note || (!view.cockpit && !view.entries ? view.body : '');
   if (note) lines.push(...renderText(note, width, { markdown: false }).map((line) => textViewport(line, width, offset)));
-  if (view.waiting) lines.push('', activity(view, width, now));
   return lines;
 }
 
-function activity(view, width, now) {
-  const { at, lastEvent, phase, activity: detail, cancelled } = view.waiting;
-  const elapsed = now - at;
-  const lit = Math.floor(Math.max(0, elapsed) / activityMs) % 2 === 0;
-  const [step, stage] = stages[phase];
-  const title = cancelled ? '正在中止' : detail || stage;
-  const hint = cancelled ? '' : now - (lastEvent ?? at) >= 90_000 ? '近期未收到进展 · Esc 中止' : 'Esc 中止';
-  const indicator = ink('│ ', p.rail) + ink('◈', lit ? p.activityLit : p.activityDim);
-  const base = indicator + ink(`  ${step}/03`, p.activityDim) + ink(`  ${view.module}  ·  ${title}`, p.activityLit);
-  const time = elapsedTime(elapsed);
-  const lead = widthOf(base) + 3 + widthOf(time) <= width ? base + ink(' · ', p.activityDim) : indicator + ' ';
-  return clip(lead + ink(time, p.activityDim) + (hint ? ink(`   ${hint}`, p.activityDim) : ''), width);
+function footerHints(view, overflowing, quickOnScreen) {
+  if (view.modelMenu) return ['↑/↓ 移动', ['Enter 确认', 'Enter'], ['Esc 返回', 'Esc']];
+  if (view.reviewOther) return [['Enter 生成新版', 'Enter'], ['Esc 返回预览', 'Esc'], ['Ctrl+O 换行', 'Ctrl+O']];
+  if (view.revising) return [['Esc 中止修订', 'Esc'], '原草案保留'];
+  if (view.approval) return [['[y] 写入', '[y]'], ['[n] 丢弃', '[n]'], ['[o] 修订', '[o]'], 'PgUp/PgDn 翻阅'];
+  if (view.home) return [['编号 / /use 进入', '编号 /use'], ['@模块 问题', '@模块'], ['/incident 台账', '/incident'],
+    ['/quit 退出', '/quit'], ...(overflowing ? ['滚轮翻阅'] : [])];
+  if (view.quickStart && quickOnScreen) return [['/brief 重读', '/brief'], ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
+  if (view.quickStart) {
+    const skill = view.cockpit?.skills[0];
+    const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';
+    return [['空 Enter 续播', 'Enter'], [`1 ${title}`, '1'], ['2 笔记', '2'], ['/brief 简报', '/brief']];
+  }
+  return [['Enter 发送', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['Alt+V 贴图', 'Alt+V'], ['/open 文件', '/open'],
+    ['/brief 简报', '/brief'], ['/close 归档', '/close'], ['/list 大厅', '/list'], ['/model 模型', '/model']];
+}
+
+function footer(view, width, overflowing, quickOnScreen) {
+  if (view.inputNotice && !view.modelMenu) return clip(ink(view.inputNotice, p.muted), width);
+  const separator = ' · ';
+  const chosen = [];
+  let free = width;
+  for (const hint of footerHints(view, overflowing, quickOnScreen)) {
+    const [full, short = full] = Array.isArray(hint) ? hint : [hint];
+    const needed = widthOf(short) + (chosen.length ? widthOf(separator) : 0);
+    if (needed > free) continue;
+    chosen.push({ full, short });
+    free -= needed;
+  }
+  const visible = chosen.map(({ full, short }) => {
+    const extra = widthOf(full) - widthOf(short);
+    if (extra > free) return short;
+    free -= extra;
+    return full;
+  });
+  return ink(visible.join(separator), p.muted);
 }
 
 export function terminalFrame(view, input, caret, scroll, columns, rows,
-  { now = performance.now(), horizontal = 0, previousLength, jumpBrief } = {}) {
+  { now = performance.now(), horizontal = 0, previousLength, jumpBrief, quote } = {}) {
   const { width, inset } = canvas(columns);
   const chrome = rows >= 8;
   const baseRows = chrome ? 6 : 1;
@@ -167,8 +184,12 @@ export function terminalFrame(view, input, caret, scroll, columns, rows,
   let latestBrief;
   let body = view.modelMenu ? modelPanel(view.modelMenu, width, room) :
     artwork ? home(view, width, artwork.lines, columns >= 100 && room >= 15) :
-      chat(view, width, horizontal, now, columns >= 96, (index) => { latestBrief = index; });
-  if (view.home && view.waiting) body.push(activity(view, width, now));
+      chat(view, width, horizontal, columns >= 96, (index) => { latestBrief = index; });
+  const wait = !view.modelMenu && view.waiting ? waitingLines(view, width, room, now, quote) : [];
+  if (wait.length && room > 0) {
+    if (body.length && room > wait.length) body.push('');
+    body.push(...wait);
+  }
   if (view.home && !view.modelMenu && body.length < room) {
     const above = Math.floor((room - body.length) * 0.4);
     body = [...Array(above).fill(''), ...body];
@@ -177,26 +198,19 @@ export function terminalFrame(view, input, caret, scroll, columns, rows,
   const held = view.modelMenu ? 0 : jumpBrief && latestBrief !== undefined ? length - room - latestBrief :
     scroll > 0 && Number.isFinite(scroll) && previousLength !== undefined ? scroll + length - previousLength : scroll;
   const offset = Math.max(0, Math.min(held, length - room));
-  const visible = body.slice(Math.max(0, length - offset - room), length - offset);
+  const start = Math.max(0, length - offset - room);
+  const visible = body.slice(start, length - offset);
   while (visible.length < room) visible.push('');
-  const lobbyHint = length > room ? ' · 滚轮翻阅' : '';
-  const inputHint = 'Enter 发送 · /open 文件 · Alt+V 贴图 · Ctrl+O 换行';
-  const firstSkill = view.cockpit?.skills[0];
   const quickOnScreen = visible.some((line) => line.includes('QUICK START')) &&
     visible.some((line) => line.includes('打开随手笔记'));
-  const shortcut = view.modelMenu ? '↑/↓ 移动 · Enter 确认 · Esc 返回' :
-    view.inputNotice ? view.inputNotice :
-    view.reviewOther ? '输入修订要求 · Enter 生成新版 · Ctrl+O 换行 · Esc 返回预览' :
-      view.revising ? 'Esc 中止修订 · 原草案保留' : view.approval ? '滚轮 / PgUp/PgDn 翻阅' :
-    view.home ? '编号 / /use 进入 · @模块 问题 · /incident 台账 · /quit 退出' + lobbyHint :
-    view.quickStart && quickOnScreen ? '/brief 重读 · /use 切换 · /list 大厅 · Alt+V 贴图' :
-    view.quickStart ? '空 Enter 续播 · 1 ' +
-      (firstSkill ? '[' + clean(skillName(firstSkill)).replace(/\n/gu, ' ') + ']' : '学习起点') + ' · 2 笔记 · /brief 简报' :
-    inputHint + ' · /brief 简报 · /close 归档 · /list 大厅 · /model 模型';
   const [top, bottom] = chrome ? [[rule(width), status(view, width), rule(width)],
-    [rule(width), ...editor.lines, rule(width), center(clip(ink(shortcut, p.meta), width), width)]] :
-    [[status(view, width)], editor.lines];
+    [rule(width), ...editor.lines, rule(width), center(footer(view, width, length > room, quickOnScreen), width)]] :
+    [[room === 0 && wait.length ? wait[0] : status(view, width)], editor.lines];
+  const waitFrom = Math.max(length - wait.length, start);
+  const waitCount = wait.length ? Math.max(0, length - offset - waitFrom) : 0;
+  const waitRows = !room && wait.length ? { from: 0, count: 1 } : waitCount &&
+    { from: top.length + waitFrom - start, count: waitCount };
   return { lines: [...top, ...visible, ...bottom].map((line) => spaces(inset) + clip(line, width)),
     cursorRow: rows - (chrome ? 2 : 0) - editor.lines.length + 1 + editor.row,
-    cursor: inset + editor.column, offset, length, room, animatedHero: artwork?.animated };
+    cursor: inset + editor.column, offset, length, room, waitRows, animatedHero: artwork?.animated };
 }

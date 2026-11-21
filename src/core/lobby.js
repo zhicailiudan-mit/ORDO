@@ -6,6 +6,7 @@ import { createDialogue } from './dialogue.js';
 import { resolveOpenTarget } from './open-target.js';
 import { workspaceStamp } from './workspace-refresh.js';
 import { readHygiene } from './hygiene.js';
+import { addQuote, readQuotePools } from './quotes.js';
 import { changeIncidents, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
 import { findModule, routeInput } from './router.js';
@@ -26,6 +27,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   let draft;
   let mounted, workspaceUpdate, lastStamp, editWarning, revising = false;
   let activeInput, briefVersion = 0;
+  let quotes;
 
   function snapshot() {
     const count = openIncidents(incidents).length;
@@ -44,7 +46,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
       busy,
       approval: Boolean(draft),
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
-      conversation: body, reply, notice, activeInput, briefVersion,
+      conversation: body, reply, notice, activeInput, briefVersion, quotes,
       stopped,
     };
   }
@@ -61,12 +63,13 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
 
   async function mount(target) {
     const stamp = await workspaceStamp(workspace, modules, target);
-    const next = await readMount(target);
+    const [next, nextQuotes] = await Promise.all([readMount(target), readQuotePools(workspace, target)]);
     if (stopped) return;
     await release();
     if (stopped) return;
     module = target;
     mounted = next.visible;
+    quotes = nextQuotes;
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
     dialogue = createDialogue({ directory: module.directory, context: next.context, connect });
@@ -81,9 +84,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     const [nextModules, nextIncidents] = await readOverview(workspace);
     const current = module && nextModules.find(({ id }) => id === module.id);
     if (module && !current) throw new Error(`当前模块 ${module.id} 的 module.yaml 不可用。`);
-    const next = current && await readMount(current);
+    const [next, nextQuotes] = await Promise.all([current && readMount(current), readQuotePools(workspace, current)]);
     const focus = next ? next.focus : (await Promise.all([readFocus(workspace), readHygiene(workspace)]))[0];
     [modules, incidents] = [nextModules, nextIncidents];
+    quotes = nextQuotes;
     if (next) {
       module = current;
       mounted = next.visible;
@@ -109,9 +113,11 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
     await release();
     module = undefined;
     mounted = undefined;
+    quotes = { global: quotes.global, local: [] };
     notice = message;
     try {
       await refresh();
+      quotes = await readQuotePools(workspace);
     } catch (error) {
       notice += ` 总览刷新失败：${error.message}。修正后用 /list 重读。`;
     }
@@ -229,14 +235,17 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         }
         return;
       }
-      case 'lobby':
+      case 'lobby': {
         await refresh();
+        const nextQuotes = await readQuotePools(workspace);
         await release();
         module = undefined;
         mounted = undefined;
+        quotes = nextQuotes;
         lastStamp = undefined;
         body = overview(modules, incidents);
         return;
+      }
       case 'brief':
         await reloadWorkspace(true);
         briefVersion++;
@@ -255,6 +264,10 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
         return;
       case 'message':
         await speak(action.text, attachments);
+        return;
+      case 'quote':
+        quotes = await addQuote(workspace, module, action);
+        notice = action.global ? '已加入全局等待语录。' : '已加入当前模块的等待语录。';
         return;
       case 'incident': {
         const updated = await changeIncidents(workspace, action);
@@ -300,6 +313,7 @@ export async function openLobby(workspace, { connect = openCodexSession, openFil
   } else {
     body = overview(modules, incidents);
     lastStamp = await workspaceStamp(workspace, modules);
+    quotes = await readQuotePools(workspace);
   }
   return {
     snapshot,

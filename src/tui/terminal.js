@@ -4,7 +4,10 @@ import { listenToTerminalInput, mouseOff, mouseOn } from './input.js';
 import { clipboardUnits, pastedUnits, serializeDraft } from './attachments.js';
 import { canvas, clean, segments } from './layout.js';
 import { activityMs, breathMs } from './theme.js';
+import { createQuoteRotation } from './quote-bag.js';
 export { terminalFrame } from './frame.js';
+
+const holdsRow = (range, row) => range && row >= range.from && row < range.from + range.count;
 
 export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard } = {}) {
   const wait = Promise.withResolvers();
@@ -26,8 +29,10 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let pending;
   let animation;
   let cadence;
+  let quoteTimer, quoteAt;
   let previous;
   let preserveTop = false;
+  const rotateQuote = createQuoteRotation();
 
   function paint() {
     if (closed) return;
@@ -50,8 +55,18 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     const rows = Math.max(2, output.rows || 24);
     const columns = output.columns || 80;
     const sameSize = previous?.columns === columns && previous?.rows === rows;
+    const now = performance.now();
+    const { item, nextAt } = rotateQuote(view, now);
+    if (nextAt !== quoteAt) {
+      clearTimeout(quoteTimer);
+      quoteAt = nextAt;
+      quoteTimer = nextAt === undefined ? undefined : setTimeout(() => {
+        quoteAt = undefined;
+        redraw();
+      }, Math.ceil(Math.max(0, nextAt - performance.now())));
+    }
     const frame = terminalFrame({ ...view, reviewOther, inputNotice }, buffer, caret, scroll, columns, rows,
-      { horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
+      { now, quote: item, horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
         previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
     showingBrief = view.briefVersion ?? 0;
     const interval = view.waiting ? activityMs : frame.animatedHero ? breathMs :
@@ -63,8 +78,10 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     }
     if (!view.modelMenu) scroll = frame.offset;
     preserveTop = true;
-    const changes = frame.lines.map((line, i) => sameSize && previous.lines[i] === line ? '' :
-      `\x1b[${i + 1};1H${line}\x1b[0m\x1b[K`).join('');
+    const changes = frame.lines.map((line, i) => {
+      const departed = holdsRow(previous?.waitRows, i) && !holdsRow(frame.waitRows, i);
+      return !departed && sameSize && previous.lines[i] === line ? '' : `\x1b[${i + 1};1H${line}\x1b[0m\x1b[K`;
+    }).join('');
     const cursor = `\x1b[${frame.cursorRow};${frame.cursor}H` + (view.modelMenu ? '\x1b[?25l' : '\x1b[?25h');
     if (changes) output.write('\x1b[?25l' + changes + cursor);
     else if (cursor !== previous?.cursor) output.write(cursor);
@@ -219,6 +236,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   } finally {
     closed = true;
     clearInterval(animation);
+    clearTimeout(quoteTimer);
     if (pending) clearImmediate(pending);
     stopListening();
     stopInput?.();
