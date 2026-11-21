@@ -37,8 +37,8 @@ function takeAlerts(text, incidents) {
   return [text, alerts];
 }
 
-export async function createPresenter(workspace, { connect = openCodexSession, discover = readCodexModels,
-  open = openDestination, initialModule, refreshEvery = 850 } = {}) {
+export async function createPresenter(workspace, { connect = openCodexSession, reviewConnect = connect, reviewIdleMs,
+  discover = readCodexModels, open = openDestination, initialModule, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
   let core, pending, mounted, note = '', anchor = '', entries = [], notify = () => {};
   let archiveReceipt = false;
@@ -125,7 +125,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
     notify();
   }
 
-  core = await openLobby(workspace, { connect: observedConnection, openFile: open, describeModule: readCockpit, initialModule });
+  core = await openLobby(workspace, { connect: observedConnection, reviewConnect, reviewIdleMs, openFile: open, describeModule: readCockpit, initialModule });
   const dispose = core.listen(sync);
   const watcher = refreshEvery > 0 && setInterval(() => { if (!pending) void core.checkWorkspace(); }, refreshEvery);
   watcher?.unref?.();
@@ -221,7 +221,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, d
       const examNotice = view.exam?.timedOut && view.notice && !view.approval ? view.notice : '';
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
         quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam && !view.examRequest),
-        note: [note, examNotice, view.progressWarning, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
+        note: [note, examNotice, view.reviewHint, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
         archiveReceipt,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,

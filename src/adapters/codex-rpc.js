@@ -2,16 +2,19 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { withCodexCommand } from './codex.js';
 
-function launchPipe(directory) {
-  return withCodexCommand(['app-server', '--disable', 'hooks', '--disable', 'apps', '--stdio'],
+function launchPipe(directory, readOnly) {
+  const disabled = ['hooks', 'apps'];
+  if (readOnly) disabled.push('plugins', 'shell_tool', 'unified_exec', 'computer_use', 'browser_use', 'image_generation',
+    'multi_agent', 'multi_agent_v2', 'code_mode', 'code_mode_only', 'view_image', 'goals', 'memories');
+  return withCodexCommand(['app-server', ...disabled.flatMap((feature) => ['--disable', feature]), '--stdio'],
     (executable, args) => new Promise((resolve, reject) => {
-      const child = spawn(executable, args, { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'], shell: false });
+      const child = spawn(executable, args, { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true });
       child.once('spawn', () => resolve(child));
       child.once('error', reject);
     }));
 }
 
-function connect(child, onEvent, onFailure) {
+function connect(child, onEvent, onFailure, onTool) {
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const pending = new Map();
   let nextId = 0;
@@ -48,8 +51,12 @@ function connect(child, onEvent, onFailure) {
     try {
       const message = JSON.parse(line);
       if (message.method && Object.hasOwn(message, 'id')) {
-        // ORDO never grants approvals or runs client-side dynamic tools.
-        write({ id: message.id, error: { code: -32601, message: 'ORDO does not handle client requests' } });
+        if (onTool && message.method === 'item/tool/call') {
+          void Promise.resolve().then(() => onTool(message.params)).then(
+            (result) => write({ id: message.id, result }),
+            (error) => write({ id: message.id, result: { success: false, contentItems: [{ type: 'inputText', text: error.message }] } }),
+          ).catch(fail);
+        } else write({ id: message.id, error: { code: -32601, message: 'ORDO does not grant this request' } });
       } else if (Object.hasOwn(message, 'id')) {
         pending.get(message.id)?.(message.result, message.error && new Error(message.error.message));
       } else {
@@ -94,10 +101,10 @@ function connect(child, onEvent, onFailure) {
   return { request, notify: (method) => write({ method }), close };
 }
 
-export async function openCodexRpc(directory, onEvent = () => {}, onFailure = () => {}) {
-  const rpc = connect(await launchPipe(directory), onEvent, onFailure);
+export async function openCodexRpc(directory, onEvent = () => {}, onFailure = () => {}, onTool, readOnly = false) {
+  const rpc = connect(await launchPipe(directory, readOnly), onEvent, onFailure, onTool);
   try {
-    await rpc.request('initialize', { clientInfo: { name: 'ordo', title: 'ORDO', version: '0.1.0' } });
+    await rpc.request('initialize', { clientInfo: { name: 'ordo', title: 'ORDO', version: '0.2.0' }, capabilities: { experimentalApi: true } });
     rpc.notify('initialized');
     return rpc;
   } catch (error) {

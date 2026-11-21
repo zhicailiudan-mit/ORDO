@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readArchiveFile } from './archive-files.js';
-import { progressProtocol } from './progress.js';
 import { formatGoal, readGoal } from './goal.js';
 import { hygieneProtocol, readHygiene } from './hygiene.js';
 import { readState } from './modules.js';
@@ -16,7 +15,7 @@ export async function readFocus(workspace) {
   return focus;
 }
 
-export async function loadModuleContext(workspace, module, { hygieneSignals = true, progress = false } = {}) {
+export async function loadModuleContext(workspace, module, { hygieneSignals = true, managed = false } = {}) {
   const { directory, id, name, resources } = module;
   const global = join(workspace, 'global');
   const [operator, focus, hygiene, goal, { state, status }, memory, skills] = await Promise.all([
@@ -25,7 +24,7 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     readHygiene(workspace),
     readGoal(directory),
     readState(directory),
-    progress ? readArchiveFile(directory, 'memory.md') :
+    managed ? readArchiveFile(directory, 'memory.md') :
       readFile(join(directory, 'memory.md'), 'utf8').catch((error) => {
         if (error.code === 'ENOENT') return '';
         throw error;
@@ -38,7 +37,7 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     `[全局焦点：focus.md]\n${focus.trimEnd()}`,
     `[全局工程卫生：hygiene.md]\n${hygiene.trimEnd()}`,
     hygieneSignals && hygieneProtocol(join(global, 'incidents.json')),
-    progress && progressProtocol,
+    managed && '状态、记忆及方法由 ORDO 另行整理；不要直接修改，也不要在答复附加进度协议。需要使用某个模块或全局 Skill 时，每一轮都先用 ordo_load_skill 选择并取得当前版本（包含已熟悉的 Skill）；不要自行读路径代替加载。无关时不调用。',
     formatGoal(goal),
     `[模块状态：state.md]\n${state.trimEnd()}`,
     memory && `[模块记忆：memory.md]\n${memory.trimEnd()}`,

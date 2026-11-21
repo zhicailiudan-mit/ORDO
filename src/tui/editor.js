@@ -50,7 +50,7 @@ export function editorFrame(view, buffer, caret, width, maxRows, compact = false
   if (view.approval && !view.reviewOther) {
     const isExam = view.approvalKind === 'exam';
     const pass = isExam && view.exam?.verdict === 'PASS';
-    const caption = view.revising ? '正在修订草案…'
+    const caption = view.approvalKind === 'grant' ? '[y] 授权额外调用  ·  [n] 取消' : view.revising ? '正在修订草案…'
       : compact ? (isExam ? '[y] 落盘 [n] 放弃' : '[y] 写入 [n] 丢弃 [o] 修订')
       : isExam ? '[y] 落盘并结束  ·  [n] 放弃写入并结束'
         : '[y] 写入  ·  [n] 丢弃  ·  [o] Other 补充要求';

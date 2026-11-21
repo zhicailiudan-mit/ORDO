@@ -8,101 +8,10 @@ import { proposeArchive } from '../src/core/archive.js';
 import { saveArchive } from '../src/core/archive-files.js';
 import { openLobby } from '../src/core/lobby.js';
 import { driveTerminal } from '../src/tui/terminal.js';
-import { terminalFrame } from '../src/tui/frame.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { plain } from '../src/tui/layout.js';
 import { withWorkspace } from './workspace-fixture.js';
 
-
-const progressLine = (state, memory) => '\n\n[[ORDO_PROGRESS: ' + JSON.stringify({ state, memory }) + ']]';
-const completedState = 'STATUS: 已讲到 ret_from_fork_asm\n下一步：查 fork_frame.regs 如何恢复用户态。';
-
-test('完整一轮立即保存；不走 /close 也能接续，/close 只显示磁盘内容', () => withWorkspace(async (workspace) => {
-  const directory = join(workspace, 'modules', 'os');
-  const statePath = join(directory, 'state.md');
-  const memoryPath = join(directory, 'memory.md');
-  const original = await readFile(memoryPath, 'utf8');
-  const lesson = '每次只追一个边界；讲过不等于理解。';
-  let calls = 0;
-  let latestContext;
-  const connect = async ({ context }) => {
-    latestContext = context;
-    return {
-      async send(_input, delta, options) {
-        assert.equal(options?.outputSchema, undefined);
-        if (++calls > 1) {
-          assert.match(_input, /查 fork_frame\.regs/u);
-          assert.match(latestContext, /已讲到 ret_from_fork_asm[\s\S]*下一步：查 fork_frame\.regs/u);
-          const reply = '接着看 ' + 'fork_frame.regs。' + progressLine(null, [lesson]);
-          delta(reply);
-          return reply;
-        }
-        const reply = '已讲完新 task 的首次内核入口。' + progressLine(completedState, [lesson, lesson]);
-        for (const char of reply) delta(char);
-        return reply;
-      },
-      async close() {},
-    };
-  };
-  const first = await openLobby(workspace, { connect, initialModule: 'os' });
-  const live = [];
-  first.listen(() => live.push(first.snapshot().body));
-  try {
-    await first.submit('继续上一节');
-    assert.match(first.snapshot().mounted.state, /fork_frame\.regs/u);
-    assert.ok(live.every((view) => !view.includes('ORDO_PROGRESS')));
-    assert.equal(await readFile(statePath, 'utf8'), completedState.replace(/\n/g, '\r\n') + '\r\n');
-    assert.equal(await readFile(memoryPath, 'utf8'), original + '\n\n- ' + lesson + '\n');
-    assert.equal(calls, 1);
-  } finally { await first.shutdown(); }
-  assert.equal(await readFile(join(workspace, 'modules', 'ops', 'state.md'), 'utf8'), 'STATUS: OPS_ONLY\n');
-
-  const seen = await createPresenter(workspace, { connect, initialModule: 'os', refreshEvery: 0 });
-  try {
-    await seen.quickKey('enter');
-    assert.equal(calls, 2);
-    await seen.submit('/close');
-    assert.equal(seen.snapshot().home, true);
-    assert.equal(seen.snapshot().approval, false);
-    assert.equal(seen.snapshot().archiveReceipt, true);
-    assert.match(seen.snapshot().note, /已保存的状态与记忆[\s\S]*fork_frame\.regs[\s\S]*讲过不等于理解/u);
-    const frame = terminalFrame({ ...seen.snapshot(), scrollKeys: true }, [], 0, Infinity, 44, 15);
-    const screen = frame.lines.map(plain).join('\n');
-    assert.match(screen, /已保存的状态与记忆[\s\S]*ret_from_fork_asm[\s\S]*↑\/↓/u);
-    assert.equal(calls, 2);
-    assert.equal(await readFile(memoryPath, 'utf8'), original + '\n\n- ' + lesson + '\n');
-  } finally { await seen.shutdown(); }
-}));
-
-test('未完成、非法回执和并发改动不污染已保存的数据', () => withWorkspace(async (workspace) => {
-  const dir = join(workspace, 'modules', 'os');
-  const state = join(dir, 'state.md'), memory = join(dir, 'memory.md');
-  const before = await Promise.all([readFile(state, 'utf8'), readFile(memory, 'utf8')]);
-  const external = 'STATUS: 用户手工更新\n';
-  let mode;
-  const lobby = await openLobby(workspace, { initialModule: 'os', connect: async () => ({
-    async send(_text, delta) {
-      let reply = '本轮答复' + progressLine(completedState, ['不应写入']);
-      if (mode === 'invalid') reply = '本轮答复' + progressLine('缺 STATUS', ['不应写入']);
-      if (mode === 'duplicate') reply += progressLine(completedState, ['不应写入']);
-      if (mode === 'missing') reply = '本轮答复';
-      if (mode === 'conflict') await writeFile(state, external);
-      delta(reply);
-      if (mode === 'failed') throw new Error('正在流式返回时断开');
-      return reply;
-    },
-    async close() {},
-  }) });
-  try {
-    for (mode of ['failed', 'invalid', 'duplicate', 'missing', 'conflict']) {
-      await lobby.submit('继续');
-      assert.equal(await readFile(state, 'utf8'), mode === 'conflict' ? external : before[0]);
-      assert.equal(await readFile(memory, 'utf8'), before[1]);
-      if (mode !== 'failed') assert.match(lobby.snapshot().progressWarning, /未自动保存/u);
-      assert.doesNotMatch(lobby.snapshot().body, /ORDO_PROGRESS/u);
-    }
-  } finally { await lobby.shutdown(); }
-}));
 
 const skill = {
   action: 'create', file: 'schedule-trace.md',

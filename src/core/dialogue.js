@@ -1,5 +1,7 @@
 import { filterHygieneReply } from './hygiene.js';
 import { turnInterrupted } from '../adapters/codex-session.js';
+import { createJournal } from './session-log.js';
+import { readSkillByName, skillVersion } from './skills.js';
 
 function attachmentPrompt(text, attachments) {
   const files = attachments.filter(({ type }) => type !== 'image');
@@ -9,9 +11,20 @@ function attachmentPrompt(text, attachments) {
     '\n\n' + text;
 }
 
-export function createDialogue({ directory, context, connect }) {
+export function createDialogue({ workspace, directory, context, connect }) {
   const transcript = [];
   const signaled = new Set();
+  const journal = createJournal(directory);
+  let delivery;
+  async function loadSkill(id) {
+    const current = delivery;
+    if (!current || closed) throw new Error('当前没有正在进行的对话。');
+    const loaded = await readSkillByName(workspace, directory, id);
+    if (!loaded || current !== delivery || closed) throw new Error('本轮可用清单中没有此 Skill。');
+    const revision = { id: loaded.skill.id, path: loaded.skill.contextPath, version: skillVersion(loaded.content) };
+    current.set(revision.path, revision);
+    return `[${revision.path} · ${revision.version}]\n${loaded.content}`;
+  }
   let session;
   let sentContext;
   let closed = false;
@@ -25,7 +38,7 @@ export function createDialogue({ directory, context, connect }) {
       }
       return session;
     }
-    const opened = await connect({ directory, context });
+    const opened = await connect({ directory, context, loadSkill });
     if (closed) {
       await opened.close();
       return undefined;
@@ -40,9 +53,12 @@ export function createDialogue({ directory, context, connect }) {
     signaled,
     getSession,
     updateContext(next) { context = next; },
-    async speak(text, onReply, attachments = []) {
+    async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [] } = {}) {
+      const id = await journal.begin({ text, mode, attachments });
+      const skills = delivery = new Map(boundSkills.map((s) => [s.path, s]));
       transcript.push({ role: 'user', text, ...(attachments.length && { attachments }) });
       let stream = '';
+      let visible = '', completed = false;
       try {
         const active = await getSession();
         if (!active) return null;
@@ -54,10 +70,11 @@ export function createDialogue({ directory, context, connect }) {
           }
         }, images.length ? { images } : undefined);
         if (closed) return null;
-        const visible = filterHygieneReply(stream || final || '').text;
+        visible = filterHygieneReply(stream || final || '').text;
+        completed = true;
         if (visible) transcript.push({ role: 'assistant', text: visible });
-        const { flags, reopens, progress } = filterHygieneReply(typeof final === 'string' ? final : '');
-        return { text: visible, flags, reopens, progress };
+        const { flags, reopens } = filterHygieneReply(typeof final === 'string' ? final : '');
+        return { text: visible, flags, reopens };
       } catch (error) {
         if (!closed) {
           const visible = filterHygieneReply(stream, true).text;
@@ -69,6 +86,10 @@ export function createDialogue({ directory, context, connect }) {
           }
         }
         throw error;
+      } finally {
+        delivery = undefined;
+        await journal.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
+          interrupted: !completed, skills: [...skills.values()] });
       }
     },
     async close() {

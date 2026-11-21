@@ -250,7 +250,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     } else if (view.approval && !reviewOther) {
       if (showingApproval && !view.busy && !key.ctrl && !key.meta) {
         if (text === 'y' || text === 'n') void lobby.submit(text)?.then(redraw);
-        if (text === 'o' && view.approvalKind !== 'exam') reviewOther = true;
+        if (text === 'o' && !['exam', 'grant'].includes(view.approvalKind)) reviewOther = true;
       }
     } else if (key.sequence === '\x16' || key.sequence === '\x1bv' || name === 'v' && (key.ctrl || key.meta)) {
       return pasteClipboard();

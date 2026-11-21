@@ -113,7 +113,7 @@ function archive(text, width, offset, compact) {
     const title = i === 0 || (!fenced && /^── (?:state\.md|memory\.md|skills\/[a-z0-9-]+\.md|global\/(?:incidents\.json|hygiene\.md)) · (?:校准|新建|替换|追加) ──$/u.test(line));
     const old = !fenced && /^(?:原文|原样本|在此行之后)：/u.test(line);
     const proposed = !fenced && /^(?:拟写：|新增)/u.test(line);
-    const value = title && i === 0 ? '归档预览 · 尚未写入' : line;
+    const value = i === 0 && line.startsWith('归档预览') ? '归档预览 · 尚未写入' : line;
     const preview = tracked(value, width, offset, {
       mark: compact ? '|' : '┃', color: p.amber,
       textColor: title ? p.amber : proposed ? p.bone : old ? p.graphite : p.silver,
@@ -132,6 +132,10 @@ function chat(view, width, offset, dual, onBrief, compact) {
   if (view.cockpit) {
     const incidents = view.incidents ?? [];
     lines.push(...renderCockpit(view.cockpit, { width, dual, incidents, compact }));
+    if (view.cockpit.recent) {
+      const { status, user } = view.cockpit.recent;
+      lines.push(clip(ink((status === 'complete' ? '最近提问：' : '上轮未完成：') + clean(user).replace(/\s+/gu, ' '), p.silver), width));
+    }
     if (view.quickStart) lines.push(...quickStart(view.cockpit, width, incidents, compact));
   }
   for (const entry of view.entries ?? []) {
@@ -167,13 +171,14 @@ function footerHints(view, overflowing, quickOnScreen) {
   if (view.revising) return [['Esc 中止修订', 'Esc'], '原草案保留'];
   const page = view.scrollKeys ? ['↑/↓ 翻页', '↑/↓'] : ['PgUp/PgDn 翻阅', 'PgUp/PgDn'];
   if (view.approvalKind === 'exam') return [['[y] 落盘并结束', '[y]'], ['[n] 放弃并结束', '[n]'], page];
+  if (view.approvalKind === 'grant') return [['[y] 授权', '[y]'], ['[n] 取消', '[n]'], page];
   if (view.approval) return [['[y] 写入', '[y]'], ['[n] 丢弃', '[n]'], ['[o] 修订', '[o]'], page];
   if (view.home) return [...(view.archiveReceipt && overflowing ? [page] : []), ['点击模块或输入编号', '点选模块'], ['@模块 提问', '@模块'], '拖选复制', ['/incident 台账', '/incident'],
     ['/quit 退出', '/quit'], ...(overflowing && !view.archiveReceipt ? ['滚轮翻阅'] : [])];
   if (view.exam) return [['Enter 作答', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['/exam end 结案落盘', '/exam end'], ['/exam abort 取消', '/exam abort']];
   if (view.examRequest) return [['Enter 确认考核范围', 'Enter'], ['/exam abort 取消', '/exam abort']];
   const activity = view.module === 'ops' ? ['/incident list 台账', '/incident list'] : ['/exam 考核', '/exam'];
-  if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], activity, ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
+  if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], ['/evolve 复盘', '/evolve'], activity, ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
   if (view.quickStart) {
     const skill = view.cockpit?.skills[0];
     const title = skill ? `[${clean(skillName(skill)).replace(/\n/gu, ' ')}]` : '学习起点';

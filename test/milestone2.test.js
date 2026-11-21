@@ -129,7 +129,7 @@ test('大厅 /list 重读 STATUS 与卫生索引，无匹配输入不连接 Code
   await lobby.shutdown();
 }, 'ordo-m2-'));
 
-test('直达提问、同模块多轮、切换与回大厅均保持会话边界并且零写回', () => withWorkspace(async (workspace) => {
+test('直达提问、同模块多轮、切换与回大厅均保持会话边界，不改模块状态', () => withWorkspace(async (workspace) => {
   const sessions = [];
   const lobby = await openLobby(workspace, {
     connect: async ({ directory, context }) => {

@@ -13,7 +13,8 @@ async function info(path) {
 }
 
 export async function readArchiveFile(directory, file) {
-  if (file !== 'state.md' && file !== 'memory.md' && !/^skills\/[a-z0-9][a-z0-9-]{0,62}\.md$/.test(file)) {
+  if (file !== 'state.md' && file !== 'memory.md' && !(typeof file === 'string' && file.startsWith('skills/') &&
+      /^skills\/(?!con[./]|prn[./]|aux[./]|nul[./]|(?:com|lpt)[1-9][./])[a-z0-9][a-z0-9-]{0,62}(?:\.md|\/SKILL\.md)$/iu.test(file))) {
     throw new Error('不允许归档到当前模块的状态、记忆或 Skill 以外的路径。');
   }
   return readScopedFile(directory, file);
@@ -30,6 +31,9 @@ async function readScopedFile(directory, file) {
     const parent = await info(join(directory, 'skills'));
     if (!parent) return null;
     if (!parent.isDirectory()) throw new Error('skills 必须是模块内的普通目录。');
+    if (file.split('/').length === 3 && !(await info(join(directory, ...file.split('/').slice(0, 2))))?.isDirectory()) {
+      throw new Error('目录式 Skill 必须使用已有的普通目录。');
+    }
   }
   const path = join(directory, file);
   const target = await info(path);

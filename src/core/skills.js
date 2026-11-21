@@ -1,5 +1,9 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+
+// A revision identifies the actual method delivered, including after a manual edit.
+export const skillVersion = (text) => createHash('sha256').update(text.replace(/^\uFEFF/u, '').trim()).digest('hex').slice(0, 20);
 
 async function optional(read, fallback) {
   try {
@@ -79,7 +83,7 @@ export function formatSkillInventory(skills) {
     const label = skill.scope === 'module'
       ? skill.contextPath
       : `[global] ${skill.name} (${skill.path})`;
-    return skill.description ? `${label} — ${skill.description}` : label;
+    return `${label} · id=${skill.id}${skill.description ? ' — ' + skill.description : ''}`;
   }).join('\n');
 }
 

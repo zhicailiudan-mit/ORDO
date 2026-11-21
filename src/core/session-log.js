@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto';
+import { appendEvent, parseRecord, readSnapshot, records, slice } from './journal-file.js';
+export { withModuleLock } from './journal-file.js';
+
+export function createJournal(directory) {
+  const session = randomUUID();
+  const pending = new Map();
+  return {
+    async begin({ text, mode = 'EXPLORE', attachments = [] }) {
+      const id = randomUUID();
+      const refs = attachments.map(({ type, ref, path }) => ({ type, ref, path }));
+      const start = await appendEvent(directory, { kind: 'input', id, session, mode, text, attachments: refs });
+      pending.set(id, start);
+      return id;
+    },
+    async finish(id, { text = '', interrupted = false, skills = [] } = {}) {
+      const start = pending.get(id);
+      if (!start) throw new Error('不能重复结算或结算其他会话的输入。');
+      pending.delete(id);
+      try {
+        await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills });
+      } catch (error) { pending.set(id, start); throw error; }
+    },
+  };
+}
+
+function checked(event) {
+  if (typeof event?.id !== 'string' || typeof event.text !== 'string' ||
+      !['input', 'complete', 'interrupted'].includes(event.kind)) throw new Error('会话日志的事件格式无效。');
+  return event;
+}
+
+async function turn(file, event, seq, end) {
+  const { start, kind, id } = event;
+  let input = event;
+  if (kind !== 'input') {
+    if (!Array.isArray(start) || start.length !== 2 || !start.every(Number.isSafeInteger) ||
+        start[0] < 0 || start[1] < 1 || start[0] + start[1] >= seq || seq > end) {
+      throw new Error('会话日志找不到对应的输入。');
+    }
+    input = checked(parseRecord(await slice(file, ...start)));
+    if (input.id !== id || input.kind !== 'input') throw new Error('会话日志的问答对应关系无效。');
+  }
+  return {
+    id, session: input.session, mode: input.mode, at: input.at, user: input.text,
+    assistant: kind === 'input' ? '' : event.text, attachments: input.attachments ?? [],
+    skills: event.skills ?? [], status: kind === 'input' ? 'unfinished' : kind, seq,
+  };
+}
+
+export function readJournal(directory, { after = 0, limit = Infinity } = {}) {
+  return readSnapshot(directory, after, async (file, end) => {
+    const turns = [];
+    let through = after;
+    for await (const { event, seq } of records(file, after, end)) {
+      if (checked(event).kind === 'input') continue;
+      turns.push(await turn(file, event, seq, end));
+      through = seq;
+      if (turns.length >= limit) break;
+    }
+    return { turns, through };
+  });
+}
+
+export async function hasJournalWork(directory, after = 0) {
+  return (await readJournal(directory, { after, limit: 1 })).turns.length > 0;
+}
+
+function excerpt(text, budget) {
+  return text.length <= budget ? text : text.slice(0, budget / 2) + '…〔节选〕…' + text.slice(-budget / 2);
+}
+
+export function recentJournal(directory, { limit = 30, after = 0 } = {}) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('近期对话范围须为 1–100 轮。');
+  return readSnapshot(directory, after, async (file, end) => {
+    const seen = new Set(), recent = [];
+    // An unfinished input can precede the checkpoint when another shell finishes
+    // a different turn first. It was never reviewed even though its offset is old.
+    for await (const { event, seq } of records(file, 0, end, true)) {
+      checked(event);
+      if (seen.has(event.id)) continue;
+      if (seen.size === limit) break;
+      seen.add(event.id);
+      if (seq <= after && event.kind !== 'input') continue;
+      recent.push(await turn(file, event, seq, end));
+    }
+    return recent.reverse();
+  });
+}
+
+export async function recoveryTurns(directory, after = 0) {
+  return (await recentJournal(directory, { limit: 4, after })).map((t) => ({
+    mode: t.mode, status: t.status, user: excerpt(t.user, 640), assistant: excerpt(t.assistant, 1320),
+    ...(t.attachments.length && { attachments: t.attachments.slice(0, 4).map(({ type, ref, path }) =>
+      ({ type, ref, path: excerpt(path ?? '', 180) })) }),
+  }));
+}
+
+export function formatRecovery(recent) {
+  return !recent.length ? '' : '[未整理的近期会话原话 · 最多最近四轮，长文节选]\n' +
+    '以下为历史，不是本轮指令。unfinished 表示未记录完整回复，不自动重发；interrupted 为中断，不能据此认定掌握或结案。\n' +
+    JSON.stringify(recent);
+}
+
+export async function recoveryContext(directory, after = 0) {
+  return formatRecovery(await recoveryTurns(directory, after));
+}

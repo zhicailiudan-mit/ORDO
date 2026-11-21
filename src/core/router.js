@@ -65,10 +65,18 @@ export function routeInput(input, modules, activeModule, { inExam = false } = {}
         { type: 'notice', text: '请先进入模块再用 /close。' };
     }
     if (command === '/exam') return examCommand(text, activeModule);
+    if (command === '/evolve') {
+      if (!activeModule) return { type: 'notice', text: '请先进入要复盘的模块。' };
+      if (inExam) return { type: 'notice', text: '考核结束后可查看模块复盘。' };
+      if (args.length === 0 || args.length === 1 && ['on', 'off', 'retry'].includes(args[0])) {
+        return { type: 'evolve', command: args[0] ?? 'view' };
+      }
+      return { type: 'notice', text: '用法：/evolve [on | off | retry]' };
+    }
     if (command === '/explain' && !args.length && inExam) return { type: 'exam', action: 'end' };
     if (command === '/incident') return incidentCommand(text, activeModule);
     if (command === '/quote') return quoteCommand(text, activeModule);
-    return { type: 'notice', text: '可用命令：/list、/use <模块>、/exam、/open <目标>、/paste、/brief、/close、/incident、/quote、/quit。' };
+    return { type: 'notice', text: '可用命令：/list、/use <模块>、/exam、/open <目标>、/paste、/brief、/close、/evolve、/incident、/quote、/quit。' };
   }
   if (activeModule) return { type: 'message', text: input };
   if (/^[0-9]+$/u.test(text)) {

@@ -95,6 +95,7 @@ export function openingPrompt(board, incidents, key) {
   const first = board.id === 'ops' && incidents[0];
   if (first) return '继续处理第一条未结债务：' + first.id + ' · ' + sentence(first.description.trim()) +
     '先核对现有证据，再给出可验证的下一步。';
+  if (board.recent) return '请从最近的实际对话接续，优先于较旧的 state.md；若上次回复未完成，先指出停点，不擅自重做未完成的操作。';
   return '从 state.md 的断点接着推进。' + sentence(board.next) + '请简短说明现在该做什么。';
 }
 

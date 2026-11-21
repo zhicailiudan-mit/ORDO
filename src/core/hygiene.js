@@ -1,7 +1,7 @@
 import { readGlobalArchiveFile } from './archive-files.js';
 
-const prefixes = ['[[HYGIENE_FLAG:', '[[INCIDENT_REOPEN:', '[[ORDO_PROGRESS:'];
-const protocolLine = /^ {0,3}\[\[(HYGIENE_FLAG|INCIDENT_REOPEN|ORDO_PROGRESS):[ \t]*(.*?)\]\][ \t]*$/;
+const prefixes = ['[[HYGIENE_FLAG:', '[[INCIDENT_REOPEN:'];
+const protocolLine = /^ {0,3}\[\[(HYGIENE_FLAG|INCIDENT_REOPEN):[ \t]*(.*?)\]\][ \t]*$/;
 export const hygieneProtocol = (ledger) => [
   '仅当高度确信操作者本人出现了 hygiene.md 中的真实盲区时，在回复末尾另起一行静默附带 [[HYGIENE_FLAG: <简短客观描述>]]；平时禁止主动说教打断心流。',
   `全局卫生台账：${ledger}。任何模块聊到具体故障、修复或复测时，才按需核对相关 Incident 与回执；不巡检无关问题。未结案且未根治就保留原债；若本轮有新的失败证据，简短指出原 ID 和没通过的验证，不重复记账。`,
@@ -15,15 +15,14 @@ export async function readHygiene(workspace) {
 }
 
 // Hide control lines as they stream. Only a completed answer's unfenced
-// suffix can update Incidents or module progress.
+// suffix can update Incidents.
 export function filterHygieneReply(input, partial = false) {
   const lines = input.replace(/\r\n/g, '\n').split('\n');
   const visible = [];
   let flags = [];
   let reopens = [];
   let fence;
-  let progress;
-  const clear = () => { flags = []; reopens = []; progress = undefined; };
+  const clear = () => { flags = []; reopens = []; };
   for (const [i, line] of lines.entries()) {
     const boundary = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
     if (boundary) {
@@ -40,8 +39,7 @@ export function filterHygieneReply(input, partial = false) {
       const match = protocolLine.exec(line);
       if (match) {
         const value = match[2].trim();
-        if (match[1] === 'ORDO_PROGRESS') progress = progress === undefined ? value : '';
-        else if (!value || /\[\[|\]\]|[\x00-\x1f\x7f-\x9f]/u.test(value)) clear();
+        if (!value || /\[\[|\]\]|[\x00-\x1f\x7f-\x9f]/u.test(value)) clear();
         else if (match[1] === 'HYGIENE_FLAG') flags.push(value);
         else {
           const reopen = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})\s*\|\s*(\S.{0,299})$/u.exec(value);
@@ -51,8 +49,7 @@ export function filterHygieneReply(input, partial = false) {
         continue;
       }
       if (prefixes.some((prefix) => content.startsWith(prefix))) {
-        if (content.startsWith('[[ORDO_PROGRESS:')) progress = '';
-        else clear();
+        clear();
         continue;
       }
       if (partial && i === lines.length - 1 && prefixes.some((prefix) => prefix.startsWith(content))) break;
@@ -60,8 +57,7 @@ export function filterHygieneReply(input, partial = false) {
     if (line.trim()) clear();
     visible.push(line);
   }
-  return { text: visible.join('\n'), flags: partial ? [] : flags, reopens: partial ? [] : reopens,
-    ...(partial || progress === undefined ? {} : { progress }) };
+  return { text: visible.join('\n'), flags: partial ? [] : flags, reopens: partial ? [] : reopens };
 }
 
 export function calibrateHygiene(before, proposal) {
