@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { openCodexRpc } from '../src/adapters/codex-rpc.js';
 import { openCodexSession } from '../src/adapters/codex-session.js';
+import { reviewSchema } from '../src/core/evolution-evidence.js';
 
 test('动态工具只服务于实际普通会话中的当轮、无命名空间的 Skill 调用', async () => {
   let callback, notify;
@@ -84,7 +85,8 @@ test('本机 App Server 往返 Skill 正文；独立复盘不挂载写工具', {
       '\nargs=' + JSON.stringify(['-e', 'require("node:fs").writeFileSync(' + JSON.stringify(marker) + ',"started")']) + '\n');
     const review = await openCodexSession({ directory: dir, context: '复盘', readOnly: true }, connect);
     sessions.push(review);
-    assert.equal(await review.send('只依据给出的对话'), '本机回执');
+    assert.equal(await review.send('只依据给出的对话', undefined, { outputSchema: reviewSchema }), '本机回执');
+    assert.deepEqual(requests.at(-1).text.format.schema, reviewSchema);
     const tools = requests.at(-1).tools.map((t) => t.name ?? t.type);
     // App Server may advertise request_user_input, but ORDO rejects all review-side client requests.
     assert.ok(tools.every((t) => t === 'request_user_input'), '只读复盘暴露了额外工具：' + tools.join(' / '));

@@ -7,12 +7,13 @@ const object = (properties) => ({ type: 'object', properties, required: Object.k
 const optional = (item) => ({ anyOf: [item, { type: 'null' }] });
 const oneOf = (...values) => ({ type: 'string', enum: values });
 const evidence = object({ turn: string, role: oneOf('user', 'assistant'), quote: string });
+const citations = { ...array(evidence), minItems: 1, maxItems: 6 };
 export const patchSchema = object({
-  file: string, remove: string, insert: string, reason: string, expected: string, evidence: array(evidence),
+  file: string, remove: string, insert: string, reason: string, expected: string, evidence: citations,
 });
 export const reviewSchema = object({
-  state: optional(object({ text: string, evidence: array(evidence) })),
-  memories: array(object({ turn: string, quote: string, conflictsWith: optional(string) })),
+  state: optional(object({ text: string, evidence: citations })),
+  memories: { ...array(object({ turn: string, quote: string, conflictsWith: optional(string) })), maxItems: 4 },
   proposal: optional(patchSchema),
   observations: array(object({ id: string, turn: string,
     status: oneOf('not_loaded', 'recurred', 'behavior_changed', 'inconclusive'), note: string, evidence })),
@@ -24,18 +25,25 @@ export function clean(value, max = 4000, empty = false) {
   return value.replace(/\r\n?/gu, '\n');
 }
 
-function proof(ref, turns) {
+function proof(ref, turns, field) {
   const turn = turns.find((t) => t.id === ref?.turn);
-  const quote = clean(ref?.quote, 640);
-  if (!turn || !['user', 'assistant'].includes(ref.role) || !turn[ref.role]?.replace(/\r\n?/gu, '\n').includes(quote)) {
-    throw new Error('复盘依据无法定位到该角色的原话。');
+  if (!turn) throw new Error(field + '：turn 不是提供的对话轮次。');
+  if (!['user', 'assistant'].includes(ref.role)) throw new Error(field + '：role 必须是 user 或 assistant。');
+  let quote;
+  try { quote = clean(ref.quote, 640); }
+  catch { throw new Error(field + '：quote 须是 1～640 字的可显示原话。'); }
+  if (!turn[ref.role]?.replace(/\r\n?/gu, '\n').includes(quote)) {
+    throw new Error(field + '：在指定轮次与角色的原话中找不到这段引文。');
   }
   return { turn: turn.id, role: ref.role, quote };
 }
-function proofs(refs, turns, fresh) {
-  if (!Array.isArray(refs) || !refs.length || refs.length > 6) throw new Error('复盘变更缺少可定位依据。');
-  const found = refs.map((ref) => proof(ref, turns));
-  if (!found.some((e) => fresh.has(e.turn))) throw new Error('没有新的真实经历支持这次变更。');
+function proofs(refs, turns, fresh, field) {
+  if (!Array.isArray(refs)) throw new Error(field + '：需要引文列表。');
+  if (refs.length < citations.minItems || refs.length > citations.maxItems) {
+    throw new Error(field + '：收到 ' + refs.length + ' 条引文，需要 1～6 条。');
+  }
+  const found = refs.map((ref, i) => proof(ref, turns, field + '[' + i + ']'));
+  if (!found.some((e) => fresh.has(e.turn))) throw new Error(field + '：没有新的真实经历支持这次变更。');
   return found;
 }
 function native(value, previous) { return previous?.includes('\r\n') ? value.replace(/\n/gu, '\r\n') : value; }
@@ -44,14 +52,14 @@ export function autoChanges(draft, state, memory, turns, fresh, memoryPending) {
   const changes = [];
   if (draft.state !== null) {
     const normalized = clean(draft.state.text, 8000).trimEnd() + '\n';
-    stateSummary(normalized); proofs(draft.state.evidence, turns, fresh);
+    stateSummary(normalized); proofs(draft.state.evidence, turns, fresh, 'state.evidence');
     const after = native(normalized, state);
     if (after !== state) changes.push({ file: 'state.md', before: state, after });
   }
   if (!Array.isArray(draft.memories) || draft.memories.length > 4) throw new Error('自动记忆数量无效。');
   const additions = [];
-  for (const m of draft.memories) {
-    const { quote, turn } = proof({ role: 'user', turn: m.turn, quote: m.quote }, turns);
+  for (const [i, m] of draft.memories.entries()) {
+    const { quote, turn } = proof({ role: 'user', turn: m?.turn, quote: m?.quote }, turns, 'memories[' + i + ']');
     // Uncertain or conflicting memories must use an explicitly approved patch.
     if (!fresh.has(turn) || m.conflictsWith !== null || memoryPending) continue;
     if (/[\r\n]/u.test(quote) || quote.length > 360) throw new Error('自动记忆必须是简短的使用者原话。');
@@ -65,7 +73,7 @@ export function autoChanges(draft, state, memory, turns, fresh, memoryPending) {
   return changes;
 }
 
-export function buildPatch(raw, files, turns, fresh, identities) {
+export function buildPatch(raw, files, turns, fresh, identities, source = 'proposal') {
   const file = raw.file;
   // Only create a flat module Skill when no existing local/global identity collides.
   const canCreate = typeof file === 'string' && /^skills\/[a-z][a-z0-9-]{0,62}\.md$/u.test(file) &&
@@ -101,19 +109,19 @@ export function buildPatch(raw, files, turns, fresh, identities) {
   }
   if (after === before) throw new Error('提案未改变目标内容。');
   return { id: randomUUID(), file, before, after, remove, insert, reason: clean(raw.reason, 640),
-    expected: clean(raw.expected, 640), evidence: proofs(raw.evidence, turns, fresh) };
+    expected: clean(raw.expected, 640), evidence: proofs(raw.evidence, turns, fresh, source + '.evidence') };
 }
 
 export function applyObservations(history, items, turns) {
   if (!Array.isArray(items) || items.length > history.length) throw new Error('方法回看条目无效。');
   const validated = new Map();
-  for (const item of items) {
+  for (const [i, item] of items.entries()) {
     const change = history.find((x) => x.id === item.id && x.decision === 'accepted' && x.version);
     const turn = turns.find((x) => x.id === item.turn);
     if (!change || !turn || (turn.at && change.acceptedAt && turn.at < change.acceptedAt) || validated.has(item.id) || !['inconclusive', 'not_loaded', 'recurred', 'behavior_changed'].includes(item.status)) {
       throw new Error('方法回看没有对应的新任务或已采纳的版本。');
     }
-    const ref = proof(item.evidence, [turn]);
+    const ref = proof(item.evidence, [turn], 'observations[' + i + '].evidence');
     if (item.status === 'behavior_changed' && ref.role !== 'assistant') throw new Error('可见行为变化必须给出对应的新答复原话。');
     const loaded = turn.skills.some((s) => s.path === change.file && s.version === change.version);
     const status = !loaded ? 'not_loaded' : item.status;

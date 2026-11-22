@@ -92,22 +92,32 @@ test('普通终端入口：直接关窗接续，授权空闲复盘，审批、�
   } finally { await view.shutdown(); }
 }));
 
-test('后台失败不自动重试；新挂载也只恢复记录，重试需再次确认', () => withWorkspace(async (workspace) => {
+test('后台引文不足不写入、不自动重试；新挂载重试相同批次需再次确认', () => withWorkspace(async (workspace) => {
   const directory = join(workspace, 'modules/os');
   let calls = 0;
+  const reviewed = [];
   const options = { initialModule: 'os', refreshEvery: 0, reviewIdleMs: 10,
     connect: async () => ({ async send(_, emit) { emit('可接续'); return '可接续'; }, async close() {} }),
-    reviewConnect: async () => ({ async send() { if (++calls === 1) throw Error('连接中断'); return JSON.stringify(empty()); }, async close() {} }) };
+    reviewConnect: async () => ({ async send(prompt) {
+      reviewed.push(JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)).turns.map(t => t.id));
+      const result = empty();
+      if (++calls === 1) result.state = {text:'STATUS: 无依据不能写', evidence:[]};
+      return JSON.stringify(result);
+    }, async close() {} }) };
   let view = await createPresenter(workspace, options);
   try {
     await view.submit('问题'); await view.submit('/evolve on'); await view.submit('y');
     await until(() => view.snapshot().reviewHint.includes('未自动重试'));
+    assert.match(view.snapshot().reviewHint, /state\.evidence：收到 0 条.*额度.*\/evolve retry.*y/);
+    const rejected = await readEvolution(directory);
+    assert.equal(rejected.permit, 'held'); assert.equal(rejected.cursor, 0); assert.equal(rejected.pending, null);
     await view.shutdown(); view = await createPresenter(workspace, options);
     await delay(50); assert.equal(calls, 1);
     await view.submit('/evolve retry'); await view.submit('n'); await delay(25); assert.equal(calls, 1);
     await view.submit('/evolve retry'); await view.submit('y');
     await until(async () => (await readEvolution(directory)).permit === 'on' && (await readEvolution(directory)).cursor > 0);
     assert.equal(calls, 2);
+    assert.deepEqual(reviewed[1], reviewed[0]);
     await view.submit('/evolve off'); assert.equal((await readEvolution(directory)).permit, 'off');
   } finally { await view.shutdown(); }
 }));

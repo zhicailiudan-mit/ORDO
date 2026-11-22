@@ -1,7 +1,7 @@
 import { decideEvolution, evolutionStatus, previewEvolution, readEvolution, recoverEvolution, reflectModule, setReviewPermit } from './evolution.js';
 import { readJournal, withModuleLock } from './session-log.js';
 
-const heldHint = '上次复盘未正常结束，未自动重试。/evolve retry 可重新授权。';
+const heldHint = '复盘已暂停，未自动重试。可继续对话；若愿再次使用额度，输入 /evolve retry 并按 y。';
 const permitText = (retry) => [
   retry ? '重试本模块复盘？' : '开启本模块的空闲复盘？',
   '有新对话时，ORDO 会额外调用你的 Codex；可能消耗额度或产生费用。每次只整理一批新对话，失败后暂停。',
