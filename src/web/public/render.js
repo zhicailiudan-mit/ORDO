@@ -10,14 +10,32 @@ export function parseHygiene(raw) {
   return { dirty, label };
 }
 
-export function renderTopbar(els, { state, authRequired, connStatus, modelDisabledReason = '' }) {
+export function hasCloseSupport(state) {
+  if (!state || !Object.hasOwn(state, 'closeRevision')) return false;
+  const rev = state.closeRevision;
+  return (typeof rev === 'number' && Number.isFinite(rev)) || (typeof rev === 'string' && rev.length > 0);
+}
+
+export function renderTopbar(els, { state, authRequired, connStatus, modelDisabledReason = '', closeDisabledReason = '' }) {
   const hygiene = state ? parseHygiene(state.hygiene) : null;
   const inModule = Boolean(state && state.module);
   const mode = String(state?.mode || 'EXPLORE').toUpperCase();
+  const canClose = inModule && hasCloseSupport(state);
 
   els.app.classList.toggle('is-dirty', Boolean(hygiene?.dirty));
   els.app.classList.toggle('is-exam', mode === 'EXAM');
   els.backBtn.hidden = authRequired || !inModule;
+  els.backBtn.classList.toggle('is-close', canClose);
+  els.backBtn.disabled = Boolean(closeDisabledReason);
+  if (canClose) {
+    els.backBtn.textContent = '结束本次';
+    els.backBtn.setAttribute('aria-label', closeDisabledReason ? `结束本次（${closeDisabledReason}）` : '结束本次并返回大厅');
+    els.backBtn.title = closeDisabledReason || '结束本次会话并返回大厅';
+  } else {
+    els.backBtn.textContent = '‹ 大厅';
+    els.backBtn.setAttribute('aria-label', closeDisabledReason ? `返回大厅（${closeDisabledReason}）` : '返回大厅');
+    els.backBtn.title = closeDisabledReason || '返回大厅';
+  }
 
   els.scopeLabel.textContent = '';
   if (authRequired || !state) {
@@ -146,8 +164,47 @@ export function renderConnectionError(container, { message, busy, onRetry }) {
   container.appendChild(box);
 }
 
+function receiptSummaryLine(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map((line) => line.trim()).filter(Boolean);
+  const status = lines.find((line) => /^STATUS\s*:/iu.test(line));
+  if (status && status.replace(/^STATUS\s*:\s*/iu, '').trim()) return status;
+  return lines[0] || text.trim();
+}
+
 export function renderLobby(container, { state, busy, onSelectModule }) {
-  container.textContent = '';
+  const receiptText = typeof state.receipt === 'string' ? state.receipt.trim() : '';
+  const prevDetails = container.querySelector(':scope > details.receipt-card');
+  const reuseDetails = prevDetails && prevDetails.dataset.receiptKey === receiptText ? prevDetails : null;
+
+  if (reuseDetails) {
+    while (reuseDetails.previousSibling) reuseDetails.previousSibling.remove();
+    while (reuseDetails.nextSibling) reuseDetails.nextSibling.remove();
+  } else {
+    container.textContent = '';
+    if (receiptText) {
+      const details = document.createElement('details');
+      details.className = 'receipt-card';
+      details.dataset.receiptKey = receiptText;
+
+      const summary = document.createElement('summary');
+      summary.className = 'receipt-summary';
+      const headline = document.createElement('span');
+      headline.className = 'receipt-headline';
+      headline.textContent = receiptSummaryLine(receiptText);
+      const hint = document.createElement('span');
+      hint.className = 'receipt-hint';
+      hint.textContent = '回执';
+      summary.append(headline, hint);
+
+      const pre = document.createElement('pre');
+      pre.className = 'receipt-pre';
+      pre.textContent = receiptText;
+
+      details.append(summary, pre);
+      container.appendChild(details);
+    }
+  }
+
   const modules = Array.isArray(state.modules) ? state.modules : [];
 
   const head = document.createElement('div');

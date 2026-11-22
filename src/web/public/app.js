@@ -1,6 +1,6 @@
 import { AuthError, fetchState, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
 import { createModelPicker, formatModelSummary } from './model-picker.js';
-import { ConversationRenderer, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
+import { ConversationRenderer, hasCloseSupport, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
 
 const els = {
   app: document.getElementById('app'),
@@ -69,6 +69,8 @@ let syncing = false;
 let attached = null; // { file, url, imageId }
 let pendingSend = null; // { fingerprint, id, module, text, hadImage }
 let pendingDecision = null; // { fingerprint, id }
+let pendingClose = null; // { fingerprint, id }
+let pendingExitCleanup = null; // { module, expectedText, expectedAttachment, accepted, reachedLobby }
 
 function extractFragmentCode() {
   const hash = window.location.hash;
@@ -182,9 +184,24 @@ function modelGate() {
   return { blocked: false, reason: '' };
 }
 
+function closeGate() {
+  if (authRequired || !state || !state.module) return { blocked: true, reason: '' };
+  if (connStatus === 'offline') return { blocked: true, reason: '已断开' };
+  if (state.approval) return { blocked: true, reason: '审批中' };
+  if (state.busy) return { blocked: true, reason: '回复中' };
+  if (actionBusy) return { blocked: true, reason: '操作中' };
+  return { blocked: false, reason: '' };
+}
+
 function syncTopbar() {
   if (!state || !Object.hasOwn(state, 'modelSettings')) modelPicker.close();
-  renderTopbar(els, { state, authRequired, connStatus, modelDisabledReason: modelGate().reason });
+  renderTopbar(els, {
+    state,
+    authRequired,
+    connStatus,
+    modelDisabledReason: modelGate().reason,
+    closeDisabledReason: closeGate().reason,
+  });
   modelPicker.syncGate();
 }
 
@@ -306,12 +323,14 @@ function renderAll({ snapBottom = false } = {}) {
   }
 
   if (!state.module) {
+    const leftModule = activeModule !== null;
     conversation.reset();
     activeModule = null;
     clearAttachment();
     renderLobby(els.content, { state, busy: actionBusy || connStatus === 'offline', onSelectModule: enterModule });
     updateComposerControls();
     updateJumpButton();
+    if (leftModule) els.main.scrollTop = 0;
     return;
   }
 
@@ -330,6 +349,7 @@ function renderAll({ snapBottom = false } = {}) {
 
 function applyServerState(next) {
   const prevModule = state?.module ?? null;
+  const prevCloseRevision = state?.closeRevision;
   const prevApprovalKey = state?.approval?.key ?? null;
   const nextApprovalKey = next?.approval?.key ?? null;
 
@@ -340,9 +360,33 @@ function applyServerState(next) {
   if (prevModule !== next.module) {
     pendingSend = null;
     pendingDecision = null;
+    pendingClose = null;
     reviseOpen = false;
     reviseTargetKey = null;
     els.reviseInput.value = '';
+  } else if (prevCloseRevision !== next.closeRevision) {
+    pendingClose = null;
+  }
+
+  if (pendingExitCleanup) {
+    if (!next.module && (prevModule === pendingExitCleanup.module || pendingExitCleanup.reachedLobby)) {
+      pendingExitCleanup.reachedLobby = true;
+      if (pendingExitCleanup.accepted) {
+        const done = pendingExitCleanup;
+        pendingExitCleanup = null;
+        clearDraftIfMatching(done.expectedText, done.expectedAttachment);
+      }
+    } else if (next.module !== pendingExitCleanup.module) {
+      pendingExitCleanup = null;
+    } else if (next.busy) {
+      pendingExitCleanup.sawBusy = true;
+    } else if (
+      pendingExitCleanup.accepted &&
+      (pendingExitCleanup.sawBusy || (next.notice && next.notice !== pendingExitCleanup.prevNotice))
+    ) {
+      // Core settled and stayed in the module (e.g., EXAM or missing state.md): preserve draft/attachment.
+      pendingExitCleanup = null;
+    }
   }
 
   if (!next.approval || (prevApprovalKey && nextApprovalKey !== prevApprovalKey)) {
@@ -381,6 +425,8 @@ function enterAuthRequired(message = '') {
   localNotice = '';
   pendingSend = null;
   pendingDecision = null;
+  pendingClose = null;
+  pendingExitCleanup = null;
   clearAttachment();
   renderAll();
 }
@@ -483,7 +529,7 @@ async function submitPairCode(code) {
   }
 }
 
-async function runAction(payload, { snapBottom = false, trackDecision = false } = {}) {
+async function runAction(payload, { snapBottom = false, trackDecision = false, trackExit = null } = {}) {
   if (actionBusy) return false;
   let id = payload.id;
   if (trackDecision) {
@@ -493,7 +539,27 @@ async function runAction(payload, { snapBottom = false, trackDecision = false } 
       id = uid();
       pendingDecision = { fingerprint: fp, id };
     }
+  } else if (trackExit?.scoped) {
+    const fp = `${payload.action}\0${trackExit.module}\0${String(trackExit.closeRevision)}`;
+    if (pendingClose?.fingerprint === fp) id = pendingClose.id;
+    else {
+      id = uid();
+      pendingClose = { fingerprint: fp, id };
+    }
   }
+  const cleanup = trackExit?.clearDraft
+    ? {
+        module: trackExit.module,
+        expectedText: trackExit.expectedText,
+        expectedAttachment: trackExit.expectedAttachment,
+        prevNotice: state?.notice || '',
+        accepted: false,
+        reachedLobby: false,
+        sawBusy: false,
+      }
+    : null;
+  if (cleanup) pendingExitCleanup = cleanup;
+
   actionBusy = true;
   localError = '';
   localNotice = '';
@@ -503,15 +569,26 @@ async function runAction(payload, { snapBottom = false, trackDecision = false } 
   try {
     await postAction({ ...payload, ...(id ? { id } : {}) });
     if (trackDecision) pendingDecision = null;
+    if (trackExit?.scoped && pendingClose?.id === id) pendingClose = null;
+    if (cleanup && pendingExitCleanup === cleanup) {
+      cleanup.accepted = true;
+      // HTTP 202 only confirms acceptance; clear draft ONLY once server confirms we actually returned to Lobby.
+      if (!state?.module && cleanup.reachedLobby) {
+        pendingExitCleanup = null;
+        clearDraftIfMatching(cleanup.expectedText, cleanup.expectedAttachment);
+      }
+    }
     if (snapBottom) stickToBottom = true;
     return true;
   } catch (error) {
+    if (cleanup && pendingExitCleanup === cleanup) pendingExitCleanup = null;
     const status = error?.status || 0;
     if (trackDecision && status >= 400 && status < 500) pendingDecision = null;
+    if (trackExit?.scoped && status >= 400 && status < 500 && pendingClose?.id === id) pendingClose = null;
     if (error instanceof AuthError) {
       enterAuthRequired(error.message);
     } else {
-      localError = error.message || '请求失败。';
+      localError = error.message || (trackExit ? '操作失败，草稿已保留。' : '请求失败。');
       updateBanner();
       if (status === 409) void refreshStateNow();
     }
@@ -529,19 +606,105 @@ async function enterModule(moduleId) {
   }
 }
 
-async function returnToLobby() {
-  if (await runAction({ action: 'list' })) {
-    void refreshStateNow();
+function clearDraftIfMatching(expectedText, expectedAttachment) {
+  if (els.messageInput.value === expectedText) {
+    els.messageInput.value = '';
+    autoResizeTextarea(els.messageInput);
+  }
+  if (expectedAttachment && attached === expectedAttachment) {
+    clearAttachment();
   }
 }
 
+async function exitModule(action, { targetModule, targetRevision, scoped, clearDraft, expectedText = '', expectedAttachment = null }) {
+  if (closeGate().blocked) return false;
+  if (state?.module !== targetModule || (scoped && (!hasCloseSupport(state) || state.closeRevision !== targetRevision))) {
+    localError = '当前模块已变化，请确认后再操作。';
+    updateBanner();
+    return false;
+  }
+  const payload = scoped ? { action, module: targetModule, closeRevision: targetRevision } : { action };
+  const ok = await runAction(payload, {
+    trackExit: { module: targetModule, closeRevision: targetRevision, scoped, clearDraft, expectedText, expectedAttachment },
+  });
+  if (ok) void refreshStateNow();
+  return ok;
+}
+
+function confirmDiscardDraft({ supportsClose, hasText, hasImage }) {
+  const act = supportsClose ? '结束本次' : '返回大厅';
+  const what = hasText && hasImage ? '未发送的文字和图片' : hasText ? '未发送的草稿' : '未发送的图片';
+  return window.confirm(`输入框还有${what}。\n\n点「确定」放弃草稿并${act}（返回大厅后清空，失败保留）；点「取消」继续编辑。`);
+}
+
+function handleTopbarExit() {
+  if (closeGate().blocked || !state?.module) return;
+  const targetModule = state.module;
+  const supportsClose = hasCloseSupport(state);
+  const targetRevision = supportsClose ? state.closeRevision : undefined;
+  const rawText = els.messageInput.value;
+  const trimmed = rawText.trim();
+  const pendingAttachment = attached;
+  const hasUnsentText = Boolean(trimmed) && !(supportsClose && !pendingAttachment && trimmed === '/close');
+  const hasImage = Boolean(pendingAttachment);
+
+  if ((hasUnsentText || hasImage) && !confirmDiscardDraft({ supportsClose, hasText: hasUnsentText, hasImage })) {
+    return;
+  }
+
+  void exitModule(supportsClose ? 'close' : 'list', {
+    targetModule,
+    targetRevision,
+    scoped: supportsClose,
+    clearDraft: Boolean(rawText || pendingAttachment),
+    expectedText: rawText,
+    expectedAttachment: pendingAttachment,
+  });
+}
+
 async function sendCurrentDraft() {
-  if (actionBusy || state?.busy || state?.approval || !state?.module) return;
+  if (actionBusy || state?.busy || state?.approval || connStatus === 'offline' || !state?.module) return;
   // Capture target module BEFORE image upload so a desktop module switch cannot redirect this draft.
   const targetModule = state.module;
-  const text = els.messageInput.value.trim();
+  const rawText = els.messageInput.value;
+  const text = rawText.trim();
   const pendingAttachment = attached;
   if (!text && !pendingAttachment) return;
+
+  if (pendingAttachment && /^\/(?:close|list|quit)(?:\s|$)/iu.test(text)) {
+    localError = '导航命令不能附带图片，请先移除图片。';
+    updateBanner();
+    return;
+  }
+
+  if (!pendingAttachment && text === '/close') {
+    if (!hasCloseSupport(state)) {
+      localError = '此版本请点左上角「大厅」。';
+      updateBanner();
+      return;
+    }
+    await exitModule('close', {
+      targetModule,
+      targetRevision: state.closeRevision,
+      scoped: true,
+      clearDraft: true,
+      expectedText: rawText,
+      expectedAttachment: null,
+    });
+    return;
+  }
+
+  if (!pendingAttachment && text === '/list' && hasCloseSupport(state)) {
+    await exitModule('list', {
+      targetModule,
+      targetRevision: state.closeRevision,
+      scoped: true,
+      clearDraft: true,
+      expectedText: rawText,
+      expectedAttachment: null,
+    });
+    return;
+  }
 
   const fp = draftFingerprint(targetModule, text, pendingAttachment);
   const actionId = pendingSend?.fingerprint === fp ? pendingSend.id : uid();
@@ -625,7 +788,7 @@ function syncViewport() {
 }
 
 // Event wiring
-els.backBtn.addEventListener('click', () => void returnToLobby());
+els.backBtn.addEventListener('click', () => handleTopbarExit());
 els.modelBtn.addEventListener('click', () => modelPicker.open());
 els.jumpBottom.addEventListener('click', () => scrollToBottom());
 
@@ -651,6 +814,7 @@ els.messageInput.addEventListener('compositionend', () => {
 });
 els.messageInput.addEventListener('input', () => {
   if (pendingSend && els.messageInput.value.trim() !== pendingSend.text) pendingSend = null;
+  if (pendingExitCleanup && els.messageInput.value !== pendingExitCleanup.expectedText) pendingExitCleanup = null;
   autoResizeTextarea(els.messageInput);
   updateComposerControls();
 });

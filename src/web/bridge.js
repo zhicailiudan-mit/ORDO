@@ -46,12 +46,15 @@ export function bridge(presenter) {
       if (entries.at(-1)?.role === 'assistant') draftReply = entries.pop().text;
       if (entries.at(-1)?.role === 'user') pendingUser = entries.pop().text;
     }
-    return { module: selected, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
+    // A close applies to this mount, not a later session of the same module.
+    const receipt = v.home && v.archiveReceipt ? v.notice || null : null;
+    const note = receipt && v.note?.startsWith(receipt) ? v.note.slice(receipt.length).trim() : v.note;
+    return { module: selected, closeRevision:generation, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
       busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status: status.replace(/^STATUS:\s*/u,'') })),
       entries: [...history,...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey} : null,
       modelSettings:selection(v.modelSettings),
       waitingQuote:v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
-      notice: [historyError, v.notice, v.note, !entries.length && !v.home && v.cockpit?.checkpoint].filter(Boolean)
+      notice: [historyError, !receipt && v.notice, note, !entries.length && !v.home && v.cockpit?.checkpoint].filter(Boolean)
         .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel: Boolean(v.waiting && v.waiting.phase !== 'checking' && !v.waiting.cancelled) };
   }
   async function models() {
@@ -90,7 +93,15 @@ export function bridge(presenter) {
     }
     if (typeof text !== 'string' || text.length > 64000) throw invalid(400,'消息过长或格式错误。');
     if (action === 'use' && s.modules.some((m) => m.id === id)) return presenter.submit('/use ' + id);
-    if (action === 'list') return presenter.submit('/list');
+    // Older pages use this unscoped action from their original “大厅” button.
+    if (action === 'list' && request.closeRevision === undefined) return presenter.submit('/list');
+    const navigation = action === 'send' ? text.trim() : action === 'close' || action === 'list' ? '/' + action : '';
+    if (navigation === '/close' || navigation === '/list') {
+      if (image) throw invalid(400,'导航命令不用发送照片。');
+      if (!s.module || id !== s.module || request.closeRevision !== s.closeRevision)
+        throw invalid(409,'会话已变化，请重新确认当前模块。');
+      return presenter.submit(navigation);
+    }
     if (decide && (action !== 'revise' || text.trim()))
       return presenter.submit(action === 'approve' ? 'y' : action === 'reject' ? 'n' : 'other ' + text.trim());
     if (action === 'send') {
@@ -98,7 +109,8 @@ export function bridge(presenter) {
       if (!text.trim() && !image) throw invalid(400,'请写点内容或选择照片。');
       const cmd = text.trim();
       if (!image && (/^\/evolve(?: (?:on|off|retry))?$/u.test(cmd) || cmd === '/brief')) return presenter.submit(cmd);
-      if (!image && /^\/[a-z][a-z-]*(?:\s|$)/iu.test(cmd)) throw invalid(400,'此终端命令请在电脑上使用。手机支持 /brief 和 /evolve。');
+      if (image && /^\/(?:quit|close|list)(?:\s|$)/u.test(cmd)) throw invalid(400,'导航命令不用发送照片。');
+      if (!image && /^\/[a-z][a-z-]*(?:\s|$)/iu.test(cmd)) throw invalid(400,'此命令请在电脑上使用。手机支持 /brief、/evolve、/list 和 /close。');
       const content = [text.trim(), image && '[image #1]'].filter(Boolean).join('\n');
       return presenter.submit(content, { folded:true, attachments:image ? [{ref:'image #1',type:'image',path:image}] : [] });
     }

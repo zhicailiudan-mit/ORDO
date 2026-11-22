@@ -1,12 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { createJournal } from '../src/core/session-log.js';
+import { bridge } from '../src/web/bridge.js';
+
+test('手机只结束所见的那次挂载：真实断点、纯导航及失败均沿用 Core',()=>withWorkspace(async workspace=>{
+  let calls=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,
+    connect:async()=>{calls++;throw Error('本地导航不应调用模型');}});
+  const phone=bridge(p), dir=join(workspace,'modules/os');
+  const target=()=>{const {module,closeRevision}=phone.snapshot();return {module,closeRevision};};
+  const status=(code)=>error=>error.status===code;
+  try {
+    const first=target(), close={...first,action:'close'};
+    for (const text of ['/quit','/close review'])
+      assert.throws(()=>phone.act({...first,action:'send',text}),status(400));
+    assert.throws(()=>phone.act({...first,action:'send',text:'/close'},'photo.png'),status(400));
+    await p.submit('/use ops'); assert.throws(()=>phone.act(close),status(409));
+    await p.submit('/use os'); assert.throws(()=>phone.act(close),status(409));
+    const current=target();
+    await p.submit('/evolve on'); const approval=phone.snapshot().approval;
+    assert.throws(()=>phone.act({...current,action:'close'}),status(409));
+    assert.deepEqual(phone.snapshot().approval,approval);
+    await phone.act({action:'reject',approvalKey:approval.key});
+    const mounting=p.submit('/brief');
+    assert.throws(()=>phone.act({...current,action:'close'}),status(409));
+    await mounting;
+    await phone.act({...current,action:'close'});
+    const receipt=phone.snapshot();
+    assert.equal(receipt.module,null); assert.equal(receipt.approval,null);
+    for(const file of ['state.md','memory.md'])
+      assert.ok(receipt.receipt.includes((await readFile(join(dir,file),'utf8')).trimEnd()));
+    assert.ok(!receipt.notice.includes('已保存的状态与记忆'));
+    assert.ok(p.snapshot().home && !p.snapshot().stopped);
+    await phone.act({action:'use',module:'os'});
+    await phone.act({...target(),action:'send',text:' /close '});
+    assert.equal(phone.snapshot().receipt,receipt.receipt);
+    await phone.act({action:'use',module:'os'});
+    await phone.act({...target(),action:'send',text:'/list'});
+    assert.equal(phone.snapshot().module,null);assert.equal(phone.snapshot().receipt,null);
+    await phone.act({action:'use',module:'os'});
+    await phone.act({action:'list'}); // previously deployed pages keep their original navigation
+    assert.equal(phone.snapshot().module,null);assert.equal(phone.snapshot().receipt,null);
+    await phone.act({action:'use',module:'os'});
+    await unlink(join(dir,'state.md'));
+    await phone.act({...target(),action:'close'});
+    assert.equal(phone.snapshot().module,'os');assert.equal(phone.snapshot().receipt,null);
+    assert.ok(phone.snapshot().entries.some(e=>e.text.includes('缺少 state.md')));
+    assert.equal(calls,0);
+  } finally { phone.dispose(); await p.shutdown(); }
+}));
 
 test('手机和桌面共用一个执行者：历史、配对、贴图、流式重连和重发保护',()=>withWorkspace(async workspace=>{
   const journal=createJournal(join(workspace,'modules/os'));
@@ -45,7 +93,7 @@ test('手机和桌面共用一个执行者：历史、配对、贴图、流式�
     const image=await readFile(new URL('../src/web/public/icon-180.png',import.meta.url));
     const uploaded=await fetch(w.url+'/api/image',{method:'POST',headers:{...headers(),'content-type':'image/png'},body:image});
     assert.equal(uploaded.status,201);
-    const send={id:'phone-turn',action:'send',module:'os',text:'请看这张图',...(await uploaded.json())};
+    const send={id:'phone-turn',action:'send',module:'os',text:'/proc 的布局，请看这张图',...(await uploaded.json())};
     assert.equal((await post('/api/action',{...send,module:'ops'})).status,409);
     assert.equal((await post('/api/action',send)).status,202);
     await entered.promise;
