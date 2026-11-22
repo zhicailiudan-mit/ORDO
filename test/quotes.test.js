@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { openLobby } from '../src/core/lobby.js';
 import { parseQuotes } from '../src/core/quotes.js';
-import { createQuoteBag, createQuoteRotation } from '../src/tui/quote-bag.js';
+import { createQuoteDraw, drawQuote } from '../src/core/quote-deck.js';
+import { createWaitingQuotes } from '../src/tui/waiting-quotes.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { plain, widthOf } from '../src/tui/layout.js';
 import { driveTerminal, terminalFrame } from '../src/tui/terminal.js';
 import { withWorkspace } from './workspace-fixture.js';
@@ -15,38 +18,80 @@ const preserveOrder = () => 0.999999;
 test('语录库按行解析、防重复，同轮按 70/30 出牌，未选中的全局语录留待下一轮', () => {
   const global = parseQuotes('\uFEFF# 分组\r\n\r\n- Ｓａｍｅ！ | 有出处\r\n- same. | 重复条目\r\n- Without attribution\r\n说明不显示');
   assert.deepEqual(global.map(({ text, attribution }) => [text, attribution]), [['Ｓａｍｅ！', '有出处'], ['Without attribution', '']]);
-  const deck = (name) => parseQuotes(Array.from({ length: 40 }, (_, i) => `- ${name} ${i}`).join('\n'));
-  const bag = createQuoteBag(preserveOrder);
-  bag.update({ local: deck('模块'), global: deck('全局') });
-  const round = () => Array.from({ length: 57 }, () => bag.next());
-  const local = (items) => items.filter(({ text }) => text.startsWith('模块'));
-  const shared = (items) => items.filter(({ text }) => text.startsWith('全局')).map(({ key }) => key);
-  const first = round(), second = round();
-  assert.equal(new Set(first.map(({ key }) => key)).size, 57);
-  assert.equal(new Set(second.map(({ key }) => key)).size, 57);
-  assert.deepEqual([local(first).length, local(second).length, new Set([...shared(first), ...shared(second)]).size], [40, 40, 34]);
-  bag.update({ global: parseQuotes([global[0].text, '新的！'].map((item) => `- ${item}`).join('\n')),
-    local: parseQuotes('- Same! | 本地优先') });
-  assert.deepEqual([bag.next().attribution, bag.next().text], ['本地优先', '新的！']);
+  const deck = (name,n) => parseQuotes(Array.from({ length: n }, (_, i) => `- ${name} ${i}`).join('\n'));
+  const pools = { local: deck('模块',40), global: [...deck('全局',135), ...deck('模块',40)] };
+  let seed = 9372, state;
+  const random = () => (seed = (1664525*seed + 1013904223) >>> 0)/4294967296;
+  const sides = {local:[],global:[]};
+  for (let r = 0; r < 16; r++) {
+    const keys = [];
+    for (let i = 0; i < 57; i++) {
+      const next = drawQuote(pools, state, random);
+      const side = next.item.text.startsWith('模块') ? 'local' : 'global';
+      keys.push(next.item.key); sides[side].push(next.item.key); state = next.state;
+    }
+    assert.equal(new Set(keys).size, 57);
+    assert.equal(sides.local.length, (r+1)*40);
+  }
+  for (const [side, size] of [['local',40],['global',135]]) {
+    for (let i = 0; i < sides[side].length; i += size) {
+      const cycle = sides[side].slice(i,i+size);
+      assert.equal(new Set(cycle).size,cycle.length);
+    }
+  }
+  const same = drawQuote({local:parseQuotes('- Same! | 本地优先'), global:[global[0]]});
+  assert.equal(same.item.attribution, '本地优先');
 });
 
-test('短等待不抽牌，2 秒首播、每 10 秒换句，下一问接着抽；热刷新不回播本轮已展示', () => {
-  const rotate = createQuoteRotation(preserveOrder);
-  const quotes = { global: parseQuotes('- 一\n- 二\n- 三\n- 四') };
-  let view = { module: 'fresh', quotes, waiting: { at: 0 } };
-  const draw = (now) => rotate(view, now);
-  assert.deepEqual(draw(1999), { nextAt: 2000 });
-  assert.equal(draw(2000).nextAt, 12_000);
-  assert.equal(draw(11_999).item.text, '一');
-  assert.equal(draw(12_000).item.text, '二');
-  assert.equal(draw(22_000).item.text, '三');
-  view = { ...view, waiting: undefined };
-  assert.deepEqual(draw(23_000), {});
-  view = { ...view, quotes: { global: parseQuotes('- 一\n- 二\n- 三\n- 四\n- 新') }, waiting: { at: 24_000 } };
-  assert.equal(draw(25_999).item, undefined);
-  assert.equal(draw(26_000).item.text, '新');
-  assert.equal(draw(36_000).item.text, '四');
+test('短等待不抽牌；2 秒首播、每 10 秒轮换；重复读 UI 不再抽，新增句可进入未抽牌组', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0, state;
+  t.mock.method(performance, 'now', () => now);
+  const published = [];
+  const clock = createWaitingQuotes((_scope,pools,emit) => {
+    const next = drawQuote(pools,state,preserveOrder);
+    if (emit(next.item)) state = next.state;
+  }, () => published.push(clock.current.text));
+  const tick = async n => { now += n; t.mock.timers.tick(n); await Promise.resolve(); };
+  const pools = {global:parseQuotes('- 一\n- 二\n- 三\n- 四')};
+  clock.update('os',pools,now);
+  await tick(1999); assert.equal(clock.current,null);
+  clock.stop(); await tick(1); assert.deepEqual(published,[]);
+  clock.update('os',pools,now);
+  await tick(2000); assert.equal(clock.current.text,'一');
+  clock.update('os',pools,2000);
+  await tick(9999); assert.deepEqual(published,['一']);
+  await tick(1); assert.equal(clock.current.text,'二');
+  clock.stop(); assert.equal(clock.current,null);
+  const updated = {global: [...pools.global, ...parseQuotes('- 新')]};
+  clock.update('os',updated,now); await tick(2000);
+  assert.deepEqual(published,['一','二','新']);
+  clock.stop(); await tick(10000); assert.equal(published.length,3);
 });
+
+test('重新进入、重新启动、两个 ORDO 同时抽取：复用同模块剩余牌而不覆盖；大厅和模块彼此隔离', () => withWorkspace(async workspace => {
+  const url = new URL('../src/core/quote-deck.js',import.meta.url).href;
+  const pools = {global: Array.from({length:24}, (_, i) => ({key:String(i),text:String(i)}))};
+  const script = `import {createQuoteDraw} from ${JSON.stringify(url)};
+    const draw = createQuoteDraw(process.argv[1],()=>0.999999);
+    const results = [];
+    for(let i=0; i<12; i++) await draw('os', ${JSON.stringify(pools)}, item => results.push(item.key));
+    console.log(JSON.stringify(results));`;
+  const run = () => promisify(execFile)(process.execPath,['--input-type=module','-e',script,workspace]);
+  const both = await Promise.all([run(),run()]);
+  assert.equal(new Set(both.flatMap(r=>JSON.parse(r.stdout))).size,24);
+  const draw = createQuoteDraw(workspace,preserveOrder);
+  let displayed;
+  const accept = q => {displayed = q.key; return true;};
+  await draw(null,pools,accept); assert.equal(displayed,'0');
+  await draw('ops',pools,accept); assert.equal(displayed,'0');
+  await draw('os',pools,() => false); // stale turn cannot advance its saved cursor
+  await draw(null,pools,accept); assert.equal(displayed,'1');
+  await createQuoteDraw(workspace,preserveOrder)('ops',pools,accept); assert.equal(displayed,'1');
+  // Empty cache after removing it or malformed cached JSON may start a new cycle, without affecting chat.
+  await writeFile(join(workspace,'.tmp','ordo-quote-decks.json'),'incomplete');
+  await createQuoteDraw(workspace,preserveOrder)('ops',pools,accept); assert.equal(displayed,'0');
+}));
 
 test('/quote add 写入两种库；未自带语录的新模块静默兜底，保存后热刷新且不注入 Codex', () => withWorkspace(async (workspace) => {
   const directory = join(workspace, 'modules', 'network');
@@ -68,8 +113,7 @@ test('/quote add 写入两种库；未自带语录的新模块静默兜底，保
     await app.submit('/use network');
     assert.equal(app.snapshot().editWarning, undefined);
     assert.deepEqual(app.snapshot().quotes.local, []);
-    const rotate = createQuoteRotation(preserveOrder);
-    assert.equal(rotate({ ...app.snapshot(), module: 'network', waiting: { at: 0 } }, 2000).item.text, '用来验证的全局语录');
+    assert.equal(drawQuote(app.snapshot().quotes).item.text, '用来验证的全局语录');
     await app.submit('/quote add 用来验证的模块语录');
     assert.equal(await readFile(localPath, 'utf8'), '- 用来验证的模块语录\n');
     await app.submit('/quote add --global 用来验证的模块语录。 | 其他作者');
@@ -113,17 +157,20 @@ test('Windows 窄栏 VT 屏幕一行换三行再缩回，正式答复、输入�
   } }), { columns: 35, rows: snapshot.length });
   const quote = '这是一句较长的引文用来验证窄栏安全折行以及轮换之后怎样清除上一帧的末行。';
   let view = { module: 'os', busy: true, entries: [{ type: 'user', text: '继续阅读' }],
-    waiting: { phase: 'reasoning', at: 0 }, quotes: { global: parseQuotes(`- 前一条\n- ${quote}\n- 后一条`) } };
+    waiting: { phase: 'reasoning', at: 0 }, waitingQuote: null };
   let update;
   const running = driveTerminal({ snapshot: () => view, listen(fn) { update = fn; return () => {}; }, async shutdown() {} },
     { input, output });
   const redraw = async (time) => { now = time; update(); await new Promise(setImmediate); return snapshot.join('\n'); };
   try {
     assert.doesNotMatch(snapshot.join('\n'), /前一条/);
+    view.waitingQuote = { text:'前一条' };
     assert.match(await redraw(2000), /\| 前一条/);
+    view.waitingQuote = { text:quote };
     await redraw(12_000);
     const lines = snapshot.slice(snapshot.findIndex((row) => row.startsWith('| 这是一句较长')));
     assert.equal(lines.slice(0, 3).map((row) => row.slice(2)).join(''), quote);
+    view.waitingQuote = { text:'后一条' };
     assert.doesNotMatch(await redraw(22_000), /前一条|上一帧|的末行/);
     assert.match(snapshot.join('\n'), /\| 后一条/);
     output.columns = 24;

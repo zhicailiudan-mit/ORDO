@@ -64,6 +64,22 @@ export async function fetchState(signal) {
   return parseJsonResponse(response, '读取状态失败');
 }
 
+export async function fetchModels(signal) {
+  let response;
+  try {
+    response = await fetch('/api/models', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new ApiError('无法读取模型列表，请检查网络连接。', 0);
+  }
+  return parseJsonResponse(response, '读取模型列表失败');
+}
+
 export async function pairWithCode(code) {
   let response;
   try {

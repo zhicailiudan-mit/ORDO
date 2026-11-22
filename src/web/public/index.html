@@ -28,6 +28,15 @@
           <span id="hygiene-pill" class="hygiene-pill" hidden></span>
         </div>
       </div>
+      <div id="model-strip" class="model-strip" hidden>
+        <div class="model-strip-inner">
+          <button id="model-btn" class="model-trigger" type="button" aria-haspopup="dialog" aria-controls="model-dialog">
+            <span class="model-trigger-tag">模型</span>
+            <span id="model-label" class="model-trigger-value">跟随 Codex</span>
+            <span id="model-hint" class="model-trigger-hint" aria-hidden="true">▾</span>
+          </button>
+        </div>
+      </div>
     </header>
 
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
@@ -79,6 +88,23 @@
         </form>
       </div>
     </footer>
+
+    <dialog id="model-dialog" class="model-sheet" aria-labelledby="model-dialog-title">
+      <div class="sheet-card">
+        <header class="sheet-head">
+          <h2 id="model-dialog-title" class="sheet-title">模型与推理强度</h2>
+          <button id="model-close" class="icon-btn sheet-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <div id="model-body" class="sheet-body"></div>
+        <footer class="sheet-foot">
+          <span id="model-foot-note" class="sheet-note">下次提问生效</span>
+          <div class="sheet-actions">
+            <button id="model-cancel" class="btn btn-ghost" type="button">取消</button>
+            <button id="model-apply" class="btn btn-primary" type="button" disabled>应用</button>
+          </div>
+        </footer>
+      </div>
+    </dialog>
   </div>
 
   <script type="module" src="/app.js"></script>

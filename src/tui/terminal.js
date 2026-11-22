@@ -4,7 +4,6 @@ import { listenToTerminalInput, mouseOff, mouseOn } from './input.js';
 import { clipboardUnits, pastedUnits, serializeDraft } from './attachments.js';
 import { canvas, clean, segments } from './layout.js';
 import { activityMs, breathMs } from './theme.js';
-import { createQuoteRotation } from './quote-bag.js';
 import { createPointer } from './pointer.js';
 import { terminalLinks } from './reference-links.js';
 export { terminalFrame } from './frame.js';
@@ -31,12 +30,10 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let pending;
   let animation;
   let cadence;
-  let quoteTimer, quoteAt;
   let pointerTimer, pointerNotice = '';
   let previous;
   let replayBytes = 0;
   let preserveTop = false;
-  const rotateQuote = createQuoteRotation();
   const pointer = createPointer();
 
   function paint() {
@@ -69,18 +66,9 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
       preserveTop = false;
     }
     const now = performance.now();
-    const { item, nextAt } = rotateQuote(view, now);
-    if (nextAt !== quoteAt) {
-      clearTimeout(quoteTimer);
-      quoteAt = nextAt;
-      quoteTimer = nextAt === undefined ? undefined : setTimeout(() => {
-        quoteAt = undefined;
-        redraw();
-      }, Math.ceil(Math.max(0, nextAt - performance.now())));
-    }
     const frame = terminalFrame({ ...view, reviewOther, inputNotice: inputNotice || pointerNotice,
       scrollKeys: scrollKeys && !buffer.length }, buffer, caret, scroll, columns, rows,
-      { now, quote: item, horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
+      { now, quote: view.waitingQuote, horizontal, jumpBrief: Boolean(view.briefVersion && view.briefVersion !== showingBrief),
         previousLength: sameSize && preserveTop && !previous.overlay ? previous.length : undefined });
     showingBrief = view.briefVersion ?? 0;
     const interval = view.waiting || (view.exam && !view.approval && !view.modelMenu) ? activityMs
@@ -298,7 +286,6 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   } finally {
     closed = true;
     clearInterval(animation);
-    clearTimeout(quoteTimer);
     clearTimeout(pointerTimer);
     if (pending) clearImmediate(pending);
     stopListening();

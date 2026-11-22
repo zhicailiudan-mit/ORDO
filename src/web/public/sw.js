@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ordo-shell-';
-const SHELL_CACHE = `${CACHE_PREFIX}v2`;
+const SHELL_CACHE = `${CACHE_PREFIX}v4`;
 const SHELL_ASSETS = new Set([
   '/',
   '/index.html',
@@ -7,6 +7,7 @@ const SHELL_ASSETS = new Set([
   '/app.js',
   '/api.js',
   '/markdown.js',
+  '/model-picker.js',
   '/render.js',
   '/manifest.webmanifest',
   '/icon.svg',

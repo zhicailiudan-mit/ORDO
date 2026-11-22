@@ -5,21 +5,49 @@ const position = (items, value) => Math.max(0, items.findIndex(({ id }) => id ==
 const name = ({ model, effort } = {}) => model ? `${model}${effort ? ' / ' + effort : ''}` : '跟随 Codex';
 
 export function createModelPicker(load, changed, choose) {
-  let menu;
+  let menu, models, loading, scope = 0, revision = 0;
+  const outdated = () => Object.assign(new Error('模型选择已变化，请重新打开模型列表。'), { code: 'MODEL_CHANGED' });
+  async function catalog(current) {
+    const mount = scope, request = loading ??= load();
+    let result;
+    try {
+      result = await request;
+      if (scope !== mount) throw outdated();
+    } finally { if (loading === request) loading = undefined; }
+    const list = result.models.filter(({ model, hidden }) => model && !hidden).map((item) => ({
+      id: item.model, label: item.displayName || item.model,
+      efforts: [...new Set((item.supportedReasoningEfforts ?? []).map(e => e.reasoningEffort).filter(Boolean))],
+      defaultEffort: item.defaultReasoningEffort ?? null,
+    }));
+    if (!list.length) throw new Error('Codex 没有返回可选模型。');
+    if (JSON.stringify(list) !== JSON.stringify(models)) revision++;
+    models = list;
+    return { models, current: current?.model ? current : result.settings, revision };
+  }
+  function select(id, effort, expected) {
+    if (!models || expected !== revision) throw outdated();
+    const item = models.find(m => m.id === id);
+    if (!item || (item.efforts.length ? !item.efforts.includes(effort) : effort != null))
+      throw Object.assign(new Error('请选择目录中该模型支持的推理强度。'), { code: 'INVALID_MODEL' });
+    choose({ model: id, effort: effort ?? item.defaultEffort ?? undefined });
+    revision++;
+  }
   return {
     get menu() { return menu; },
+    catalog,
+    invalidate() { loading = models = menu = undefined; scope++; revision++; },
+    select(id, effort, expected) { select(id, effort, expected); changed(); },
     async open(current) {
-      const loading = menu = { loading: true };
+      const opened = menu = { loading: true };
       changed();
       try {
-        const { models, settings } = await load();
-        if (menu !== loading) return;
-        const list = models.filter(({ model, hidden }) => model && !hidden);
-        if (!list.length) throw new Error('Codex 没有返回可选模型。');
-        const options = list.map((option) => ({ id: option.model, detail: option.displayName, option }));
-        menu = { current: current?.model ? current : settings, options, index: position(options, current?.model ?? settings?.model) };
+        const catalogView = await catalog(current);
+        if (menu !== opened) return;
+        const options = catalogView.models.map(option => ({ id: option.id, detail: option.label, option }));
+        menu = { current: catalogView.current, options, revision: catalogView.revision,
+          index: position(options, catalogView.current?.model) };
       } catch (error) {
-        if (menu === loading) menu = { error: error.message };
+        if (menu === opened) menu = { error: error.message };
       }
       changed();
     },
@@ -33,24 +61,23 @@ export function createModelPicker(load, changed, choose) {
         if (keyName === 'enter' || keyName === 'return') {
           const entry = menu.options[menu.index];
           if (menu.model) {
-            choose({ model: menu.model, effort: entry.id });
+            select(menu.model, entry.id, menu.back.revision);
             menu = undefined;
           } else {
-            const { model, supportedReasoningEfforts, defaultReasoningEffort } = entry.option;
-            const options = (supportedReasoningEfforts ?? []).map(({ reasoningEffort }) => ({
-              id: reasoningEffort,
-              detail: reasoningEffort === defaultReasoningEffort ? '模型默认' : '',
+            const { id: model, efforts, defaultEffort } = entry.option;
+            const options = efforts.map(id => ({
+              id, detail: id === defaultEffort ? '模型默认' : '',
             }));
             if (options.length) {
               menu = {
                 model,
                 options,
                 index: position(options, menu.current?.model === model
-                  ? menu.current.effort ?? defaultReasoningEffort : defaultReasoningEffort),
+                  ? menu.current.effort ?? defaultEffort : defaultEffort),
                 back: menu,
               };
             } else {
-              choose({ model, effort: defaultReasoningEffort });
+              select(model, null, menu.revision);
               menu = undefined;
             }
           }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { recentJournal } from '../core/session-log.js';
 
 export const invalid = (status, message) => Object.assign(new Error(message), { status });
+const selection = settings => settings?.model ? {model:settings.model,effort:settings.effort ?? null} : null;
 
 // The terminal owns the same presenter. A phone reconnect never mounts another module or starts a new turn.
 export function bridge(presenter) {
@@ -48,8 +49,25 @@ export function bridge(presenter) {
     return { module: selected, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
       busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status: status.replace(/^STATUS:\s*/u,'') })),
       entries: [...history,...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey} : null,
+      modelSettings:selection(v.modelSettings),
+      waitingQuote:v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
       notice: [historyError, v.notice, v.note, !entries.length && !v.home && v.cockpit?.checkpoint].filter(Boolean)
         .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel: Boolean(v.waiting && v.waiting.phase !== 'checking' && !v.waiting.cancelled) };
+  }
+  async function models() {
+    const available = () => {
+      const v = presenter.snapshot();
+      if (v.busy || v.modelMenu || v.approval) throw invalid(409,'当前操作结束后才能选择模型。');
+    };
+    available();
+    let catalog;
+    try { catalog = await presenter.modelCatalog(); }
+    catch (error) {
+      throw error.code === 'MODEL_CHANGED' ? invalid(409,error.message) :
+        invalid(503,'未能读取本地 Codex 模型目录：' + error.message);
+    }
+    available();
+    return { ...catalog,current:selection(catalog.current) };
   }
   function act(request, image) {
     const s = snapshot();
@@ -62,6 +80,14 @@ export function bridge(presenter) {
     const decide = ['approve','reject','revise'].includes(action);
     if (Boolean(s.approval) !== decide || decide && s.approval.key !== request.approvalKey)
       throw invalid(409,'审批内容已变化，请刷新后重新核对。');
+    if (action === 'setModel') {
+      try { return presenter.setModel(request.model,request.effort,request.revision); }
+      catch (error) {
+        if (error.code === 'INVALID_MODEL' || error.code === 'MODEL_CHANGED')
+          throw invalid(error.code === 'INVALID_MODEL' ? 400 : 409,error.message);
+        throw error;
+      }
+    }
     if (typeof text !== 'string' || text.length > 64000) throw invalid(400,'消息过长或格式错误。');
     if (action === 'use' && s.modules.some((m) => m.id === id)) return presenter.submit('/use ' + id);
     if (action === 'list') return presenter.submit('/list');
@@ -91,5 +117,5 @@ export function bridge(presenter) {
       shutdown() {}, // the host closes both views and the shared presenter together
     };
   }
-  return { listen, snapshot, act, desktop, ready: () => loading, dispose:unsubscribe };
+  return { listen, snapshot, act, models, desktop, ready: () => loading, dispose:unsubscribe };
 }

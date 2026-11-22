@@ -1,4 +1,5 @@
 import { renderMarkdown } from './markdown.js';
+import { formatModelSummary } from './model-picker.js';
 
 const chipPattern = /(\[(?:image|doc|file|paste) #\d+(?: · [^\]]+)?\])/gu;
 
@@ -9,7 +10,7 @@ export function parseHygiene(raw) {
   return { dirty, label };
 }
 
-export function renderTopbar(els, { state, authRequired, connStatus }) {
+export function renderTopbar(els, { state, authRequired, connStatus, modelDisabledReason = '' }) {
   const hygiene = state ? parseHygiene(state.hygiene) : null;
   const inModule = Boolean(state && state.module);
   const mode = String(state?.mode || 'EXPLORE').toUpperCase();
@@ -50,6 +51,16 @@ export function renderTopbar(els, { state, authRequired, connStatus }) {
     els.hygienePill.append(led, document.createTextNode(hygiene.label));
   } else {
     els.hygienePill.hidden = true;
+  }
+
+  const showModel = Boolean(state && !authRequired && Object.hasOwn(state, 'modelSettings'));
+  els.modelStrip.hidden = !showModel;
+  if (showModel) {
+    const summary = formatModelSummary(state.modelSettings);
+    els.modelLabel.textContent = summary;
+    els.modelBtn.disabled = Boolean(modelDisabledReason);
+    els.modelHint.textContent = modelDisabledReason || '▾';
+    els.modelBtn.setAttribute('aria-label', `当前模型 ${summary}${modelDisabledReason ? `（${modelDisabledReason}）` : '，点击切换'}`);
   }
 }
 
@@ -250,7 +261,10 @@ export class ConversationRenderer {
     this.streamEl = null;
     this.committed = [];
     this.liveWrap = null;
-    this.liveKey = '';
+    this.draftSlot = null;
+    this.waitSlot = null;
+    this.draftKey = '';
+    this.waitKey = '';
   }
 
   reset() {
@@ -258,7 +272,10 @@ export class ConversationRenderer {
     this.streamEl = null;
     this.committed = [];
     this.liveWrap = null;
-    this.liveKey = '';
+    this.draftSlot = null;
+    this.waitSlot = null;
+    this.draftKey = '';
+    this.waitKey = '';
   }
 
   render(container, state) {
@@ -268,10 +285,16 @@ export class ConversationRenderer {
       this.streamEl.className = 'stream';
       this.liveWrap = document.createElement('div');
       this.liveWrap.className = 'stream live-wrap';
+      this.draftSlot = document.createElement('div');
+      this.draftSlot.className = 'stream';
+      this.waitSlot = document.createElement('div');
+      this.waitSlot.className = 'stream';
+      this.liveWrap.append(this.draftSlot, this.waitSlot);
       container.append(this.streamEl, this.liveWrap);
       this.moduleId = state.module;
       this.committed = [];
-      this.liveKey = '';
+      this.draftKey = '';
+      this.waitKey = '';
     }
 
     const entries = Array.isArray(state.entries) ? state.entries : [];
@@ -299,28 +322,58 @@ export class ConversationRenderer {
       ? state.pendingUser : '';
     const draftReply = state.draftReply || '';
     const approvalText = state.approval?.text || '';
+    const rawQuote = !approvalText && state.waitingQuote && typeof state.waitingQuote.text === 'string'
+      ? state.waitingQuote : null;
+    const quoteText = rawQuote ? rawQuote.text.trim() : '';
+    const quoteAttr = quoteText && typeof rawQuote.attribution === 'string' ? rawQuote.attribution.trim() : '';
     const waiting = Boolean(state.busy && !draftReply && !approvalText);
-    const nextLiveKey = `${pendingUser}\0${draftReply}\0${approvalText}\0${waiting}\0${entries.length === 0}`;
 
-    if (nextLiveKey !== this.liveKey) {
-      this.liveKey = nextLiveKey;
-      this.liveWrap.textContent = '';
-      if (!entries.length && !pendingUser && !draftReply && !approvalText && !waiting) {
+    const nextDraftKey = `${pendingUser}\0${draftReply}\0${entries.length === 0 && !approvalText && !waiting && !quoteText}`;
+    if (nextDraftKey !== this.draftKey) {
+      this.draftKey = nextDraftKey;
+      this.draftSlot.textContent = '';
+      if (!entries.length && !pendingUser && !draftReply && !approvalText && !waiting && !quoteText) {
         const empty = document.createElement('div');
         empty.className = 'empty-state';
         empty.textContent = '已挂载模块。直接输入问题或从相册附加图片开始对话。';
-        this.liveWrap.appendChild(empty);
+        this.draftSlot.appendChild(empty);
       }
-      if (pendingUser) this.liveWrap.appendChild(buildUserEntry(pendingUser, true));
-      if (draftReply) this.liveWrap.appendChild(buildAssistantEntry(draftReply, true));
-      if (waiting) {
-        const w = document.createElement('div');
-        w.className = 'waiting-line';
-        const dot = document.createElement('span');
-        dot.className = 'pulse-dot';
-        dot.textContent = '▪';
-        w.append(dot, document.createTextNode('正在思考与执行…'));
-        this.liveWrap.appendChild(w);
+      if (pendingUser) this.draftSlot.appendChild(buildUserEntry(pendingUser, true));
+      if (draftReply) this.draftSlot.appendChild(buildAssistantEntry(draftReply, true));
+    }
+
+    const nextWaitKey = `${waiting}\0${Boolean(state.busy)}\0${Boolean(draftReply)}\0${quoteText}\0${quoteAttr}\0${approvalText}`;
+    if (nextWaitKey !== this.waitKey) {
+      this.waitKey = nextWaitKey;
+      this.waitSlot.textContent = '';
+      if (waiting || quoteText) {
+        const block = document.createElement('div');
+        block.className = 'waiting-block';
+        if (waiting || (state.busy && draftReply && quoteText)) {
+          const w = document.createElement('div');
+          w.className = 'waiting-line';
+          const dot = document.createElement('span');
+          dot.className = 'pulse-dot';
+          dot.textContent = '▪';
+          w.append(dot, document.createTextNode(draftReply ? '正在继续思考与执行…' : '正在思考与执行…'));
+          block.appendChild(w);
+        }
+        if (quoteText) {
+          const q = document.createElement('blockquote');
+          q.className = 'waiting-quote';
+          const qText = document.createElement('p');
+          qText.className = 'waiting-quote-text';
+          qText.textContent = quoteText;
+          q.appendChild(qText);
+          if (quoteAttr) {
+            const qAttr = document.createElement('footer');
+            qAttr.className = 'waiting-quote-attr';
+            qAttr.textContent = `─ ${quoteAttr}`;
+            q.appendChild(qAttr);
+          }
+          block.appendChild(q);
+        }
+        this.waitSlot.appendChild(block);
       }
       if (approvalText) {
         const card = document.createElement('section');
@@ -332,8 +385,11 @@ export class ConversationRenderer {
         pre.className = 'approval-text';
         pre.textContent = approvalText;
         card.append(title, pre);
-        this.liveWrap.appendChild(card);
+        this.waitSlot.appendChild(card);
       }
     }
+    this.draftSlot.hidden = this.draftSlot.childElementCount === 0;
+    this.waitSlot.hidden = this.waitSlot.childElementCount === 0;
+    this.liveWrap.hidden = this.draftSlot.hidden && this.waitSlot.hidden;
   }
 }

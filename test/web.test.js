@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
@@ -82,4 +82,107 @@ test('手机和桌面共用一个执行者：历史、配对、贴图、流式�
     for(let i=0;i<100 && p.snapshot().busy;i++) await delay(20);
     assert.equal((await state()).approval,null);
   } finally { release.resolve(); await p.shutdown(); await w.close(); }
+}));
+
+test('手机选择模型、推理强度，与桌面共享选择和同一活跃对话',()=>withWorkspace(async workspace=>{
+  const defaults={model:'standard',effort:'medium'};
+  const models=[
+    {model:'standard',defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'}]},
+    {model:'fast',displayName:'快速模型',defaultReasoningEffort:'low',
+      supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'high'}]},
+    {model:'fixed'}, {model:'hidden',hidden:true},
+  ];
+  const sent=[], entered=Promise.withResolvers(), release=Promise.withResolvers();
+  let sessions=0, discovery=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,
+    discover:async()=>{if (!discovery++) throw Error('目录暂不可用'); return {models,settings:defaults};},
+    connect:async()=>{sessions++;return {settings:defaults,models:async()=>({models,settings:defaults}),
+      refreshContext(){},async close(){},async send(_,delta,opts){
+        sent.push({model:opts.model,effort:opts.effort});entered.resolve();
+        await release.promise;delta('完成');return '完成';
+      },
+    };},
+  });
+  const w=await openWeb(p,{workspace,port:0});
+  try {
+    const h={origin:w.url,'content-type':'application/json'};
+    const post=(path,data)=>fetch(w.url+path,{method:'POST',headers:h,body:JSON.stringify(data)});
+    const get=path=>fetch(w.url+path,{headers:{cookie:h.cookie ?? ''}});
+    assert.equal((await get('/api/models')).status,401);
+    h.cookie=(await post('/api/pair',{code:w.code})).headers.get('set-cookie').split(';')[0];
+    assert.equal((await get('/api/models')).status,503);
+    const list=await (await get('/api/models')).json();
+    assert.deepEqual(list.current,defaults);
+    assert.deepEqual(list.models.map(m=>m.id),['standard','fast','fixed']);
+    assert.deepEqual(list.models[1],{id:'fast',label:'快速模型',efforts:['low','high'],defaultEffort:'low'});
+    let revision=list.revision, id=0;
+    const set=(model,effort)=>post('/api/action',{id:'model-'+ ++id,action:'setModel',model,effort,revision});
+    assert.equal((await set('fast','invalid')).status,400);
+    assert.equal((await set('hidden',null)).status,400);
+    assert.equal((await set('fast','high')).status,202);
+    assert.deepEqual(w.desktop.snapshot().modelSettings,{model:'fast',effort:'high'});
+    assert.equal((await set('standard','medium')).status,409);
+    assert.equal(sessions,0);
+    assert.equal((await post('/api/action',{id:'turn',action:'send',text:'继续',module:'os'})).status,202);
+    await entered.promise;
+    assert.deepEqual(sent,[{model:'fast',effort:'high'}]);
+    assert.equal((await get('/api/models')).status,409);
+    release.resolve();
+    for(let i=0;i<100 && p.snapshot().busy;i++) await delay(20);
+    revision=(await (await get('/api/models')).json()).revision;
+    await w.desktop.submit('/model');
+    assert.equal((await set('fixed',null)).status,409);
+    w.desktop.modelKey('up');w.desktop.modelKey('enter');w.desktop.modelKey('enter');
+    assert.deepEqual((await (await get('/api/state')).json()).modelSettings,defaults);
+    assert.equal((await set('fixed',null)).status,409);
+    revision=(await (await get('/api/models')).json()).revision;
+    assert.equal((await set('fixed',null)).status,202);
+    await w.desktop.submit('同一对话的下一轮');
+    assert.deepEqual(sent.at(-1),{model:'fixed',effort:undefined});
+    assert.equal(sessions,1);
+    assert.equal(discovery,2); // after mount's first turn, list on the connected session
+  } finally { release.resolve();await p.shutdown();await w.close(); }
+}));
+
+test('等待语录到点主动推送；手机重连不抽第二条，对话结束即撤下',()=>withWorkspace(async workspace=>{
+  await writeFile(join(workspace,'modules/os/quotes.md'),'- 先看证据 | 甲\n- 再作判断 | 乙\n');
+  const started=Promise.withResolvers(),release=Promise.withResolvers();
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async()=>({
+    async close(){},async send(_,delta){started.resolve();await release.promise;delta('答复');return '答复';},
+  })});
+  const w=await openWeb(p,{workspace,port:0});
+  const ctrl=new AbortController();
+  try {
+    const pair=await fetch(w.url+'/api/pair',{method:'POST',headers:{origin:w.url,'content-type':'application/json'},
+      body:JSON.stringify({code:w.code})});
+    const headers={cookie:pair.headers.get('set-cookie').split(';')[0]};
+    const done=w.desktop.submit('等待一次回复');await started.promise;
+    const stream=await fetch(w.url+'/api/events?compact=1',{headers,signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(6000)])});
+    const reader=stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer='';
+    async function next() {
+      while(!buffer.includes('\n\n')) {
+        const part=await reader.read();assert.ok(!part.done);buffer+=part.value;
+      }
+      const cut=buffer.indexOf('\n\n'), data=buffer.slice(0,cut);buffer=buffer.slice(cut+2);
+      return [data.match(/event: (\w+)/u)[1],JSON.parse(data.match(/data: (.+)/u)[1])];
+    }
+    assert.equal((await next())[1].waitingQuote,null);
+    let kind,quote;
+    do { let data; [kind,data]=await next();quote=data.waitingQuote; } while (!quote);
+    assert.equal(kind,'live');
+    assert.ok(['先看证据','再作判断'].includes(quote.text));
+    assert.equal(quote.text,p.snapshot().waitingQuote.text);
+    const state=async()=> (await fetch(w.url+'/api/state',{headers})).json();
+    assert.deepEqual((await state()).waitingQuote,quote);
+    ctrl.abort();
+    const reconnect=new AbortController();
+    try {
+      const re=await fetch(w.url+'/api/events?compact=1',{headers,signal:reconnect.signal});
+      assert.ok(Buffer.from((await re.body.getReader().read()).value).toString().includes(JSON.stringify(quote)));
+    } finally {reconnect.abort();}
+    release.resolve();await done;
+    const s=await state();assert.equal(s.waitingQuote,null);
+    assert.ok(s.entries.every(e=>!e.text.includes(quote.text)));
+  } finally {release.resolve();ctrl.abort();await p.shutdown();await w.close();}
 }));

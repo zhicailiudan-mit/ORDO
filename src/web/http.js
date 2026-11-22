@@ -33,8 +33,8 @@ export async function openWeb(presenter,{workspace,port=43171,origin}) {
   const code = String(randomInt(10000000,100000000));
   let attempts = 0, reset = 0, frame, local, activeUploads = 0;
   function frames() {
-    const {draftReply,pendingUser,busy,canCancel,notice,...stable} = view.snapshot();
-    const live = {draftReply,pendingUser,busy,canCancel,notice};
+    const {draftReply,pendingUser,busy,canCancel,notice,waitingQuote,...stable} = view.snapshot();
+    const live = {draftReply,pendingUser,busy,canCancel,notice,waitingQuote};
     return {base:JSON.stringify(stable),live:JSON.stringify(live),full:JSON.stringify({...stable,...live})};
   }
   function publish(client,f) {
@@ -89,6 +89,7 @@ export async function openWeb(presenter,{workspace,port=43171,origin}) {
     }
     const token = /(?:^|;\s*)ordo_phone=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
     if (!sessions.has(token)) throw invalid(401,'请先在本机终端查看配对码。');
+    if (req.method === 'GET' && url === '/api/models') return json(res,200,await view.models());
     if (req.method === 'GET' && ['/api/state','/api/events'].includes(url)) {
       await view.ready();
       if (url === '/api/state') return json(res,200,view.snapshot());

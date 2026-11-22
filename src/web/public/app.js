@@ -1,4 +1,5 @@
 import { AuthError, fetchState, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
+import { createModelPicker, formatModelSummary } from './model-picker.js';
 import { ConversationRenderer, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
 
 const els = {
@@ -7,6 +8,16 @@ const els = {
   scopeLabel: document.getElementById('scope-label'),
   connPill: document.getElementById('conn-pill'),
   hygienePill: document.getElementById('hygiene-pill'),
+  modelStrip: document.getElementById('model-strip'),
+  modelBtn: document.getElementById('model-btn'),
+  modelLabel: document.getElementById('model-label'),
+  modelHint: document.getElementById('model-hint'),
+  modelDialog: document.getElementById('model-dialog'),
+  modelBody: document.getElementById('model-body'),
+  modelFootNote: document.getElementById('model-foot-note'),
+  modelClose: document.getElementById('model-close'),
+  modelCancel: document.getElementById('model-cancel'),
+  modelApply: document.getElementById('model-apply'),
   banner: document.getElementById('banner'),
   main: document.getElementById('main'),
   content: document.getElementById('content'),
@@ -42,6 +53,7 @@ let authRequired = false;
 let connStatus = 'connecting'; // connecting | connected | reconnecting | offline
 let loadError = '';
 let localError = '';
+let localNotice = '';
 let pairError = '';
 let pairBusy = false;
 let actionBusy = false;
@@ -161,6 +173,43 @@ function showBanner(text, kind = 'info', actionLabel = '', onAction = null) {
   els.banner.appendChild(inner);
 }
 
+function modelGate() {
+  if (authRequired || !state || !Object.hasOwn(state, 'modelSettings')) return { blocked: true, reason: '' };
+  if (connStatus === 'offline') return { blocked: true, reason: '已断开' };
+  if (state.approval) return { blocked: true, reason: '审批中' };
+  if (state.busy) return { blocked: true, reason: '回复中' };
+  if (actionBusy) return { blocked: true, reason: '操作中' };
+  return { blocked: false, reason: '' };
+}
+
+function syncTopbar() {
+  if (!state || !Object.hasOwn(state, 'modelSettings')) modelPicker.close();
+  renderTopbar(els, { state, authRequired, connStatus, modelDisabledReason: modelGate().reason });
+  modelPicker.syncGate();
+}
+
+const modelPicker = createModelPicker({
+  dialog: els.modelDialog,
+  body: els.modelBody,
+  footNote: els.modelFootNote,
+  cancelBtn: els.modelCancel,
+  closeBtn: els.modelClose,
+  applyBtn: els.modelApply,
+  getGate: modelGate,
+  onApplied(choice) {
+    localError = '';
+    localNotice = `已应用 ${formatModelSummary(choice)}（下次提问生效）`;
+    updateBanner();
+    void refreshStateNow();
+  },
+  onConflict() {
+    void refreshStateNow();
+  },
+  onAuthError(message) {
+    enterAuthRequired(message);
+  },
+});
+
 function updateBanner() {
   if (authRequired || !state) {
     showBanner('');
@@ -176,6 +225,10 @@ function updateBanner() {
   }
   if (connStatus === 'reconnecting') {
     showBanner('连接中断，正在重连并同步最新状态…', 'warn');
+    return;
+  }
+  if (localNotice) {
+    showBanner(localNotice, 'info', '关闭', () => { localNotice = ''; updateBanner(); });
     return;
   }
   if (state.notice) {
@@ -219,12 +272,13 @@ function updateComposerControls() {
     els.cancelBtn.disabled = actionBusy || offline;
     els.sendBtn.hidden = canCancel && !hasContent;
     els.sendBtn.disabled = actionBusy || busy || offline || !hasContent;
+    if (els.messageInput.value) autoResizeTextarea(els.messageInput);
   }
   updateComposerHeightVar();
 }
 
 function renderAll({ snapBottom = false } = {}) {
-  renderTopbar(els, { state, authRequired, connStatus });
+  syncTopbar();
   updateBanner();
 
   if (authRequired) {
@@ -318,11 +372,13 @@ function stopStream() {
 
 function enterAuthRequired(message = '') {
   stopStream();
+  modelPicker.close();
   state = null;
   activeModule = null;
   authRequired = true;
   pairError = message;
   localError = '';
+  localNotice = '';
   pendingSend = null;
   pendingDecision = null;
   clearAttachment();
@@ -346,7 +402,7 @@ function startStream() {
     onOpen() {
       connStatus = 'connected';
       reconnectDelay = 1000;
-      renderTopbar(els, { state, authRequired, connStatus });
+      syncTopbar();
       updateBanner();
       updateComposerControls();
     },
@@ -359,7 +415,7 @@ function startStream() {
       stopStream();
       if (authRequired) return;
       connStatus = navigator.onLine ? 'reconnecting' : 'offline';
-      renderTopbar(els, { state, authRequired, connStatus });
+      syncTopbar();
       updateBanner();
       updateComposerControls();
       scheduleReconnect();
@@ -382,7 +438,7 @@ async function syncAndReconnect() {
   syncing = true;
   if (state) {
     connStatus = navigator.onLine ? 'reconnecting' : 'offline';
-    renderTopbar(els, { state, authRequired, connStatus });
+    syncTopbar();
     updateBanner();
   } else {
     renderAll();
@@ -440,6 +496,8 @@ async function runAction(payload, { snapBottom = false, trackDecision = false } 
   }
   actionBusy = true;
   localError = '';
+  localNotice = '';
+  syncTopbar();
   updateBanner();
   updateComposerControls();
   try {
@@ -460,6 +518,7 @@ async function runAction(payload, { snapBottom = false, trackDecision = false } 
     return false;
   } finally {
     actionBusy = false;
+    syncTopbar();
     updateComposerControls();
   }
 }
@@ -490,6 +549,8 @@ async function sendCurrentDraft() {
 
   actionBusy = true;
   localError = '';
+  localNotice = '';
+  syncTopbar();
   updateBanner();
   updateComposerControls();
   try {
@@ -529,6 +590,7 @@ async function sendCurrentDraft() {
     }
   } finally {
     actionBusy = false;
+    syncTopbar();
     updateComposerControls();
   }
 }
@@ -564,6 +626,7 @@ function syncViewport() {
 
 // Event wiring
 els.backBtn.addEventListener('click', () => void returnToLobby());
+els.modelBtn.addEventListener('click', () => modelPicker.open());
 els.jumpBottom.addEventListener('click', () => scrollToBottom());
 
 els.main.addEventListener('scroll', () => {
@@ -660,7 +723,7 @@ window.addEventListener('online', () => {
 window.addEventListener('offline', () => {
   stopStream();
   connStatus = 'offline';
-  renderTopbar(els, { state, authRequired, connStatus });
+  syncTopbar();
   updateBanner();
   updateComposerControls();
 });

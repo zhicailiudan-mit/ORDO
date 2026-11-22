@@ -6,6 +6,8 @@ import { resolveOpenTarget } from '../core/open-target.js';
 import { examOpeningDisplay, parseExamArgs } from '../core/exam.js';
 import { liveIncidentNotice, openIncidents } from '../core/incidents.js';
 import { openLobby } from '../core/lobby.js';
+import { createQuoteDraw } from '../core/quote-deck.js';
+import { createWaitingQuotes } from './waiting-quotes.js';
 import { openingDisplay, openingPrompt, readCockpit } from './cockpit-data.js';
 import { createModelPicker } from './model-picker.js';
 
@@ -40,19 +42,29 @@ function takeAlerts(text, incidents) {
 export async function createPresenter(workspace, { connect = openCodexSession, reviewConnect = connect, reviewIdleMs,
   discover = readCodexModels, open = openDestination, initialModule, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
-  let core, pending, mounted, note = '', anchor = '', entries = [], notify = () => {};
+  let core, pending, mounted, note = '', anchor = '', entries = [], listener = () => {};
+  const quotes = createWaitingQuotes(createQuoteDraw(workspace), () => listener());
   let archiveReceipt = false;
   let asked = false, focus = await readFocus(), seenBrief = 0;
   let connected, defaults, preference;
   let seenWorkspace, disposed = false;
   const picker = createModelPicker(async () => {
+    const scope = mounted;
     const result = connected?.models ? await connected.models() :
       await discover(read().modules.find(({ id }) => id === mounted)?.directory ?? workspace);
-    defaults = result.settings;
+    if (scope === mounted && !disposed) { defaults = result.settings; notify(); }
     return result;
   }, () => notify(), (choice) => { preference = choice; });
 
   function read() { return unpack(core.snapshot()); }
+
+  function notify() {
+    if (disposed) return;
+    const view = core.snapshot();
+    const waiting = pending?.phase && !pending.cancelled && (!view.approval || view.revising);
+    quotes.update(view.home ? null : view.mounted?.id, view.quotes, waiting ? pending.at : undefined);
+    listener();
+  }
 
   async function observedConnection(options) {
     const session = await connect(options);
@@ -82,7 +94,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
           }), { ...settings, ...preference, onProgress(event) {
             turn.lastEvent = performance.now();
             if (Object.hasOwn(event, 'activity')) turn.activity = event.activity;
-            if (event.model) turn.modelSettings = { model: event.model };
+            if (event.model && event.model !== turn.modelSettings?.model) turn.modelSettings = { model: event.model };
             notify();
           } });
           turn.phase = 'checking';
@@ -106,6 +118,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
       focus = brief(seenWorkspace.focus);
     }
     if (view.module !== mounted) {
+      picker.invalidate();
       mounted = view.module;
       entries = [];
       note = '';
@@ -222,16 +235,16 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
         quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam && !view.examRequest),
         note: [note, examNotice, view.reviewHint, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
-        archiveReceipt,
+        archiveReceipt, waitingQuote: quotes.current,
         modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,
         entries: [...entries, ...live], busy: view.busy || Boolean(pending),
         waiting: pending?.phase && (!view.approval || view.revising) ? { phase: pending.phase, at: pending.at,
           lastEvent: pending.lastEvent, activity: pending.activity, cancelled: pending.cancelled } : undefined };
     },
-    listen(listener) {
-      notify = listener;
-      return () => { notify = () => {}; };
+    listen(onChange) {
+      listener = onChange;
+      return () => { listener = () => {}; };
     },
     submit,
     async openReference(value) {
@@ -245,6 +258,11 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     },
     sendFirst: (input) => submit(input, { first: true }),
     quickKey: (key) => submit('', { quick: key }),
+    async modelCatalog() {
+      const catalog = await picker.catalog();
+      return { ...catalog, current: preference ?? connected?.settings ?? catalog.current };
+    },
+    setModel: (model, effort, revision) => picker.select(model, effort, revision),
     modelKey: (name) => picker.key(name),
     interrupt() {
       if (!pending?.phase || pending.phase === 'checking' || pending.cancelled) return;
@@ -254,6 +272,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     },
     async shutdown() {
       disposed = true;
+      quotes.stop();
       clearInterval(watcher);
       dispose();
       await core.shutdown();
