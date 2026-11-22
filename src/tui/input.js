@@ -12,10 +12,12 @@ export const mouseOff = '\x1b[?1006l\x1b[?1002l';
 
 // SGR reports can share a read with keyboard input or be split across reads.
 // Strip them before readline so mouse coordinates never reach the editor.
-export function listenToTerminalInput(input, onWheel, onPaste, onPointer) {
+export function listenToTerminalInput(input, onKeypress, onWheel, onPaste, onPointer) {
   const keys = new PassThrough();
   emitKeypressEvents(keys);
-  keys.on('keypress', (...args) => input.emit('keypress', ...args));
+  // The Web pairing prompt may already have attached a readline decoder to stdin.
+  // Consume only our filtered stream so each key reaches the editor exactly once.
+  keys.on('keypress', onKeypress);
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let pasted;

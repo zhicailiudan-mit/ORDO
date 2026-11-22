@@ -269,7 +269,6 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   }
 
   const stopListening = lobby.listen(redraw);
-  input.on('keypress', keypress);
   input.once('end', wait.resolve);
   output.on('resize', redraw);
   process.once('SIGINT', wait.resolve);
@@ -277,7 +276,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   let stopInput;
   try {
     input.setRawMode(true);
-    stopInput = listenToTerminalInput(input, (direction) => scrollBy(direction * 3), pasteText, mouse);
+    stopInput = listenToTerminalInput(input, keypress, (direction) => scrollBy(direction * 3), pasteText, mouse);
     input.resume();
     output.write('\x1b[?1049h\x1b[?2004h' + mouseOn);
     paint();
@@ -293,7 +292,6 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     process.off('SIGINT', wait.resolve);
     process.off('SIGTERM', wait.resolve);
     output.off('resize', redraw);
-    input.off('keypress', keypress);
     input.off('end', wait.resolve);
     try {
       output.write(mouseOff + '\x1b[?2004l\x1b[?1049l\x1b[?25h');

@@ -559,7 +559,7 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
     assert.match(plain(wire), /os  ·  操作系统[\s\S]*┃ \/brief 这个字符串是什么意思/);
     assert.doesNotMatch(plain(wire), /MODULES|lobby/);
   } finally {
-    input.emit('keypress', '', { name: 'c', ctrl: true });
+    input.write('\x03');
     await terminal;
   }
 }));

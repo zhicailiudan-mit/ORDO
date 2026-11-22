@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { PassThrough, Writable } from 'node:stream';
+import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -217,6 +218,26 @@ test('Windows 覆写失败时回滚已写入的记忆和 Skill', { skip: process
   }
 }, 'ordo-m3-'));
 
+test('从手机配对页进入终端后，每个键只处理一次', async () => {
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+  const output = Object.assign(new Writable({ write(_chunk, _encoding, done) { done(); } }),
+    { isTTY: true, columns: 80, rows: 24 });
+  const pairing = createInterface({ input, output });
+  const enter = pairing.question('');
+  input.write('\r');
+  await enter;
+  pairing.close();
+
+  const calls = [];
+  const terminal = driveTerminal({ snapshot: () => ({ module: 'os', entries: [] }),
+    listen: () => () => {}, async submit(command) { calls.push(command); }, async shutdown() {},
+  }, { input, output });
+  try {
+    for (const key of '/evolve retry\r') input.write(key);
+    assert.deepEqual(calls, ['/evolve retry']);
+  } finally { input.end(); await terminal; }
+});
+
 test('终端显示审批后才接收单键，粘贴的 y 不保存', async () => {
   const input = Object.assign(new PassThrough(), { setRawMode() {} });
   const output = Object.assign(new PassThrough(), { columns: 80, rows: 24 });
@@ -234,14 +255,14 @@ test('终端显示审批后才接收单键，粘贴的 y 不保存', async () =>
     async shutdown() {},
   };
   const task = driveTerminal(lobby, { input, output });
-  input.emit('keypress', 'y', { name: 'y' });
+  input.write('y');
   view = { ...view, busy: false, approval: true };
   listener();
-  input.emit('keypress', 'y', { name: 'y' });
+  input.write('y');
   await new Promise(setImmediate);
   input.write('\x1b[200~y\x1b[201~');
   assert.deepEqual(calls, []);
-  input.emit('keypress', 'n', { name: 'n' });
+  input.write('n');
   await task;
   assert.deepEqual(calls, ['n']);
 });
