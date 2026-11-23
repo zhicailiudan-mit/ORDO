@@ -40,9 +40,11 @@ export async function withCodexCommand(args, invoke) {
   }
 }
 
-export function runCodex({ directory, prompt }, launch = spawn) {
+export function runCodex({ directory, prompt, foreground }, launch = spawn) {
   return withCodexCommand([
     '--sandbox', codexSandbox, '--ask-for-approval', 'never',
+    ...(foreground ? ['--model', foreground.model] : []),
+    ...(foreground?.effort ? ['-c', 'model_reasoning_effort=' + JSON.stringify(foreground.effort)] : []),
     '--disable', 'hooks', '--disable', 'apps', '--no-daemon', '--no-alt-screen', '--', prompt,
   ], (executable, args) => runChild(launch, executable, args, directory));
 }

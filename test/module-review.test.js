@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
@@ -20,6 +20,7 @@ const empty = () => ({ state: null, memories: [], proposal: null, observations: 
 
 test('普通终端入口：直接关窗接续，授权空闲复盘，审批、真实方法加载和回看', () => withWorkspace(async (workspace) => {
   const directory = join(workspace, 'modules/os'), skill = 'skills/trace.md';
+  await appendFile(join(directory,'module.yaml'),'foreground: {model: lecturer, effort: high}\n');
   const file = (path) => readFile(join(directory, path), 'utf8');
   const original = await file(skill), before = await file('memory.md');
   const first = '以后都保留对象名，这次不要只列步骤。';
@@ -40,9 +41,10 @@ test('普通终端入口：直接关窗接续，授权空闲复盘，审批、�
       }, async refreshContext() {}, async close() {},
     }),
     reviewConnect: async ({ readOnly }) => ({
-      async send(prompt) {
+      async send(prompt, _, settings) {
         reviews++;
         assert.equal(readOnly, true);
+        assert.equal(settings.model, undefined); assert.equal(settings.effort, undefined);
         const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)), t = input.turns[0];
         const quote = { role: 'user', turn: t.id, quote: t.user };
         return JSON.stringify(!input.observe.length ? { ...empty(),

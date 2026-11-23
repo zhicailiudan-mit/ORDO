@@ -10,7 +10,7 @@ export async function startOs(workspace = defaultWorkspace, firstMessage = '请�
   const module = modules.find(({ id }) => id === 'os');
   if (!module) throw new Error('找不到 os 模块，请检查 workspace/modules/os/module.yaml。');
   const context = await assembleContext(workspace, module, { hygieneSignals: false });
-  return runCodex({ directory: module.directory, prompt: `${context}\n\n[用户开场]\n${firstMessage}` });
+  return runCodex({ directory: module.directory, foreground: module.foreground, prompt: `${context}\n\n[用户开场]\n${firstMessage}` });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

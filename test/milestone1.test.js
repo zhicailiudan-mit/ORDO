@@ -52,15 +52,18 @@ test('坏模块给出文件定位，不悄悄漏掉进度', () => withWorkspace(
   await assert.rejects(scanModules(workspace), /ENOENT.*state\.md/);
   await writeFile(join(directory, 'module.yaml'), 'name: [', 'utf8');
   await assert.rejects(scanModules(workspace), /module\.yaml.*YAML 解析失败/);
+  await writeFile(join(directory, 'module.yaml'), 'name: 模块\nforeground: {effort: high}\n');
+  await assert.rejects(scanModules(workspace), /module\.yaml.*foreground/);
 }));
 
 test('启动 Codex 继承 stdio，以 Full Access 传递原样 prompt 和模块目录', async () => {
   const prompt = '状态："汉字"\nC:\\资料\\foo & bar';
   const directory = join('目录 含空格', 'os');
-  const exit = await runCodex({ directory, prompt }, (bin, args, options) => {
+  const launch = foreground => runCodex({ directory, prompt, foreground }, (bin, args, options) => {
     assert.equal(bin, process.env.CODEX_BIN || (process.platform === 'win32' ? 'codex.exe' : 'codex'));
     assert.deepEqual(args, [
       '--sandbox', 'danger-full-access', '--ask-for-approval', 'never',
+      ...(foreground ? ['--model', 'gpt-6.1-terra', '-c', 'model_reasoning_effort="high"'] : []),
       '--disable', 'hooks', '--disable', 'apps', '--no-daemon', '--no-alt-screen', '--', prompt,
     ]);
     assert.deepEqual(options, { cwd: directory, stdio: 'inherit', shell: false });
@@ -68,7 +71,8 @@ test('启动 Codex 继承 stdio，以 Full Access 传递原样 prompt 和模块�
     queueMicrotask(() => child.emit('close', 7, null));
     return child;
   });
-  assert.equal(exit, 7);
+  assert.equal(await launch(), 7);
+  assert.equal(await launch({model:'gpt-6.1-terra',effort:'high'}), 7);
 });
 
 function installTestEnv(t, values) {

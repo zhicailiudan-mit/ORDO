@@ -98,7 +98,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   async function readMount(target) {
     const next = await loadModuleContext(workspace, target, { managed: true });
     const visible = {
-      id: target.id, name: target.name, status: next.status,
+      id: target.id, name: target.name, status: next.status, foreground: target.foreground,
       state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
     };
     return { ...next, visible: { ...visible, ...await describeModule?.(target, visible) } };
@@ -122,7 +122,8 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     quotes = nextQuotes;
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
-    dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, connect });
+    dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, connect,
+      foreground: () => module.foreground });
     review.schedule();
     body = moduleWelcome(module, next);
     onChange();

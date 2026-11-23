@@ -11,7 +11,7 @@ function attachmentPrompt(text, attachments) {
     '\n\n' + text;
 }
 
-export function createDialogue({ workspace, directory, context, connect }) {
+export function createDialogue({ workspace, directory, context, connect, foreground }) {
   const transcript = [];
   const signaled = new Set();
   const journal = createJournal(directory);
@@ -43,7 +43,14 @@ export function createDialogue({ workspace, directory, context, connect }) {
       await opened.close();
       return undefined;
     }
-    session = opened;
+    session = {
+      close: () => opened.close(),
+      refreshContext: value => opened.refreshContext(value),
+      send(text, delta, options) {
+        const defaults = foreground?.();
+        return opened.send(text, delta, defaults ? { ...defaults, ...options } : options);
+      },
+    };
     sentContext = context;
     return session;
   }

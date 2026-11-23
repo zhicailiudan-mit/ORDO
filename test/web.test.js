@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
@@ -130,6 +130,35 @@ test('手机和桌面共用一个执行者：历史、配对、贴图、流式�
     for(let i=0;i<100 && p.snapshot().busy;i++) await delay(20);
     assert.equal((await state()).approval,null);
   } finally { release.resolve(); await p.shutdown(); await w.close(); }
+}));
+
+test('模块首选讲解员同时用于手机与桌面；未配置模块沿用默认，手选及重启交接优先',()=>withWorkspace(async workspace=>{
+  const lecturer={model:'gpt-6.1-terra',effort:'high'}, manual={model:'alternate',effort:'low'};
+  await appendFile(join(workspace,'modules/os/module.yaml'),'foreground: {model: gpt-6.1-terra, effort: high}\n');
+  const defaults={model:'factory',effort:'medium'}, sent=[];
+  const models=[lecturer,manual].map(({model,effort})=>({model,supportedReasoningEfforts:[{reasoningEffort:effort}]}));
+  const options={initialModule:'os',refreshEvery:0,discover:async()=>({models,settings:defaults}),
+    connect:async()=>({settings:defaults,async close(){},async send(_,delta,{model,effort}) {
+      sent.push({model,effort}); delta('答复'); return '答复';
+    }})};
+  const p=await createPresenter(workspace,options), phone=bridge(p);
+  let restored;
+  try {
+    assert.deepEqual(phone.snapshot().modelSettings,lecturer);
+    assert.deepEqual((await phone.models()).current,lecturer);
+    await phone.act({action:'send',module:'os',text:'讲解'});
+    assert.deepEqual(sent.at(-1),lecturer);
+    assert.equal(p.selectedModel(),undefined); // a module default is not a host-wide choice
+    await p.submit('/use ops'); await p.submit('排障');
+    assert.deepEqual(sent.at(-1),{model:undefined,effort:undefined});
+    await p.submit('/use os');
+    const {revision}=await phone.models();
+    await phone.act({action:'setModel',revision,...manual});
+    assert.deepEqual(p.snapshot().modelSettings,manual);
+    await p.submit('继续'); assert.deepEqual(sent.at(-1),manual);
+    restored=await createPresenter(workspace,{...options,initialPreference:p.selectedModel()});
+    await restored.submit('恢复'); assert.deepEqual(sent.at(-1),manual);
+  } finally { await restored?.shutdown(); phone.dispose(); await p.shutdown(); }
 }));
 
 test('手机选择模型、推理强度，与桌面共享选择和同一活跃对话',()=>withWorkspace(async workspace=>{

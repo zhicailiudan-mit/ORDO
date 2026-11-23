@@ -57,6 +57,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
   }, () => notify(), (choice) => { preference = choice; });
 
   function read() { return unpack(core.snapshot()); }
+  const preferred = view => preference ?? view.mounted?.foreground;
 
   function notify() {
     if (disposed) return;
@@ -82,7 +83,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
         if (turn.cancelled) throw Object.assign(new Error('已中止本轮。'), { code: turnInterrupted });
         turn.phase = 'reasoning';
         turn.lastEvent = performance.now();
-        turn.modelSettings = preference ?? session.settings;
+        turn.modelSettings = preferred(core.snapshot()) ?? session.settings;
         notify();
         try {
           const answer = await session.send(text, delta && ((chunk) => {
@@ -119,6 +120,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     }
     if (view.module !== mounted) {
       picker.invalidate();
+      defaults = undefined;
       mounted = view.module;
       entries = [];
       note = '';
@@ -191,7 +193,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     }
     if (quick !== undefined && (asked || !view.mounted || view.approval || view.examRequest)) return;
     if (!input.trim() && quick === undefined) return;
-    if (!first && !folded && !view.approval && input.trim() === '/model') return picker.open(preference ?? connected?.settings);
+    if (!first && !folded && !view.approval && input.trim() === '/model') return picker.open(preferred(view) ?? connected?.settings);
     if (quick === '2') input = '/open note';
     const opening = quick === 'enter' || quick === '1';
     const trimmed = input.trim();
@@ -236,7 +238,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
         quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam && !view.examRequest),
         note: [note, examNotice, view.reviewHint, view.editWarning].filter((v, i, arr) => v && arr.indexOf(v) === i).join('\n'),
         archiveReceipt, waitingQuote: quotes.current,
-        modelSettings: pending?.modelSettings ?? preference ?? connected?.settings ?? defaults,
+        modelSettings: pending?.modelSettings ?? preferred(view) ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,
         entries: [...entries, ...live], busy: view.busy || Boolean(pending),
         waiting: pending?.phase && (!view.approval || view.revising) ? { phase: pending.phase, at: pending.at,
@@ -260,7 +262,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     quickKey: (key) => submit('', { quick: key }),
     async modelCatalog() {
       const catalog = await picker.catalog();
-      return { ...catalog, current: preference ?? connected?.settings ?? catalog.current };
+      return { ...catalog, current: preferred(core.snapshot()) ?? connected?.settings ?? catalog.current };
     },
     setModel: (model, effort, revision) => picker.select(model, effort, revision),
     modelKey: (name) => picker.key(name),

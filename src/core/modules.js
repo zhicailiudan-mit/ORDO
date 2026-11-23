@@ -25,7 +25,7 @@ function readManifest(source, path) {
     throw new Error(`${path}：YAML 解析失败：${error.message}`);
   }
   const nonempty = (value) => typeof value === 'string' && value.trim() !== '';
-  const { name, aliases = [], resources = {} } = manifest ?? {};
+  const { name, aliases = [], resources = {}, foreground } = manifest ?? {};
   if (!nonempty(name) || !Array.isArray(aliases) || !aliases.every(nonempty)) {
     throw new Error(`${path}：name 须为非空字符串，aliases 须为字符串列表。`);
   }
@@ -33,7 +33,13 @@ function readManifest(source, path) {
       !Object.entries(resources).every(([key, value]) => nonempty(key) && nonempty(value))) {
     throw new Error(`${path}：resources 须为名称到路径的映射。`);
   }
-  return { name, aliases, resources };
+  if (foreground !== undefined && (!foreground || typeof foreground !== 'object' ||
+      !nonempty(foreground.model) || /\s/u.test(foreground.model) ||
+      (foreground.effort !== undefined && (!nonempty(foreground.effort) || /\s/u.test(foreground.effort))) ||
+      Object.keys(foreground).some(key => !['model', 'effort'].includes(key)))) {
+    throw new Error(`${path}：foreground 仅接受模型标识 model 与可选强度 effort，标识不能含空白。`);
+  }
+  return { name, aliases, resources, ...(foreground && { foreground }) };
 }
 
 export async function scanModules(workspace) {
