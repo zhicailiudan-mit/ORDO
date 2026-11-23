@@ -54,7 +54,7 @@ export function bridge(presenter) {
       entries: [...history,...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
       modelSettings:selection(v.modelSettings),provider:v.mounted?.foreground?.provider ?? 'codex',
       waitingQuote:v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
-      notice: [historyError, !receipt && v.notice, note, !entries.length && !v.home && v.cockpit?.checkpoint].filter(Boolean)
+      notice: [historyError, !receipt && v.notice, note, !entries.length && !v.home && !note && !v.notice && v.cockpit?.checkpoint].filter(Boolean)
         .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel: Boolean(v.waiting && v.waiting.phase !== 'checking' && !v.waiting.cancelled) };
   }
   async function models() {

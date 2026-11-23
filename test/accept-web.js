@@ -86,5 +86,5 @@ if (!globalThis.taskSpace) {
   },'ordo-mobile-ui-');
   await verifyEvolutionWeb(page,{activate,shows});
   await task.finish({keep:[]});
-  console.log('手机续读、换模型、重连中止、进化档案确认及同会话收尾均通过。');
+  console.log('手机续读、换模型、重连中止、个人近况、按话题查档、确认写入及同会话收尾均通过。');
 }

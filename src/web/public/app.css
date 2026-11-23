@@ -319,9 +319,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 /* Status / error banner */
 .banner {
   flex: 0 0 auto;
+  max-height: min(40%, 20rem);
+  overflow-y: auto;
   border-bottom: 1px solid var(--rule);
   background: var(--surface);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--silver);
 }
 
@@ -333,6 +335,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.banner-inner > span {
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .banner.is-error {

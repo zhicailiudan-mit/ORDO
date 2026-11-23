@@ -385,11 +385,12 @@ export class ConversationRenderer {
     const quoteAttr = quoteText && typeof rawQuote.attribution === 'string' ? rawQuote.attribution.trim() : '';
     const waiting = Boolean(state.busy && !draftReply && !approvalText);
 
-    const nextDraftKey = `${pendingUser}\0${draftReply}\0${entries.length === 0 && !approvalText && !waiting && !quoteText}`;
+    const showEmpty = !entries.length && !pendingUser && !draftReply && !approvalText && !waiting && !quoteText && !state.notice;
+    const nextDraftKey = `${pendingUser}\0${draftReply}\0${showEmpty}`;
     if (nextDraftKey !== this.draftKey) {
       this.draftKey = nextDraftKey;
       this.draftSlot.textContent = '';
-      if (!entries.length && !pendingUser && !draftReply && !approvalText && !waiting && !quoteText) {
+      if (showEmpty) {
         const empty = document.createElement('div');
         empty.className = 'empty-state';
         empty.textContent = '已挂载模块。直接输入问题或从相册附加图片开始对话。';
