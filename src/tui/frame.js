@@ -147,7 +147,7 @@ function chat(view, width, offset, dual, onBrief, compact) {
       const elapsed = Number.isFinite(entry.elapsed) ? gap + elapsedTime(entry.elapsed) : '';
       const model = modelName(entry.modelSettings);
       const meta = compact ? elapsed + (model ? gap + model : '') : (model ? gap + model : '') + elapsed;
-      lines.push('', clip(ink('Codex', p.graphite, weight) + ink(meta, p.dim), width),
+      lines.push('', clip(ink(view.mounted?.foreground?.provider === 'agy' ? 'agy' : 'Codex', p.graphite, weight) + ink(meta, p.dim), width),
         ...agentLines(entry.text, width, offset, entry, compact));
     } else if (entry.type === 'user') {
       lines.push('', ...userLines(entry.text, width, offset, entry, compact));

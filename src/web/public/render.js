@@ -278,7 +278,7 @@ function buildUserEntry(text, pending = false) {
   return el;
 }
 
-function buildAssistantEntry(text, streaming = false) {
+function buildAssistantEntry(text, streaming = false, provider = 'codex') {
   const wrap = document.createElement('article');
   wrap.className = 'entry-assistant';
   const meta = document.createElement('div');
@@ -287,9 +287,9 @@ function buildAssistantEntry(text, streaming = false) {
     const dot = document.createElement('span');
     dot.className = 'pulse-dot';
     dot.textContent = '▪';
-    meta.append(dot, document.createTextNode('CODEX · 生成中'));
+    meta.append(dot, document.createTextNode((provider === 'agy' ? 'AGY' : 'CODEX') + ' · 生成中'));
   } else {
-    meta.textContent = 'CODEX';
+    meta.textContent = provider === 'agy' ? 'AGY' : 'CODEX';
   }
   const body = document.createElement('div');
   body.className = 'md-body';
@@ -306,9 +306,9 @@ function buildNoticeEntry(text) {
   return el;
 }
 
-function buildEntryNode(entry) {
+function buildEntryNode(entry, provider) {
   if (entry.role === 'user') return buildUserEntry(entry.text);
-  if (entry.role === 'assistant') return buildAssistantEntry(entry.text, false);
+  if (entry.role === 'assistant') return buildAssistantEntry(entry.text, false, provider);
   return buildNoticeEntry(entry.text);
 }
 
@@ -369,7 +369,7 @@ export class ConversationRenderer {
     }
     for (let i = common; i < entries.length; i++) {
       const item = entries[i];
-      const node = buildEntryNode(item);
+      const node = buildEntryNode(item, state.provider);
       this.streamEl.appendChild(node);
       this.committed.push({ key: `${item.role}\0${item.text}`, node });
     }
@@ -396,7 +396,7 @@ export class ConversationRenderer {
         this.draftSlot.appendChild(empty);
       }
       if (pendingUser) this.draftSlot.appendChild(buildUserEntry(pendingUser, true));
-      if (draftReply) this.draftSlot.appendChild(buildAssistantEntry(draftReply, true));
+      if (draftReply) this.draftSlot.appendChild(buildAssistantEntry(draftReply, true, state.provider));
     }
 
     const nextWaitKey = `${waiting}\0${Boolean(state.busy)}\0${Boolean(draftReply)}\0${quoteText}\0${quoteAttr}\0${approvalText}`;

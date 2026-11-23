@@ -8,6 +8,14 @@ import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { createJournal } from '../src/core/session-log.js';
 import { bridge } from '../src/web/bridge.js';
+import { readEvolution, commitEvolution } from '../src/core/evolution-store.js';
+
+async function pendingSkill(dir) {
+  const book=await readEvolution(dir);
+  await commitEvolution(dir,book,{...book,pending:{id:'pending-new', file:'skills/follow.md',before:null,after:'方法', insert:'方法',remove:'',
+    reason:'需要独立方法',expected:'下次按方法操作',evidence:[{role:'user',quote:'可否新增',turn:'fixture'}]}});
+}
+
 
 test('手机只结束所见的那次挂载：真实断点、纯导航及失败均沿用 Core',()=>withWorkspace(async workspace=>{
   let calls=0;
@@ -24,11 +32,13 @@ test('手机只结束所见的那次挂载：真实断点、纯导航及失败�
     await p.submit('/use ops'); assert.throws(()=>phone.act(close),status(409));
     await p.submit('/use os'); assert.throws(()=>phone.act(close),status(409));
     assert.throws(()=>phone.act({...first,action:'send',text:'旧页面里的问题'}),status(409));
+    await pendingSkill(dir); await p.submit('/evolve'); const approval=phone.snapshot().approval;
+    assert.ok(approval.dismissible);
+    await phone.act({...target(),action:'close'});
+    assert.equal(phone.snapshot().module,null);assert.ok((await readEvolution(dir)).pending);
+    await phone.act({action:'use',module:'os'});await p.submit('/evolve');
     const current=target();
-    await p.submit('/evolve on'); const approval=phone.snapshot().approval;
-    assert.throws(()=>phone.act({...current,action:'close'}),status(409));
-    assert.deepEqual(phone.snapshot().approval,approval);
-    await phone.act({action:'reject',approvalKey:approval.key});
+    await phone.act({action:'reject',approvalKey:phone.snapshot().approval.key});
     const mounting=p.submit('/brief');
     assert.throws(()=>phone.act({...current,action:'close'}),status(409));
     await mounting;
@@ -123,9 +133,9 @@ test('手机和桌面共用一个执行者：历史、配对、贴图、流式�
     assert.equal(s.entries.at(-1).text,'回复前半…，以及后半');
     assert.equal(p.snapshot().entries.at(-1).text,s.entries.at(-1).text);
     assert.equal(calls,1);
-    await w.desktop.submit('/evolve on');
+    await pendingSkill(join(workspace,'modules/os')); await w.desktop.submit('/evolve');
     const preview=(await state()).approval;
-    assert.match(preview.text,/费用/u);
+    assert.match(preview.text,/skills\/follow/u);
     assert.equal((await post('/api/action',{id:'wrong-approval',action:'approve',approvalKey:'old'})).status,409);
     assert.equal((await post('/api/action',{id:'decline',action:'reject',approvalKey:preview.key})).status,202);
     for(let i=0;i<100 && p.snapshot().busy;i++) await delay(20);

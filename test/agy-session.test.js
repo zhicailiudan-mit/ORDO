@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { appendFile,mkdir,readFile,writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { withWorkspace } from './workspace-fixture.js';
+import { openAgySession } from '../src/adapters/agy-session.js';
+import { createJournal } from '../src/core/session-log.js';
+import { createPresenter } from '../src/tui/presenter.js';
+import { bridge } from '../src/web/bridge.js';
+
+const fixed={provider:'agy',model:'gemini-4-hydrogen-high',effort:'high'};
+const nil=JSON.stringify({state:null,memories:[],proposal:null,observations:[]});
+const schema={type:'object',properties:{ok:{type:'string'}},required:['ok'],additionalProperties:false};
+async function mcp(server,method,params) {
+  const env={...process.env,...Object.fromEntries(server.env.map(x=>[x.name,x.value]))};
+  const child=spawn(server.command,server.args,{env,windowsHide:true,stdio:['pipe','pipe','ignore']});let data='';
+  child.stdout.setEncoding('utf8').on('data',d=>data+=d);
+  const done=new Promise((ok,fail)=>{child.once('error',fail);child.once('close',ok);});
+  child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method,params})+'\n');
+  assert.equal(await done,0);return JSON.parse(data).result;
+}
+function endpoint(serve,{unlisted=false}={}) {
+  const requests=[];let server,closed=false,model='old',effort='low',sid='original';
+  const opts=()=>[{id:'model',currentValue:model,options:[{value:'gemini-4-hydrogen'}]},
+    {id:'thought_level',currentValue:effort,options:[{value:'high'}]}];
+  return {requests,get closed(){return closed;},make:async(event,permission)=>({
+    cwd:'isolated',async request(method,p){
+      requests.push([method,p]);
+      if(method==='initialize')return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server'},agentCapabilities:{sessionCapabilities:{close:{}}}};
+      if(method==='session/new'){assert.equal(p.cwd,'isolated');server=p.mcpServers[0];return {sessionId:sid,configOptions:opts(),models:{availableModels:unlisted?[]:[{modelId:fixed.model}]}};}
+      assert.equal(p.sessionId,sid);
+      if(method==='session/set_config_option'){if(p.configId==='model')model=p.value;else effort=p.value;return {configOptions:opts()};}
+      if(method==='session/close')return {};
+      if(method!=='session/prompt')throw Error('unexpected '+method);
+      assert.equal(model,'gemini-4-hydrogen');assert.equal(effort,'high');
+      const send=(text,kind='agent_message_chunk',sessionId=sid)=>event({sessionId,update:{sessionUpdate:kind,content:{type:'text',text}}});
+      const allow=(name,title=name)=>permission({sessionId:sid,toolCall:{name,title},options:[{kind:'allow_once',optionId:'once'}]});
+      return serve({p,server,send,allow});
+    },
+    notify(method){requests.push([method]);},close(){closed=true;},
+  })};
+}
+test('agy 使用真实模块 thread 结构和 stdio 工具，不串思考/其他 session；收尾结构不公开且失败不重试',async()=>{
+  let n=0;const notes=[],runs=[];
+  const fake=endpoint(async({p,server,send,allow})=>{
+    n++;const text=p.prompt.map(x=>x.text).join('\n');
+    if(n===1){
+      assert.ok(text.includes('我的模块摘要'));assert.deepEqual(allow('run_command','mcp_ordo_ordo_load_skill'),{outcome:'cancelled'});
+      assert.deepEqual(allow('mcp_ordo_ordo_load_skill'),{outcome:'selected',optionId:'once'});
+      assert.deepEqual((await mcp(server,'tools/list',{})).tools.map(t=>t.name),['ordo_load_skill','ordo_note']);
+      assert.ok((await mcp(server,'tools/call',{name:'ordo_load_skill',arguments:{id:'talk'}})).content[0].text.includes('批准的方法'));
+      assert.equal((await mcp(server,'tools/call',{name:'read_file',arguments:{path:'x'}})).isError,true);
+      await mcp(server,'tools/call',{name:'ordo_note',arguments:{kind:'profile',topic:'心情',text:'本人原句'}});
+      send('非本会话','agent_message_chunk','other');send('不可见','agent_thought_chunk');send('先说');send('眼前。');
+    }else if(n===2){assert.ok(text.includes('更新后的模块约定'));assert.ok(!text.includes('我的模块摘要'));send('{"ok":"已整理"}');}
+    else send('{"wrong":true}');
+    return {stopReason:'end_turn'};
+  });
+  const s=await openAgySession({foreground:fixed,context:'我的模块摘要',loadSkill:async id=>{assert.equal(id,'talk');return '批准的方法';},
+    recordNote:x=>notes.push(x),onModelRun:r=>runs.push(r)},fake.make);
+  try{
+    let live='';assert.equal(await s.send('问题',c=>live+=c),'先说眼前。');assert.equal(live,'先说眼前。');
+    assert.deepEqual(notes,[{kind:'profile',topic:'心情',text:'本人原句'}]);assert.deepEqual(runs[0],{requestedModel:fixed.model,requestedEffort:'high'});
+    s.refreshContext('更新后的模块约定');assert.equal(await s.send('收尾',()=>assert.fail(),{outputSchema:schema}),'{"ok":"已整理"}');
+    await assert.rejects(s.send('验证',undefined,{outputSchema:schema}),/有效的结构化/);assert.equal(n,3);
+  }finally{await s.close();}
+  assert.equal(fake.requests.filter(x=>x[0]==='session/new').length,1);assert.ok(fake.closed);
+});
+test('agy 缺模型时停止；中止不创建替补会话或重发',async()=>{
+  const bad=endpoint(()=>assert.fail(),{unlisted:true});
+  await assert.rejects(openAgySession({foreground:fixed,context:''},bad.make),/未提供/);assert.ok(bad.closed);
+  const ready=Promise.withResolvers(),answer=Promise.withResolvers(),fake=endpoint(()=>{ready.resolve();return answer.promise;});
+  const s=await openAgySession({foreground:fixed,context:''},fake.make);
+  try{const p=s.send('一轮');await ready.promise;s.interrupt();answer.resolve({stopReason:'cancelled'});
+    await assert.rejects(p,e=>e.code==='ORDO_TURN_INTERRUPTED');assert.equal(fake.requests.filter(([k])=>k==='session/prompt').length,1);
+  }finally{await s.close();}
+});
+test('手机/TUI 实际送到私域 ACP 的只有模块资料，Codex 选择、旧聊天与全局库存均不外发',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os'),token='不准发送的旧课表', ledger='只保存在电脑的档案标记',profile=join(w,'private.md');
+  await writeFile(profile,ledger);
+  await appendFile(join(dir,'module.yaml'),'foreground: {provider: agy, model: gemini-4-hydrogen-high, effort: high}\nprofile: '+JSON.stringify(profile)+'\n');
+  const journal=createJournal(dir);await journal.finish(await journal.begin({text:token}),{text:'不应回放旧话。'});
+  await writeFile(join(dir,'goal.md'),'# 情绪交流\n<!-- ORDO:GOAL_DIGEST_START -->\n做一个可靠的同伴。\n<!-- ORDO:GOAL_DIGEST_END -->');
+  await mkdir(join(w,'global/skills'));await writeFile(join(w,'global/skills/engineering.md'), '绝不分享的全局 skill');
+  const fake=endpoint(async({p,send,server})=>{
+    const raw=p.prompt.map(x=>x.text??'').join('\n');for(const no of [ledger,token,'global/operator',profile,'Kernel Labs','测试焦点','绝不分享的全局 skill','测试规则','全局工程卫生'])assert.ok(!raw.includes(no),'发出了无关范围 '+no);
+    if(raw.includes('"outputSchema"')||p.prompt.some(x=>x.text?.includes('本轮仅返回一个符合此 schema 的 JSON'))){send(nil);}
+    else {assert.ok(raw.includes('做一个可靠的同伴'));assert.ok((await mcp(server,'tools/call',{name:'ordo_load_skill',arguments:{id:'engineering'}})).isError);
+      send('先听你说。');}return {stopReason:'end_turn'};
+  });
+  const manual={model:'codex-handpicked',effort:'low'};
+  const presenter=await createPresenter(w,{initialModule:'os',initialPreference:manual,refreshEvery:0,
+    connect:async o=>{assert.equal(o.foreground.provider,'agy');return openAgySession(o,fake.make);},discover:()=>assert.fail('偷用了 Codex 目录')});
+  const phone=bridge(presenter);
+  try{
+    assert.equal(phone.snapshot().provider,'agy');assert.ok(!phone.snapshot().modules.some(m=>m.status.includes('ORDO_M1')));
+    const c=await phone.models();assert.equal(c.models.length,1);assert.equal(c.current.model,fixed.model);
+    await phone.act({action:'setModel',model:fixed.model,effort:'high',revision:c.revision});
+    await presenter.submit('我想聊聊');assert.ok(presenter.snapshot().entries.some(e=>e.type==='agent'&&e.text==='先听你说。'));
+    await presenter.submit('/close');assert.ok(presenter.snapshot().notice.includes('1 轮'));assert.equal(fake.requests.filter(x=>x[0]==='session/new').length,1);
+    await presenter.submit('/use ops');assert.deepEqual(presenter.snapshot().modelSettings,manual);
+  }finally{phone.dispose();await presenter.shutdown();}
+}));

@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openCodexSession, readCodexModels, turnInterrupted } from '../adapters/codex-session.js';
+import { openModuleSession } from '../adapters/module-session.js';
+import { agyCatalog } from '../adapters/agy-session.js';
+import { readCodexModels, turnInterrupted } from '../adapters/codex-session.js';
 import { openDestination } from '../adapters/open-reference.js';
 import { resolveOpenTarget } from '../core/open-target.js';
 import { examOpeningDisplay, parseExamArgs } from '../core/exam.js';
@@ -11,7 +13,8 @@ import { createWaitingQuotes } from './waiting-quotes.js';
 import { openingDisplay, openingPrompt, readCockpit } from './cockpit-data.js';
 import { createModelPicker } from './model-picker.js';
 
-const agentStart = '\n\nCodex: ';
+const label = view => view.mounted?.foreground?.provider === 'agy' ? 'agy' : 'Codex';
+const agentStart = view => '\n\n' + label(view) + ': ';
 const brief = (source) => source.replace(/^\uFEFF/u, '').replace(/<!--[\s\S]*?-->/gu, '').split(/\r?\n/)
   .map((line) => line.trim()).filter((line) => line && !/^(?:#{1,6}(?:\s|$)|[-*_]{3,}$)/u.test(line))
   .map((line) => line.replace(/^(?:[-*+]\s+|\d+[.)]\s+)/u, '').trim()).filter(Boolean).slice(0, 3);
@@ -21,7 +24,7 @@ function unpack(view) {
     .exec(view.header) ?? [];
   return { ...view, module, mode, count: Number(count ?? 0),
     text: view.approval ? view.body :
-      [view.conversation, view.reply && 'Codex: ' + view.reply, view.notice].filter(Boolean).join('\n\n') };
+      [view.conversation, view.reply && label(view) + ': ' + view.reply, view.notice].filter(Boolean).join('\n\n') };
 }
 
 function takeAlerts(text, incidents) {
@@ -39,7 +42,7 @@ function takeAlerts(text, incidents) {
   return [text, alerts];
 }
 
-export async function createPresenter(workspace, { connect = openCodexSession, reviewConnect = connect, reviewIdleMs,
+export async function createPresenter(workspace, { connect = openModuleSession,
   discover = readCodexModels, open = openDestination, initialModule, initialPreference, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
   let core, pending, mounted, note = '', anchor = '', entries = [], listener = () => {};
@@ -50,14 +53,15 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
   let seenWorkspace, disposed = false;
   const picker = createModelPicker(async () => {
     const scope = mounted;
-    const result = connected?.models ? await connected.models() :
+    const preset = core.snapshot().mounted?.foreground;
+    const result = preset?.provider === 'agy' ? agyCatalog(preset) : connected?.models ? await connected.models() :
       await discover(read().modules.find(({ id }) => id === mounted)?.directory ?? workspace);
     if (scope === mounted && !disposed) { defaults = result.settings; notify(); }
     return result;
-  }, () => notify(), (choice) => { preference = choice; });
+  }, () => notify(), (choice) => { if (core.snapshot().mounted?.foreground?.provider !== 'agy') preference = choice; });
 
   function read() { return unpack(core.snapshot()); }
-  const preferred = view => preference ?? view.mounted?.foreground;
+  const preferred = view => view.mounted?.foreground?.provider === 'agy' ? view.mounted.foreground : preference ?? view.mounted?.foreground;
 
   function notify() {
     if (disposed) return;
@@ -70,6 +74,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
   async function observedConnection(options) {
     const session = await connect(options);
     connected = session;
+    const pinned = options.foreground?.provider === 'agy';
     defaults = session.settings ?? defaults;
     return {
       refreshContext(context) { return session.refreshContext(context); },
@@ -89,10 +94,10 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
           const answer = await session.send(text, delta && ((chunk) => {
             delta(chunk);
             const now = read().text;
-            if (turn.prefix && now.startsWith(turn.prefix + agentStart)) {
-              turn.reply = now.slice(turn.prefix.length + agentStart.length);
+            if (turn.prefix && now.startsWith(turn.prefix + agentStart(core.snapshot()))) {
+              turn.reply = now.slice(turn.prefix.length + agentStart(core.snapshot()).length);
             }
-          }), { ...settings, ...preference, onProgress(event) {
+          }), { ...settings, ...(!pinned && preference), onProgress(event) {
             turn.lastEvent = performance.now();
             if (Object.hasOwn(event, 'activity')) turn.activity = event.activity;
             if (event.model && event.model !== turn.modelSettings?.model) turn.modelSettings = { model: event.model };
@@ -140,7 +145,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     notify();
   }
 
-  core = await openLobby(workspace, { connect: observedConnection, reviewConnect, reviewIdleMs, openFile: open, describeModule: readCockpit, initialModule });
+  core = await openLobby(workspace, { connect: observedConnection, openFile: open, describeModule: readCockpit, initialModule });
   const dispose = core.listen(sync);
   const watcher = refreshEvery > 0 && setInterval(() => { if (!pending) void core.checkWorkspace(); }, refreshEvery);
   watcher?.unref?.();
@@ -155,8 +160,8 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
       const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length),
         openIncidents(view.incidentRecords).filter(({ id }) => !turn.openIds.has(id)));
       entries.push({ type: 'user', text: turn.message });
-      if (tail.startsWith(agentStart)) {
-        const body = tail.slice(agentStart.length);
+      if (tail.startsWith(agentStart(view))) {
+        const body = tail.slice(agentStart(view).length);
         const extra = turn.reply && body.startsWith(turn.reply) ? body.slice(turn.reply.length) : '';
         const suffix = turn.failed || /^\n\n系统：卫生提醒未记账/u.test(extra) ? extra : '';
         entries.push({ type: 'agent', text: suffix ? turn.reply : body, elapsed: turn.elapsed, modelSettings: turn.modelSettings });

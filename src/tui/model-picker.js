@@ -20,7 +20,7 @@ export function createModelPicker(load, changed, choose) {
       efforts: [...new Set((item.supportedReasoningEfforts ?? []).map(e => e.reasoningEffort).filter(Boolean))],
       defaultEffort: item.defaultReasoningEffort ?? null,
     }));
-    if (!list.length) throw new Error('Codex 没有返回可选模型。');
+    if (!list.length) throw new Error('当前模块没有可选模型。');
     if (JSON.stringify(list) !== JSON.stringify(models)) revision++;
     models = list;
     return { models, current: current?.model ? current : result.settings, revision };
@@ -94,7 +94,7 @@ export function modelPanel(menu, width, room) {
   const line = (value, color = p.graphite) => clip(ink(clean(value).replace(/\n/g, ' '), color), width);
   const title = menu.model ? `推理强度  ·  ${menu.model}` : `选择模型  ·  当前 ${name(menu.current)}`;
   if (!menu.options) {
-    return [line(menu.loading ? '正在读取 Codex 模型目录…' : menu.error, menu.error ? p.amber : p.graphite)];
+    return [line(menu.loading ? '正在读取模块模型目录…' : menu.error, menu.error ? p.amber : p.graphite)];
   }
   const count = Math.max(1, room - 3);
   const start = Math.min(Math.max(0, menu.index - Math.floor(count / 2)), Math.max(0, menu.options.length - count));

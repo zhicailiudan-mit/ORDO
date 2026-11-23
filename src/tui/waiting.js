@@ -15,7 +15,8 @@ export function waitingLines(view, width, room, now, quote, narrow = false) {
   const lit = Math.floor(Math.max(0, elapsed) / activityMs) % 2 === 0;
   const [step, stage] = stages[phase];
   const pulse = ink(narrow ? '*' : '▪', lit ? p.bone : p.dim);
-  const title = cancelled ? '正在中止' : clean(detail || stage).replace(/\n/gu, ' ');
+  const providerStage = phase === 'reasoning' && view.mounted?.foreground?.provider === 'agy' ? 'agy reasoning' : stage;
+  const title = cancelled ? '正在中止' : clean(detail || providerStage).replace(/\n/gu, ' ');
   const time = ink(elapsedTime(elapsed), p.graphite);
   const hint = cancelled ? '' : ink('Esc 中止', p.dim);
   const stalled = hint && now - (lastEvent ?? at) >= 90_000 ? ink('近期未收到进展 · ', p.amber) : '';

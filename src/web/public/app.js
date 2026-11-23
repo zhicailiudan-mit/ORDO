@@ -199,7 +199,7 @@ function modelGate() {
 function closeGate() {
   if (authRequired || !state || !state.module) return { blocked: true, reason: '' };
   if (connStatus === 'offline') return { blocked: true, reason: '已断开' };
-  if (state.approval) return { blocked: true, reason: '审批中' };
+  if (state.approval && !state.approval.dismissible) return { blocked: true, reason: '审批中' };
   if (state.busy) return { blocked: true, reason: '回复中' };
   if (actionBusy) return { blocked: true, reason: '操作中' };
   return { blocked: false, reason: '' };

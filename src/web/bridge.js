@@ -51,8 +51,8 @@ export function bridge(presenter) {
     const note = receipt && v.note?.startsWith(receipt) ? v.note.slice(receipt.length).trim() : v.note;
     return { module: selected, closeRevision:generation, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
       busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status: status.replace(/^STATUS:\s*/u,'') })),
-      entries: [...history,...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey} : null,
-      modelSettings:selection(v.modelSettings),
+      entries: [...history,...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
+      modelSettings:selection(v.modelSettings),provider:v.mounted?.foreground?.provider ?? 'codex',
       waitingQuote:v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
       notice: [historyError, !receipt && v.notice, note, !entries.length && !v.home && v.cockpit?.checkpoint].filter(Boolean)
         .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel: Boolean(v.waiting && v.waiting.phase !== 'checking' && !v.waiting.cancelled) };
@@ -67,7 +67,7 @@ export function bridge(presenter) {
     try { catalog = await presenter.modelCatalog(); }
     catch (error) {
       throw error.code === 'MODEL_CHANGED' ? invalid(409,error.message) :
-        invalid(503,'未能读取本地 Codex 模型目录：' + error.message);
+        invalid(503,'未能读取当前模块模型目录：' + error.message);
     }
     available();
     return { ...catalog,current:selection(catalog.current) };
@@ -80,8 +80,10 @@ export function bridge(presenter) {
       presenter.interrupt(); return;
     }
     if (s.busy) throw invalid(409,'另一端正在操作，请稍后。');
+    if (typeof text !== 'string' || text.length > 64000) throw invalid(400,'消息过长或格式错误。');
     const decide = ['approve','reject','revise'].includes(action);
-    if (Boolean(s.approval) !== decide || decide && s.approval.key !== request.approvalKey)
+    const dismiss=s.approval?.dismissible && (action==='close'||action==='send'&&text.trim()==='/close');
+    if ((!dismiss && Boolean(s.approval) !== decide) || (decide && s.approval?.key !== request.approvalKey))
       throw invalid(409,'审批内容已变化，请刷新后重新核对。');
     if (action === 'setModel') {
       try { return presenter.setModel(request.model,request.effort,request.revision); }
@@ -91,7 +93,6 @@ export function bridge(presenter) {
         throw error;
       }
     }
-    if (typeof text !== 'string' || text.length > 64000) throw invalid(400,'消息过长或格式错误。');
     if (action === 'use' && s.modules.some((m) => m.id === id)) return presenter.submit('/use ' + id);
     // Older pages use this unscoped action from their original “大厅” button.
     if (action === 'list' && request.closeRevision === undefined) return presenter.submit('/list');
@@ -109,9 +110,9 @@ export function bridge(presenter) {
         throw invalid(409,'模块已改变，草稿未发送。');
       if (!text.trim() && !image) throw invalid(400,'请写点内容或选择照片。');
       const cmd = text.trim();
-      if (!image && (/^\/evolve(?: (?:on|off|retry))?$/u.test(cmd) || cmd === '/brief')) return presenter.submit(cmd);
+      if (!image && (/^\/evolve(?: (?:on|off|retry|undo))?$/u.test(cmd) || /^\/profile(?:\s|$)/u.test(cmd) || cmd === '/brief')) return presenter.submit(cmd);
       if (image && /^\/(?:quit|close|list)(?:\s|$)/u.test(cmd)) throw invalid(400,'导航命令不用发送照片。');
-      if (!image && /^\/[a-z][a-z-]*(?:\s|$)/iu.test(cmd)) throw invalid(400,'此命令请在电脑上使用。手机支持 /brief、/evolve、/list 和 /close。');
+      if (!image && /^\/[a-z][a-z-]*(?:\s|$)/iu.test(cmd)) throw invalid(400,'此命令请在电脑上使用。手机支持 /brief、/profile、/evolve、/list 和 /close。');
       const content = [text.trim(), image && '[image #1]'].filter(Boolean).join('\n');
       return presenter.submit(content, { folded:true, attachments:image ? [{ref:'image #1',type:'image',path:image}] : [] });
     }
