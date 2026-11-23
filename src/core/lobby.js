@@ -11,7 +11,7 @@ import { addQuote, readQuotePools } from './quotes.js';
 import { changeIncidents, liveIncidentNotice, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
 import { savedProgress } from './progress.js';
-import { moduleReview } from './module-review.js';
+import { hostReviews } from './module-review.js';
 import { formatRecovery, recoveryTurns, withModuleLock } from './session-log.js';
 import { findModule, routeInput } from './router.js';
 import { readSkillByName, skillVersion } from './skills.js';
@@ -37,6 +37,10 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   let mounted, workspaceUpdate, lastStamp, editWarning, revising = false;
   let activeInput, briefVersion = 0;
   let quotes;
+  const reviews = hostReviews({ workspace, connect: reviewConnect, idleMs: reviewIdleMs,
+    onHint(directory, message) {
+      if (!stopped && review && module?.directory === directory) { reviewHint = message; onChange(); }
+    } });
 
   function examSnapshot() {
     if (!exam) return undefined;
@@ -70,7 +74,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
       ].filter(Boolean).join('\n\n'),
       home: !module,
       busy,
-      reviewRunning: Boolean(review?.running),
+      reviewRunning: reviews.running,
       approval: Boolean(approvalKind),
       approvalKind,
       exam: examSnapshot(),
@@ -105,13 +109,12 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   }
 
   async function mount(target) {
-    const nextReview = await moduleReview({ workspace, directory: target.directory, connect: reviewConnect,
-      idleMs: reviewIdleMs, onHint: (message) => { reviewHint = message; onChange(); } });
+    const nextReview = await reviews.get(target.directory);
     const stamp = await workspaceStamp(workspace, modules, target);
     const [next, nextQuotes, history] = await Promise.all([readMount(target), readQuotePools(workspace, target),
       recoveryTurns(target.directory, nextReview.cursor)]);
     if (!stopped) await release();
-    if (stopped) { nextReview.close(); return; }
+    if (stopped) return;
     module = target;
     review = nextReview;
     recovered = formatRecovery(history);
@@ -167,7 +170,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     clearExam();
     baseContext = '';
     recovered = reviewHint = '';
-    review?.close();
+    if (!stopped) review?.schedule();
     review = undefined;
     const previous = dialogue;
     dialogue = undefined;
@@ -376,7 +379,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
       case 'quit':
         stopped = true;
         draft = undefined;
-        await release();
+        await Promise.all([release(), reviews.close()]);
         return;
       case 'open': {
         if (!openFile) throw new Error('/open 需要交互式终端。');
@@ -508,6 +511,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     lastStamp = await workspaceStamp(workspace, modules);
     quotes = await readQuotePools(workspace);
   }
+  notice = await reviews.resume(modules.filter(m => m.id !== module?.id));
   return {
     snapshot,
     listen(listener) {
@@ -523,8 +527,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     },
     async shutdown() {
       stopped = true;
-      await release();
-      await inFlight;
+      await Promise.all([release(), reviews.close(), inFlight]);
     },
   };
 }
