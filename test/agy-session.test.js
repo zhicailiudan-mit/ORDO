@@ -47,6 +47,7 @@ test('agy 使用真实模块 thread 结构和 stdio 工具，不串思考/其他
     n++;const text=p.prompt.map(x=>x.text).join('\n');
     if(n===1){
       assert.ok(text.includes('我的模块摘要'));assert.deepEqual(allow('run_command','mcp_ordo_ordo_load_skill'),{outcome:'cancelled'});
+      assert.deepEqual(allow('mcp_ordo_ordo_read_profile'),{outcome:'cancelled'});
       assert.deepEqual(allow('mcp_ordo_ordo_load_skill'),{outcome:'selected',optionId:'once'});
       assert.deepEqual((await mcp(server,'tools/list',{})).tools.map(t=>t.name),['ordo_load_skill','ordo_note']);
       assert.ok((await mcp(server,'tools/call',{name:'ordo_load_skill',arguments:{id:'talk'}})).content[0].text.includes('批准的方法'));
@@ -66,6 +67,38 @@ test('agy 使用真实模块 thread 结构和 stdio 工具，不串思考/其他
     await assert.rejects(s.send('验证',undefined,{outputSchema:schema}),/有效的结构化/);assert.equal(n,3);
   }finally{await s.close();}
   assert.equal(fake.requests.filter(x=>x[0]==='session/new').length,1);assert.ok(fake.closed);
+});
+test('有登记才提供档案 MCP，当前普通回合可读；不能传路径、在收尾或已中止后读取',async()=>{
+  const args={topic:'身体',query:'作息'},name='ordo_read_profile';
+  const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+  let turn=0,called=0;
+  const fake=endpoint(async({p,server,send,allow})=>{
+    const use=arguments_=>mcp(server,'tools/call',{name,arguments:arguments_});
+    const permission=()=>allow('mcp_ordo_ordo_read_profile').outcome;
+    if(++turn===1){
+      assert.ok((await mcp(server,'tools/list',{})).tools.some(x=>x.name===name));
+      assert.equal(permission(),'selected');
+      assert.ok((await use({...args,path:'私档以外'})).isError);
+      assert.ok((await use({topic:'其他'})).isError);
+      assert.ok((await use({...args,id:'无效记录'})).isError);
+      assert.match((await use(args)).content[0].text,/作息记载/);
+      send('已结合本条谈话。');
+    }else if(turn===2){
+      assert.equal(permission(),'cancelled');assert.ok((await use(args)).isError);send('{"ok":"已整理"}');
+    }else{
+      entered.resolve();await resume.promise;
+      assert.equal(permission(),'cancelled');assert.ok((await use(args)).isError);return {stopReason:'cancelled'};
+    }
+    return {stopReason:'end_turn'};
+  });
+  const s=await openAgySession({foreground:fixed,context:'自己的模块',readProfile:async a=>{
+    called++;assert.deepEqual(a,args);return '仅这一条作息记载。';}},fake.make);
+  try{
+    assert.match(await s.send('想聊作息'),/本条/);
+    await s.send('收尾',undefined,{outputSchema:schema,settling:true});
+    const last=s.send('中止');await entered.promise;s.interrupt();resume.resolve();
+    await assert.rejects(last,e=>e.code==='ORDO_TURN_INTERRUPTED');assert.equal(called,1);
+  }finally{await s.close();}
 });
 test('agy 缺模型时停止；中止不创建替补会话或重发',async()=>{
   const bad=endpoint(()=>assert.fail(),{unlisted:true});

@@ -6,15 +6,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const file = fileURLToPath(import.meta.url);
 const tools = [
   ['ordo_load_skill','获取本模块本轮实际要使用的一项 Skill 正文。',{id:{type:'string'}},['id']],
-  ['ordo_note','method：方法信号。profile：拟记档案。profile_read：按 topic 提议查阅，text 必须是本轮用户原话；只给用户预览，确认后才收取资料。不直接读写文件。',
-    {kind:{type:'string',enum:['method','profile','profile_read']},text:{type:'string',maxLength:360},
+  ['ordo_note','method：方法信号。profile：拟记档案，text 必须是本轮用户原话，写入前由本人确认。',
+    {kind:{type:'string',enum:['method','profile']},text:{type:'string',maxLength:360},
      topic:{type:'string',enum:['身体','心情','学业','生活']},corrects:{type:'string'}},['kind','text']],
+  ['ordo_read_profile','查本模块档案中与交谈相关的少量有效记录；按主题，可加关键词或本主题记录 ID。只读，无须用户另行确认。',
+    {topic:{type:'string',enum:['身体','心情','学业','生活']},query:{type:'string',maxLength:120},id:{type:'string',pattern:'^p-[a-f0-9]{8,12}$'}},['topic']],
 ];
-export async function agyTools({loadSkill,recordNote}) {
-  const handlers={ordo_load_skill:loadSkill,ordo_note:recordNote};
+export async function agyTools({loadSkill,recordNote,readProfile}) {
+  const handlers={ordo_load_skill:loadSkill,ordo_note:recordNote,ordo_read_profile:readProfile};
   const key=randomBytes(32).toString('hex');
   const enabled=tools.filter(([name])=>typeof handlers[name]==='function');
-  if(!enabled.length) return {servers:[],close:()=>{}};
+  const names=enabled.map(([name])=>name);
+  if(!enabled.length) return {names,servers:[],close:()=>{}};
   const server=createServer(async(req,res)=>{
     try {
       if(req.method!=='POST'||req.url!=='/'||req.headers.authorization!=='Bearer '+key) {res.writeHead(403).end();return;}
@@ -25,16 +28,19 @@ export async function agyTools({loadSkill,recordNote}) {
       if(!entry||!args||typeof args!=='object') throw Error();
       delete args.toolSummary; // ACP may supply this one display-only field.
       if(!entry[3].every(k=>typeof args[k]==='string'&&args[k].trim())||
-        Object.keys(args).some(k=>!Object.hasOwn(entry[2],k)||typeof args[k]!=='string'||args[k].length>360||
-          entry[2][k].enum&&!entry[2][k].enum.includes(args[k]))) throw Error();
+        Object.keys(args).some(k=>{
+          if(!Object.hasOwn(entry[2],k)||typeof args[k]!=='string')return true;
+          const field=entry[2][k];
+          return args[k].length>(field.maxLength??360)||field.enum&&!field.enum.includes(args[k])||field.pattern&&!new RegExp(field.pattern,'u').test(args[k]);
+        })) throw Error();
       const text=await handlers[name](name==='ordo_load_skill'?args.id:args);
       res.end(JSON.stringify({content:[{type:'text',text:String(text??'已记录候选。')}]}));
     }catch {res.writeHead(400).end(JSON.stringify({isError:true,content:[{type:'text',text:'此模块、工具参数或当前回合不允许该操作。'}]}));}
   });
   try {
     await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
-    return {servers:[{name:'ordo',command:process.execPath,args:[file],env:[
-      {name:'ORDO_ACP_TOOLS',value:enabled.map(([name])=>name).join(',')},{name:'ORDO_ACP_URL',value:'http://127.0.0.1:'+server.address().port},
+    return {names,servers:[{name:'ordo',command:process.execPath,args:[file],env:[
+      {name:'ORDO_ACP_TOOLS',value:names.join(',')},{name:'ORDO_ACP_URL',value:'http://127.0.0.1:'+server.address().port},
       {name:'ORDO_ACP_AUTH',value:key}]}],close(){server.closeAllConnections();return new Promise(ok=>server.close(ok));}};
   }catch (err){server.close();throw err;}
 }

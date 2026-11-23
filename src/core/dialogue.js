@@ -11,16 +11,24 @@ function attachmentPrompt(text, attachments) {
     '\n\n' + text;
 }
 
-export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile }) {
+export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile, retrieveProfile }) {
   const transcript = [];
   const signaled = new Set();
   let journal = createJournal(directory);
   const completedTurns = [];
-  let offered, currentUser;
+  let offered, currentUser, readsLeft = 0;
+  async function readProfile(selection) {
+    const turn = delivery;
+    if (!currentUser || !turn || closed || readsLeft <= 0) throw Error('本轮未开放更多档案摘录。');
+    readsLeft--;
+    const result = await retrieveProfile(selection);
+    if (turn !== delivery || closed) throw Error('本轮已经结束。');
+    return result;
+  }
   function recordNote(n) {
     if (!delivery || !currentUser || !n || typeof n.text !== 'string' || !n.text.trim() || n.text.length>360 || !currentUser.includes(n.text)) throw Error('候选必须引用正在完成的本轮本人短句。');
     if (n.kind !== 'method' && (!proposeProfile || !['身体','心情','学业','生活'].includes(n.topic))) throw Error('没有此档案目标。');
-    if (!['method','profile','profile_read'].includes(n.kind)) throw Error('未知候选类型。');
+    if (!['method','profile'].includes(n.kind)) throw Error('未知候选类型。');
     offered = {kind:n.kind,text:n.text,...(n.kind!=='method' && {topic:n.topic,...(n.corrects && {corrects:n.corrects})})};
     return '仅留待核对，尚未写入档案或方法。';
   }
@@ -47,7 +55,8 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       }
       return session;
     }
-    const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote, onModelRun(receipt) { if (delivery) modelRun = receipt; } });
+    const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote,
+      ...(retrieveProfile && {readProfile}), onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) {
       await opened.close();
       return undefined;
@@ -77,6 +86,8 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       const log = journal, at = new Date().toISOString();
       const id = await log.begin({ text, mode, attachments });
       offered = undefined; currentUser = mode !== 'EXAM' && !excerpt && text;
+      // Honour a literal opt-out even if the model mistakenly calls the tool.
+      readsLeft = currentUser && !/(?:不要|不用|不必|别|不)(?:去|再|主动)?(?:查阅?|检索|读取?|翻看?|调取)(?:我的?|本人|个人)?(?:档案|资料)/u.test(text) ? 2 : 0;
       const skills = delivery = new Map(boundSkills.map((s) => [s.path, s]));
       modelRun = undefined;
       transcript.push({ role: 'user', text, ...(attachments.length && { attachments }) });
@@ -119,7 +130,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         if (completed && mode !== 'EXAM') {
           completedTurns.push({id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note});
           if (offered && offered.kind !== 'method') {
-            try { result.notice=await proposeProfile(offered,text); }
+            try { result.notice=await proposeProfile(offered); }
             catch { result.notice='答复已保留，没有可确认的档案内容；未发送或保存资料。'; }
           }
         }

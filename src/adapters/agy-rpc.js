@@ -19,10 +19,10 @@ const policy = [
   'excludeDefaultComponents: true','commandExecutionPolicy: "off"','tools: []','---',
   'Use only the supplied module context and explicit ORDO tools. Never use native tools, private files or other agents.',
 ].join('\n');
-const sessionPolicy = {toolPermission:'strict', permissions:{
-  allow:['mcp(ordo/ordo_load_skill)','mcp(ordo/ordo_note)'],
+const sessionPolicy = names => ({toolPermission:'strict', permissions:{
+  allow:names.map(name=>'mcp(ordo/'+name+')'),
   deny:['command(*)','unsandboxed(*)','read_file(*)','write_file(*)','read_url(*)','execute_url(*)','download_url(*)'],
-}};
+}});
 function protocolError(method, error) {
   const message=String(error.message??'');
   const detail=/quota|capacity|exhaust|rate limit|429/iu.test(message)?'当前额度或容量不足':
@@ -31,7 +31,7 @@ function protocolError(method, error) {
   return Error(`agy ${method}：${detail}（${Number.isInteger(error.code)?error.code:'ACP'}），未重发。`);
 }
 
-export async function openAgyRpc(event, permission = () => ({outcome:'cancelled'}), invoke = launch) {
+export async function openAgyRpc(event, permission = () => ({outcome:'cancelled'}), toolNames = []) {
   const cwd = await mkdtemp(join(tmpdir(),'ordo-agy-'));
   const folder = join(cwd,'.agents','agents','ordo-dialogue');
   let child, ended = false, sequence = 0;
@@ -52,8 +52,8 @@ export async function openAgyRpc(event, permission = () => ({outcome:'cancelled'
     await mkdir(join(cwd,'agy-home','config'),{recursive:true,mode:0o700});
     await writeFile(join(cwd,'agy-home','config','mcp_config.json'),'{"mcpServers":{}}',{mode:0o600});
     await mkdir(join(cwd,'agy-home','antigravity-cli'),{recursive:true,mode:0o700});
-    await writeFile(join(cwd,settingsFile),JSON.stringify(sessionPolicy),{mode:0o600});
-    child = invoke(cwd);
+    await writeFile(join(cwd,settingsFile),JSON.stringify(sessionPolicy(toolNames)),{mode:0o600});
+    child = launch(cwd);
     child.once('error',()=>{ fail(Error('无法启动 agy，请检查本机安装。')); done.resolve(); });
     child.once('close',()=>{ fail(Error('agy 会话已断开，没有重发消息。')); done.resolve(); });
     child.stdin.on('error',()=>fail(Error('agy 输入通道已关闭，没有重发消息。')));

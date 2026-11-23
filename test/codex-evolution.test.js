@@ -91,7 +91,8 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
     assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high'}), '本机回执');
     assert.equal(run.requestedModel, requests[0].model); assert.equal(run.requestedEffort, 'high');
     assert.ok(JSON.stringify(requests[1].input).includes('方法正文版本-A'));
-    assert.ok(requests[0].tools.some(t=>t.name==='ordo_note' && JSON.stringify(t).includes('profile_read')));
+    assert.ok(requests[0].tools.some(t=>t.name==='ordo_note'));
+    assert.doesNotMatch(JSON.stringify(requests[0].tools),/ordo_read_profile|profile_read/);
     assert.equal(await normal.send('回顾本次对话',undefined,{settling:true,outputSchema:reviewSchema}),'本机回执');
     assert.equal(threadIds.length,2);assert.equal(new Set(threadIds).size,1);
     assert.deepEqual(requests.at(-1).text.format.schema,reviewSchema);

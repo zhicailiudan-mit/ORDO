@@ -131,7 +131,8 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     workspaceUpdate = { modules, incidents, focus: next.focus };
     const desk=profile;
     dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, connect,
-      foreground: () => module.foreground, proposeProfile:desk && ((n,question)=>n.kind==='profile_read' ? desk.requestRead({topic:n.topic,question}) : desk.propose(n)) });
+      foreground: () => module.foreground, proposeProfile:desk?.propose,
+      retrieveProfile:target.foreground?.provider==='agy' && desk?.retrieve });
     body = moduleWelcome(module, next);
     onChange();
   }
@@ -170,7 +171,6 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     routingChanged = false;
     baseContext = '';
     recovered = reviewHint = '';
-    profile?.cancelRead();
     profile = undefined;
     review = undefined;
     const previous = dialogue;
@@ -228,13 +228,8 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     }
     if (profile?.approval && !draft) {
       await refreshIfChanged();
-      if (routingChanged) {profile.cancelRead(); notice='档案目标已改变，请先回大厅再进入。'; return;}
-      const decision=await profile.decide(choice);
-      if (typeof decision==='object') {
-        if (!dialogue?.liveSession || stopped) {notice='原对话已结束，本次没有发送档案。'; return;}
-        return speak(decision.question,[],decision.excerpt);
-      }
-      notice=decision;
+      if (routingChanged) {notice='档案目标已改变，请先回大厅再进入。'; return;}
+      notice=await profile.decide(choice);
       if (!profile.approval) await refreshIfChanged();
       return;
     }

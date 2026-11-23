@@ -35,10 +35,18 @@ function isJson(value,s) {
     (s.required??[]).every(k=>Object.hasOwn(value,k))&&Object.keys(value).every(k=>Object.hasOwn(s.properties,k)?isJson(value[k],s.properties[k]):s.additionalProperties!==false);
   return s.type==='integer'?Number.isSafeInteger(value):typeof value===s.type;
 }
-export async function openAgySession({foreground,context,loadSkill,recordNote,onModelRun}, makeRpc=openAgyRpc) {
+export async function openAgySession({foreground,context,loadSkill,recordNote,readProfile,onModelRun}, makeRpc=openAgyRpc) {
   const {model,effort}=foreground;
   let sid,run,initial,contextPending=true,closed=false;
-  const scoped=await agyTools({loadSkill,recordNote});
+  const active=()=>!closed&&run&&!run.cancelled&&!run.structured;
+  const scoped=await agyTools({loadSkill,recordNote,readProfile:readProfile && (async args=>{
+    const turn=run;
+    if(!active())throw Error('当前回合未开放档案。');
+    const excerpt=await readProfile(args);
+    if(!active()||turn!==run)throw Error('本轮已结束。');
+    return excerpt;
+  })});
+  const allowed=new Set(scoped.names.map(name=>'mcp_ordo_'+name));
   let rpc;
   function event({sessionId,update}) {
     if(!run||!sid||sessionId!==sid||run.cancelled||!update) return;
@@ -49,7 +57,7 @@ export async function openAgySession({foreground,context,loadSkill,recordNote,on
   }
   function permission(p){
     const call=p.toolCall, name=call?.name||run?.tools.get(call?.toolCallId);
-    const ok=run&&!run.cancelled&&sid&&p.sessionId===sid&&['mcp_ordo_ordo_load_skill','mcp_ordo_ordo_note'].includes(name);
+    const ok=active()&&sid&&p.sessionId===sid&&allowed.has(name);
     const choice=ok&&p.options?.find(v=>v.kind==='allow_once'&&v.optionId);
     return choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'};
   }
@@ -61,7 +69,7 @@ export async function openAgySession({foreground,context,loadSkill,recordNote,on
     }finally{try{await rpc?.close();}finally{await scoped.close();}}
   }
   try {
-    rpc=await makeRpc(event,permission);
+    rpc=await makeRpc(event,permission,scoped.names);
     initial=await rpc.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'ORDO',version:'0.1'}});
     if(initial.protocolVersion!==1 || initial.agentInfo?.name!=='Antigravity ACP Server') throw Error('本机 agy ACP 不兼容。');
     // A cold isolated AGY home can spend tens of seconds initializing the account and its MCP transport.

@@ -117,7 +117,7 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
         description: '按当前模块清单的 id 取得本轮使用的 Skill 正文和版本。', inputSchema: {
           type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false,
         } }, ...(recordNote ? [{type:'function',name:'ordo_note',deferLoading:false,description:'仅在必要时留下本轮本人逐字短句。非写入，仅供收尾；本人档案另需同意。',
-            inputSchema:{type:'object',properties:{kind:{enum:['method','profile','profile_read'],type:'string'},text:{type:'string'},topic:{type:'string'},corrects:{type:'string'}},required:['kind','text'],additionalProperties:false}}] : [])] }),
+            inputSchema:{type:'object',properties:{kind:{enum:['method','profile'],type:'string'},text:{type:'string'},topic:{type:'string'},corrects:{type:'string'}},required:['kind','text'],additionalProperties:false}}] : [])] }),
     });
     if (!opened.thread?.id || opened.thread.path != null) throw new Error('Codex 未创建临时会话。');
     threadId = opened.thread.id;
