@@ -14,7 +14,7 @@
     "start:m2": "node src/tui/cli.js",
     "accept:web": "node test/accept-web.js",
     "accept:harness": "node --test test/module-review.test.js test/codex-evolution.test.js test/evolution.test.js test/web.test.js && npm run accept:web",
-    "test": "node --test test/milestone1.test.js test/milestone2.test.js test/milestone3.test.js test/milestone4.test.js test/hygiene.test.js test/open.test.js test/attachments.test.js test/quotes.test.js test/exam.test.js test/interaction.test.js test/session-log.test.js test/evolution.test.js test/codex-evolution.test.js test/module-review.test.js test/web.test.js test/resident.test.js test/trusted-iphone.test.js",
+    "test": "node --test test/milestone1.test.js test/milestone2.test.js test/milestone3.test.js test/milestone4.test.js test/hygiene.test.js test/open.test.js test/attachments.test.js test/quotes.test.js test/exam.test.js test/interaction.test.js test/session-log.test.js test/evolution.test.js test/codex-evolution.test.js test/module-review.test.js test/review-health.test.js test/web.test.js test/resident.test.js test/trusted-iphone.test.js",
     "accept:m1": "node --test test/milestone1.test.js && node test/accept-m1.js",
     "accept:m2": "node --test test/milestone1.test.js test/milestone2.test.js && node test/accept-m2.js",
     "accept:m3": "node --test test/milestone1.test.js test/milestone2.test.js test/milestone3.test.js && node test/accept-m3.js",

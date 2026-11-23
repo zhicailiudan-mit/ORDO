@@ -1,5 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { parse } from 'yaml';
 
 export function stateSummary(state, path = 'state.md') {
@@ -42,23 +42,23 @@ function readManifest(source, path) {
   return { name, aliases, resources, ...(foreground && { foreground }) };
 }
 
+export async function readModule(directory) {
+  const path = join(directory, 'module.yaml');
+  let source;
+  try { source = await readFile(path, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const manifest = readManifest(source, path);
+  const { status } = await readState(directory);
+  return { id: basename(directory), directory, ...manifest, status };
+}
+
 export async function scanModules(workspace) {
   const root = join(workspace, 'modules');
   const entries = await readdir(root, { withFileTypes: true });
   const modules = [];
   for (const entry of entries.filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-    const directory = join(root, entry.name);
-    const path = join(directory, 'module.yaml');
-    let source;
-    try {
-      source = await readFile(path, 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') continue;
-      throw error;
-    }
-    const manifest = readManifest(source, path);
-    const { status } = await readState(directory);
-    modules.push({ id: entry.name, directory, ...manifest, status });
+    const module = await readModule(join(root, entry.name));
+    if (module) modules.push(module);
   }
   return modules;
 }
