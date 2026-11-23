@@ -8,6 +8,7 @@ import { turnInterrupted } from '../src/adapters/codex-session.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
+import { verifyEvolutionWeb } from './accept-evolution-web.js';
 
 if (!globalThis.taskSpace) {
   const result=spawnSync('ego-browser',['nodejs','-e',`await import('${import.meta.url}')`],{stdio:'inherit',windowsHide:true});
@@ -83,6 +84,7 @@ if (!globalThis.taskSpace) {
       gate.resolve();await web.close();await p.shutdown();
     }
   },'ordo-mobile-ui-');
+  await verifyEvolutionWeb(page,{activate,shows});
   await task.finish({keep:[]});
-  console.log('手机续读、换模型和强度、流式重连、中止、结束回大厅正常。');
+  console.log('手机续读、换模型、重连中止、进化档案确认及同会话收尾均通过。');
 }
