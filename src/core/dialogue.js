@@ -94,7 +94,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         }, images.length ? { images } : undefined);
         if (closed) return null;
         visible = filterHygieneReply(stream || final || '').text;
-        completed = true;
+        completed = Boolean(visible.trim());
         if (visible) transcript.push({ role: 'assistant', text: visible });
         const { flags, reopens } = foreground?.()?.provider === 'agy' ? {flags:[],reopens:[]} : filterHygieneReply(typeof final === 'string' ? final : '');
         result = { text: visible, flags, reopens };

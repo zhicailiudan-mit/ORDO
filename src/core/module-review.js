@@ -47,7 +47,9 @@ export async function moduleReview(workspace,directory) {
       }
       if (cmd!=='view') return '现在由模块在原会话 /close 时收尾，不会另开后台模型或自动重试。/evolve 查看改进。';
       if (book.pending) { approval=book.pending; return ''; }
-      return evolutionStatus(book) || '暂无待讨论的改进。普通对话自行纠偏，结束本次时由原会话整理。';
+      const last=Object.values(book.closures ?? {}).at(-1);
+      const receipt=last && '最近一场 · '+last.count+' 轮 · '+({done:'原会话已收尾',closing:'已开始，尚未收到完成回执',incomplete:'未完成收尾，原话保留、不自动重试'}[last.status] ?? '状态未确认');
+      return [receipt,evolutionStatus(book)].filter(Boolean).join('\n\n') || '暂无待讨论的改进。普通对话自行纠偏，结束本次时由原会话整理。';
     },
     async decide(input,liveSession) {
       const other=/^other\s+([\s\S]+)$/u.exec(input)?.[1];

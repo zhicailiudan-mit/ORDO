@@ -218,6 +218,8 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       busy = true;
       revising = /^other\s/u.test(choice);
       onChange();
+      await refreshIfChanged();
+      if(routingChanged) {notice='提供方或档案位置已改变。请回大厅再进入，尚未处理提案。'; return;}
       const message = await review.decide(choice, dialogue.liveSession);
       notice = message;
       reviewHint = review.brief();
