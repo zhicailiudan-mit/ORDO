@@ -11,7 +11,7 @@ const idPattern = /^p-[a-f0-9]{8,12}$/u;
 const header = /^- (\d{4}-\d{2}-\d{2}) · (身体|心情|学业|生活) · #(p-[a-f0-9]{8,12})(?: · 订正 #(p-[a-f0-9]{8,12}))?$/u;
 const help = [
   '个人档案 · 只看：/profile 身体（也可选心情、学业、生活）',
-  '结合档案提问：/profile 聊 学业 你的问题　仅将这一类最近三条有效记录及问题发给本模块模型，也可把类别换成单条记录 ID。',
+  '直接聊想聊的话题即可；也可指定材料：/profile 聊 学业 你的问题（类别或单条记录 ID）。',
   '留下一件事：/profile 记 心情 本人想保留的话',
   '订正旧记录：/profile 改 p-记录ID 现在准确的说法　写入前会显示内容。',
 ].join('\n');
@@ -21,7 +21,7 @@ const clean = raw => {
   return text;
 };
 function parse(source) {
-  const lines = source.replace(/^\uFEFF/u, '').split(/\r?\n/u), records = [];
+  const lines = source.replace(/^\uFEFF/u, '').split(/\r?\n/u), records = new Map();
   if (!lines.slice(0, 4).includes(profileMarker)) throw Error('文件未标记为模块专用续记，已停止。');
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i].startsWith('- ')) continue;
@@ -30,11 +30,11 @@ function parse(source) {
     const origin = lines[i + 2]?.match(/^  来源：(.+)$/u)?.[1];
     if (!match || !text || !origin) throw Error('续记条目格式已变化，请在正本核对；没有写入。');
     const [, date, topic, id, corrects] = match;
-    if (records.some(r => r.id === id) || corrects && !records.some(r => r.id === corrects && r.topic === topic))
+    if (records.has(id) || corrects && records.get(corrects)?.topic !== topic)
       throw Error('续记条目的编号或订正关系异常，没有写入。');
-    records.push({ date, topic, id, corrects, text:clean(text), origin }); i += 2;
+    records.set(id, { date, topic, id, corrects, text:clean(text), origin }); i += 2;
   }
-  return records;
+  return [...records.values()];
 }
 async function access(file, writing, fn) {
   if (typeof file !== 'string' || !isAbsolute(file) || !/\.md$/iu.test(file)) throw Error('个人档案未登记为绝对 Markdown 文件路径。');
@@ -52,13 +52,64 @@ async function access(file, writing, fn) {
     throw e;
   } finally { await fd?.close(); }
 }
-const active = records => records.filter(r => !records.some(later => later.corrects === r.id));
+function active(records) {
+  const replaced = new Set(records.map(r => r.corrects));
+  return records.filter(r => !replaced.has(r.id));
+}
 const localDay = () => {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth()+1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 };
 const render = r => `- ${r.date} · ${r.topic} · #${r.id}${r.corrects ? ' · 订正 #'+r.corrects : ''}\n  内容：${r.text}\n  来源：${r.origin}`;
 const extract = (records, target) => active(records).filter(r => r.topic === target || r.id === target);
+const readTopic = target => target === '健康' ? '身体' : target;
+const newest = rows => rows.toReversed().sort((a,b) => b.date.localeCompare(a.date));
+
+// These labels describe the dated evidence, never whether a condition holds today.
+function kind(r) {
+  if (/意向与问题/u.test(r.origin)) return '意向与提问';
+  if (/仅保留问题/u.test(r.origin) || /[?？]|^(?:当时)?(?:本人|我)?(?:想问|想知道|请问|问过|能不能|为什么|如何|怎样|是否)|(?:吗|么)[。！!]?$/u.test(r.text)) return '曾问';
+  return '当时记录';
+}
+function shortAccount(r) {
+  const body = r.text.replace(/^(?:在当日自述里，|当周的复盘记到|当时本人(?:说|提到))/u, '');
+  if (body.length <= 80) return body;
+  const lead = body.match(/^.{1,74}?[。！？!?]/u)?.[0] ?? [...body].slice(0, 64).join('') + '…';
+  return '原记录开头：「' + lead + '」';
+}
+function overview(records) {
+  const rows = newest(active(records));
+  return ['个人近况 · 按最近一次有记录的时间', ...topics.map(topic => {
+    const entries = rows.filter(r => r.topic === topic);
+    const r = entries.find(item => kind(item) !== '曾问') ?? entries[0];
+    return r ? `${topic}　${r.date} · ${kind(r)}：${shortAccount(r)}` : topic + '　暂无记录';
+  })].join('\n\n');
+}
+
+const words = new Intl.Segmenter('zh', {granularity:'word'});
+function retrieveRows(all, {topic, id, query = ''}) {
+  let rows = newest(extract(all, topic));
+  if (id) rows = rows.filter(r => r.id === id);
+  const needle = query.trim().toLowerCase();
+  if (needle) {
+    const terms = [...new Set([...words.segment(needle)].filter(s => s.isWordLike && s.segment.length >= 2).map(s => s.segment))];
+    rows = rows.map(r => {
+      const text = r.text.toLowerCase();
+      return {r, score:(text.includes(needle) ? terms.length + 1 : 0) + terms.filter(t => text.includes(t)).length};
+    }).filter(x => x.score > 0).sort((a,b) => b.score-a.score).map(x => x.r);
+  } else if (!id) {
+    // Reserve room for a dated account when recent questions alone would crowd it out.
+    const account = rows.find(r => kind(r) !== '曾问');
+    if (account && account !== rows[0]) rows = [account, ...rows.filter(r => r !== account)];
+  }
+  const selected = [];
+  for (const r of rows) {
+    const line = `${r.date} · ${r.topic} · #${r.id} · ${kind(r)}：${r.text}`;
+    if ([...selected,line].join('\n').length <= 1000) selected.push(line);
+    if (selected.length === 3) break;
+  }
+  return selected.join('\n') || '本次条件下暂无有效档案记录。';
+}
 
 export function createProfileDesk({file}) {
   let pending;
@@ -87,25 +138,24 @@ export function createProfileDesk({file}) {
     get approval() { return Boolean(pending); },
     get preview() {
       if (!pending) return '';
-      if (pending.read) return ['本次续谈将发给当前模块 Agent 的内容：',pending.read.question,pending.read.excerpt,'y 同意发送以上节选 · n 不发送'].join('\n\n');
       const {old, record} = pending;
       return ['个人档案 · ' + record.topic, ...(old ? ['订正原记录：' + old.text] : []),
         '将记为（' + record.date + '）：' + record.text,
         'y 写入正本 · n 不记 · o 修改措辞'].join('\n');
     },
     propose,
-    async requestRead({topic,question}) {
-      if (pending || !topics.includes(topic) || !question?.trim()) throw Error('无法为本次请求准备阅读预览。');
-      pending={topic,read:await selection(topic,question)};
-      return '';
+    async retrieve({topic, id, query}) {
+      if (!topics.includes(topic) || id !== undefined && (typeof id !== 'string' || !idPattern.test(id)) ||
+          query !== undefined && (typeof query !== 'string' || query.length > 120)) throw Error('只能按已登记的话题、关键词或记录编号查询。');
+      return access(file, false, rows => retrieveRows(rows, {topic, id, query}));
     },
-    cancelRead() { if (pending?.read) pending=null; },
     async command(raw) {
       const text = raw.trim(), record = /^\/profile\s+记\s+(身体|心情|学业|生活)\s+(.+)$/u.exec(text);
+      if (text === '/profile') return access(file, false, overview);
       if (record) return propose({topic:record[1], text:record[2]});
       const amend = /^\/profile\s+改\s+#?(p-[a-f0-9]{8,12})\s+(.+)$/u.exec(text);
       if (amend) return propose({corrects:amend[1], text:amend[2]});
-      const topic = /^\/profile\s+(身体|心情|学业|生活)$/u.exec(text)?.[1];
+      const topic = readTopic(/^\/profile\s+(身体|健康|心情|学业|生活)$/u.exec(text)?.[1]);
       if (!topic) return help;
       const rows = await access(file, false, all => extract(all, topic).slice(-10).reverse());
       return ['个人档案 · ' + topic + '（仅本机显示）',
@@ -113,21 +163,14 @@ export function createProfileDesk({file}) {
     },
     async discuss(raw) {
       if (!/^\/profile\s+聊(?:\s|$)/u.test(raw.trim())) return null;
-      const [, target, question] = /^\/profile\s+聊\s+#?([^\s]+)\s+([\s\S]+)$/u.exec(raw.trim()) ?? [];
+      const [, name, question] = /^\/profile\s+聊\s+#?([^\s]+)\s+([\s\S]+)$/u.exec(raw.trim()) ?? [];
+      const target = readTopic(name);
       if (!(topics.includes(target) || idPattern.test(target)) || !question?.trim())
         throw Error('用法：/profile 聊 <类别或记录ID> <想聊的问题>。只发送所选片段。');
       return selection(target,question);
     },
     async decide(input) {
       if (!pending) return '';
-      if (pending.read) {
-        if (input === 'n') { pending=null; return '这次没有发送档案内容。'; }
-        if (input !== 'y') return '请先核对节选，选择同意或不发送。';
-        const {topic,read}=pending;
-        const actual=await selection(topic,read.question);
-        pending=null;
-        return actual.excerpt===read.excerpt ? read : '档案在预览后已变更，这次没有发送。';
-      }
       if (input === 'n') { pending = null; return '没有写入个人档案。'; }
       const revise = /^other\s+([\s\S]+)$/u.exec(input);
       if (revise) { pending.record.text = clean(revise[1]); return ''; }
