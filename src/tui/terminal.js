@@ -10,7 +10,7 @@ export { terminalFrame } from './frame.js';
 
 const holdsRow = (range, row) => range && row >= range.from && row < range.from + range.count;
 
-export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText, replayable = false, scrollKeys = false } = {}) {
+export async function driveTerminal(lobby, { input = process.stdin, output = process.stdout, firstQuestion, clipboard, copyText, replayable = false, scrollKeys = false, resident } = {}) {
   const wait = Promise.withResolvers();
   const originalRaw = Boolean(input.isRaw);
   let buffer = [];
@@ -215,7 +215,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   function keypress(text, key = {}) {
     pointer.cancel();
     const name = key.name;
-    if (key.ctrl && (name === 'c' || name === 'd')) return wait.resolve();
+    if (key.ctrl && (name === 'c' || name === 'd')) return resident ? showPointerNotice(resident.leaveHint) : wait.resolve();
     const view = lobby.snapshot();
     if (view.modelMenu) {
       lobby.modelKey?.(name);
@@ -251,6 +251,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
       if (clipboardPending) return;
       const draft = serializeDraft(buffer);
       const folded = buffer.some((unit) => typeof unit !== 'string');
+      if (resident && !folded && draft.text.trim() === '/quit') { clearDraft(); return showPointerNotice(resident.leaveHint); }
       if (!reviewOther && !folded && draft.text.trim() === '/paste') { clearDraft(); return pasteClipboard(); }
       if (view.busy && (reviewOther || folded || draft.text.trim() !== '/brief')) return;
       if (reviewOther && !draft.text.trim()) return;
@@ -275,6 +276,11 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   process.once('SIGTERM', wait.resolve);
   let stopInput;
   try {
+    if (resident) {
+      resident.editing = () => Boolean(buffer.length || clipboardPending || reviewOther);
+      resident.signal.addEventListener('abort', wait.resolve, {once:true});
+      if (resident.signal.aborted) wait.resolve();
+    }
     input.setRawMode(true);
     stopInput = listenToTerminalInput(input, keypress, (direction) => scrollBy(direction * 3), pasteText, mouse);
     input.resume();
@@ -283,6 +289,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
     if (firstQuestion !== undefined) afterSubmit(lobby.sendFirst(firstQuestion));
     await wait.promise;
   } finally {
+    resident?.signal.removeEventListener('abort', wait.resolve);
     closed = true;
     clearInterval(animation);
     clearTimeout(pointerTimer);

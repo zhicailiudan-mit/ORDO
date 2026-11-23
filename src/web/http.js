@@ -56,11 +56,14 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     if (client.recheckDevice) void client.recheckDevice();
     else client.write(': keepalive\n\n');
   }},20000).unref();
+  let working = 0, draining = false;
   const server = createServer((req,res) => {
+    if (draining) return json(res,503,{error:'ORDO 正在安全重启，请稍后重连。'});
+    working++;
     handle(req,res).catch(err => {
       if (!res.headersSent && !res.destroyed) json(res,err.status || 500,{error:err.status ? err.message : '未能完成操作，请在电脑上检查服务。'});
       else res.destroy();
-    });
+    }).finally(() => { working--; });
   });
   async function handle(req,res) {
     for (const [key,value] of Object.entries({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
@@ -141,6 +144,7 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
     local = 'http://127.0.0.1:' + server.address().port;
     const pairing = '本次配对码：' + code + '\n' + (origin ? '手机 Safari：' + origin : '仅在本机开放：' + local + '（尚未连接 Tailscale）');
-    return { url:local,code,desktop:view.desktop(pairing),close };
+    return {url:local,code,desktop:view.desktop(pairing),close,
+      working: () => Boolean(working || photos.pending),drain: () => { draining = true; }};
   } catch (error) { await close(); throw error; }
 }

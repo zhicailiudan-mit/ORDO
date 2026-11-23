@@ -63,6 +63,7 @@ export async function moduleReview({ workspace, directory, connect, idleMs, onHi
   }
   return {
     get cursor() { return book.cursor; },
+    get running() { return Boolean(running); },
     get approval() { return approval; },
     get preview() { return approval?.grant ? permitText(approval.retry) : approval && previewEvolution(approval); },
     brief, schedule,

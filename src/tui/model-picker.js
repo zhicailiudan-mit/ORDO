@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { clean, clip } from './layout.js';
 import { ink, palette as p } from './theme.js';
 
@@ -5,7 +6,7 @@ const position = (items, value) => Math.max(0, items.findIndex(({ id }) => id ==
 const name = ({ model, effort } = {}) => model ? `${model}${effort ? ' / ' + effort : ''}` : '跟随 Codex';
 
 export function createModelPicker(load, changed, choose) {
-  let menu, models, loading, scope = 0, revision = 0;
+  let menu, models, loading, scope = 0, revision = randomInt(2 ** 40);
   const outdated = () => Object.assign(new Error('模型选择已变化，请重新打开模型列表。'), { code: 'MODEL_CHANGED' });
   async function catalog(current) {
     const mount = scope, request = loading ??= load();

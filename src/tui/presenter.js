@@ -40,13 +40,13 @@ function takeAlerts(text, incidents) {
 }
 
 export async function createPresenter(workspace, { connect = openCodexSession, reviewConnect = connect, reviewIdleMs,
-  discover = readCodexModels, open = openDestination, initialModule, refreshEvery = 850 } = {}) {
+  discover = readCodexModels, open = openDestination, initialModule, initialPreference, refreshEvery = 850 } = {}) {
   const readFocus = () => readFile(join(workspace, 'global', 'focus.md'), 'utf8').then(brief, () => []);
   let core, pending, mounted, note = '', anchor = '', entries = [], listener = () => {};
   const quotes = createWaitingQuotes(createQuoteDraw(workspace), () => listener());
   let archiveReceipt = false;
   let asked = false, focus = await readFocus(), seenBrief = 0;
-  let connected, defaults, preference;
+  let connected, defaults, preference = initialPreference;
   let seenWorkspace, disposed = false;
   const picker = createModelPicker(async () => {
     const scope = mounted;
@@ -264,6 +264,7 @@ export async function createPresenter(workspace, { connect = openCodexSession, r
     },
     setModel: (model, effort, revision) => picker.select(model, effort, revision),
     modelKey: (name) => picker.key(name),
+    selectedModel: () => preference,
     interrupt() {
       if (!pending?.phase || pending.phase === 'checking' || pending.cancelled) return;
       pending.cancelled = true;

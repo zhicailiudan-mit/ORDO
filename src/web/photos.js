@@ -22,6 +22,7 @@ export async function openPhotos(workspace) {
     await rm(entry.path,{force:true});
   }
   return {
+    get pending() { return images.size > 0; },
     async add(buf,type,owner) {
       if (images.size >= 8) throw invalid(429,'待发送图片太多，请先发送或稍后重试。');
       const ext = extension(buf,type);

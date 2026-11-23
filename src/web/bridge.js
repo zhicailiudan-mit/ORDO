@@ -7,7 +7,7 @@ const selection = settings => settings?.model ? {model:settings.model,effort:set
 // The terminal owns the same presenter. A phone reconnect never mounts another module or starts a new turn.
 export function bridge(presenter) {
   const listeners = new Set();
-  let selected, history = [], historyError = '', loading = Promise.resolve(), generation = 0;
+  let selected, history = [], historyError = '', loading = Promise.resolve(), generation = randomUUID();
   let approvalText, approvalKey;
   const notify = () => { for (const fn of listeners) fn(); };
   function changed() {
@@ -15,7 +15,7 @@ export function bridge(presenter) {
     const id = view.home ? null : view.module;
     if (selected !== id) {
       selected = id;
-      const current = ++generation;
+      const current = generation = randomUUID();
       history = [];
       historyError = '';
       const dir = view.modules.find((m) => m.id === id)?.directory;

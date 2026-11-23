@@ -70,6 +70,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
       ].filter(Boolean).join('\n\n'),
       home: !module,
       busy,
+      reviewRunning: Boolean(review?.running),
       approval: Boolean(approvalKind),
       approvalKind,
       exam: examSnapshot(),
