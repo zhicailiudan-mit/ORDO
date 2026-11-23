@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { bridge, invalid } from './bridge.js';
 import { openPhotos, photoLimit } from './photos.js';
+import { iphoneAccess } from './trusted-iphone.js';
 
 const types = { html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
   webmanifest:'application/manifest+json',svg:'image/svg+xml',png:'image/png' };
@@ -25,7 +26,7 @@ async function payload(req) {
   throw invalid(400,'请求格式错误。');
 }
 
-export async function openWeb(presenter,{workspace,port=43171,origin}) {
+export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust=iphoneAccess()}) {
   // A private HTTPS reverse proxy is optional. Its public origin must be pinned, never taken from forwarded headers.
   if (origin && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/iu.test(origin)) throw Error('外部地址应为没有路径的 HTTPS 地址。');
   const photos = await openPhotos(workspace), view = bridge(presenter);
@@ -51,7 +52,10 @@ export async function openWeb(presenter,{workspace,port=43171,origin}) {
     for (const client of peers) publish(client,f);
   }
   const off = view.listen(()=>{ if (peers.size && !frame) frame = setTimeout(emit,65); });
-  const pulse = setInterval(()=>{for (const client of peers) client.write(': keepalive\n\n');},20000).unref();
+  const pulse = setInterval(()=>{for (const client of peers) {
+    if (client.recheckDevice) void client.recheckDevice();
+    else client.write(': keepalive\n\n');
+  }},20000).unref();
   const server = createServer((req,res) => {
     handle(req,res).catch(err => {
       if (!res.headersSent && !res.destroyed) json(res,err.status || 500,{error:err.status ? err.message : '未能完成操作，请在电脑上检查服务。'});
@@ -87,8 +91,10 @@ export async function openWeb(presenter,{workspace,port=43171,origin}) {
       res.setHeader('Set-Cookie','ordo_phone='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(req.headers.origin === origin ? '; Secure' : ''));
       return json(res,200,{ok:true});
     }
-    const token = /(?:^|;\s*)ordo_phone=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
-    if (!sessions.has(token)) throw invalid(401,'请先在本机终端查看配对码。');
+    const paired = /(?:^|;\s*)ordo_phone=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
+    const device = sessions.has(paired) ? undefined : await deviceTrust(req,origin);
+    const token = device || (sessions.has(paired) && paired);
+    if (!token) throw invalid(401,'请先在本机终端查看配对码。');
     if (req.method === 'GET' && url === '/api/models') return json(res,200,await view.models());
     if (req.method === 'GET' && ['/api/state','/api/events'].includes(url)) {
       await view.ready();
@@ -96,6 +102,10 @@ export async function openWeb(presenter,{workspace,port=43171,origin}) {
       if (peers.size >= 16) throw invalid(429,'已打开太多连接。');
       res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','X-Accel-Buffering':'no'});
       res.compact = req.url === '/api/events?compact=1'; res.write('retry: 1500\n'); publish(res,frames());
+      if (device) res.recheckDevice = async () => {
+        if (await deviceTrust(req,origin) !== device) res.end();
+        else if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n');
+      };
       peers.add(res); res.once('close',()=>peers.delete(res)); return;
     }
     if (req.method === 'POST' && url === '/api/image') {
