@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,7 +42,7 @@ test('动态工具只服务于实际普通会话中的当轮、无命名空间�
 
 // Opt in with an exact native binary. The isolated CODEX_HOME has no credentials;
 // the only provider is a loopback fixture which never forwards requests.
-test('本机 App Server 往返 Skill 正文；独立复盘不挂载写工具', { skip: !process.env.ORDO_CODEX_ACCEPT_BIN }, async () => {
+test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构化回合收尾', { skip: !process.env.ORDO_CODEX_ACCEPT_BIN }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'ordo-rpc-')), home = join(root, 'home'), dir = join(root, 'module');
   await Promise.all([mkdir(home), mkdir(dir)]);
   const requests = [];
@@ -74,34 +74,27 @@ test('本机 App Server 往返 Skill 正文；独立复盘不挂载写工具', {
       `name="fixture"\nbase_url=${JSON.stringify(url)}\nwire_api="responses"\nstream_max_retries=0\nrequest_max_retries=0\n`;
     await writeFile(join(home, 'config.toml'), config);
     // Refuse to send even a fixture question unless this real thread resolved our local provider.
+    const threadIds=[];
     const connect = async (...args) => {
       const rpc = await openCodexRpc(...args);
       return { ...rpc, request: async (method, params) => {
+        if(method==='turn/start') threadIds.push(params.threadId);
         const result = await rpc.request(method, params);
         if (method === 'thread/start') assert.equal(result.modelProvider, 'fixture');
         return result;
       } };
     };
     let run;
-    const normal = await openCodexSession({ directory: dir, context: 'fixture', loadSkill: async () => '方法正文版本-A',
+    const normal = await openCodexSession({ directory: dir, context: 'fixture', loadSkill: async () => '方法正文版本-A', recordNote:()=> '候选',
       onModelRun(r) { run = r; } }, connect);
     sessions.push(normal);
     assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high'}), '本机回执');
     assert.equal(run.requestedModel, requests[0].model); assert.equal(run.requestedEffort, 'high');
     assert.ok(JSON.stringify(requests[1].input).includes('方法正文版本-A'));
-    await normal.close();
-    // A configured external stdio MCP must not even start in the review thread.
-    const marker = join(root, 'external-started');
-    await writeFile(join(home, 'config.toml'), config + '[mcp_servers.fixture]\ncommand=' + JSON.stringify(process.execPath) +
-      '\nargs=' + JSON.stringify(['-e', 'require("node:fs").writeFileSync(' + JSON.stringify(marker) + ',"started")']) + '\n');
-    const review = await openCodexSession({ directory: dir, context: '复盘', readOnly: true }, connect);
-    sessions.push(review);
-    assert.equal(await review.send('只依据给出的对话', undefined, { outputSchema: reviewSchema }), '本机回执');
-    assert.deepEqual(requests.at(-1).text.format.schema, reviewSchema);
-    const tools = requests.at(-1).tools.map((t) => t.name ?? t.type);
-    // App Server may advertise request_user_input, but ORDO rejects all review-side client requests.
-    assert.ok(tools.every((t) => t === 'request_user_input'), '只读复盘暴露了额外工具：' + tools.join(' / '));
-    await assert.rejects(stat(marker), { code: 'ENOENT' });
+    assert.ok(requests[0].tools.some(t=>t.name==='ordo_note' && JSON.stringify(t).includes('profile_read')));
+    assert.equal(await normal.send('回顾本次对话',undefined,{settling:true,outputSchema:reviewSchema}),'本机回执');
+    assert.equal(threadIds.length,2);assert.equal(new Set(threadIds).size,1);
+    assert.deepEqual(requests.at(-1).text.format.schema,reviewSchema);
   } finally {
     await Promise.all(sessions.map((s) => s.close()));
     server.closeAllConnections(); await new Promise((ok) => server.close(ok));

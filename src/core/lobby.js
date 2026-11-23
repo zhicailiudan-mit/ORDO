@@ -1,4 +1,5 @@
-import { openCodexSession } from '../adapters/codex-session.js';
+import { openModuleSession } from '../adapters/module-session.js';
+import { createProfileDesk } from './profile.js';
 import { archivePreview, proposeArchive } from './archive.js';
 import { saveArchive } from './archive-files.js';
 import { loadModuleContext, readFocus } from './context.js';
@@ -11,19 +12,19 @@ import { addQuote, readQuotePools } from './quotes.js';
 import { changeIncidents, liveIncidentNotice, openIncidents, recordAutoIncidents } from './incidents.js';
 import { incidentOverview, moduleWelcome, overview, readOverview } from './overview.js';
 import { savedProgress } from './progress.js';
-import { hostReviews } from './module-review.js';
+import { moduleReview } from './module-review.js';
 import { formatRecovery, recoveryTurns, withModuleLock } from './session-log.js';
 import { findModule, routeInput } from './router.js';
 import { readSkillByName, skillVersion } from './skills.js';
 
-export async function openLobby(workspace, { connect = openCodexSession, reviewConnect = connect,
-  reviewIdleMs = 60_000, openFile, describeModule, initialModule } = {}) {
+export async function openLobby(workspace, { connect = openModuleSession, openFile, describeModule, initialModule } = {}) {
   let modules;
   let incidents;
   let module;
   let dialogue;
   let baseContext = '';
-  let review, recovered = '', reviewHint = '', seenCursor;
+  let review, profile, closing = false, recovered = '', reviewHint = '';
+  const desks = new Map();
   let exam, examRequest;
   let body = '';
   let notice = '';
@@ -35,13 +36,9 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   let onChange = () => {};
   let draft;
   let mounted, workspaceUpdate, lastStamp, editWarning, revising = false;
+  let routingChanged = false;
   let activeInput, briefVersion = 0;
   let quotes;
-  const reviews = hostReviews({ workspace, connect: reviewConnect, idleMs: reviewIdleMs,
-    onHint(directory, message) {
-      if (!stopped && review && module?.directory === directory) { reviewHint = message; onChange(); }
-    } });
-
   function examSnapshot() {
     if (!exam) return undefined;
     return {
@@ -55,26 +52,28 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     };
   }
 
+  const agentName=()=>module?.foreground?.provider==='agy'?'agy':'Codex';
+
   function snapshot() {
     const count = openIncidents(incidents).length;
     const hygiene = count ? `DIRTY (${count})` : 'CLEAN';
     const name = module?.id ?? 'lobby';
     const gate = name === 'ops' && count > 0;
     const mode = exam ? 'EXAM' : gate ? 'GATE' : 'EXPLORE';
-    const approvalKind = draft ? 'archive' : exam?.settlement ? 'exam' : review?.approval ? (review.approval.grant ? 'grant' : 'evolution') : undefined;
+    const approvalKind = draft ? 'archive' : exam?.settlement ? 'exam' : review?.approval ? 'evolution' : profile?.approval ? 'profile' : undefined;
     return {
       header: `[ORDO] MODULE: ${name} | MODE: ${mode} | HYGIENE: ${hygiene}`,
       compactHeader: `ORDO ${name} ${mode} ${hygiene}`,
       body: [
         gate && !draft && !exam?.settlement && incidentOverview(incidents) + '\n用 /incident close <ID> <回执文件> 结案。',
-        draft ? archivePreview(draft) : exam?.settlement ? examSettlementPreview(exam.settlement) : review?.preview ?? body,
-        reply && `Codex: ${reply}`,
+        draft ? archivePreview(draft) : exam?.settlement ? examSettlementPreview(exam.settlement) : (review?.preview || profile?.preview || body),
+        reply && `${agentName()}: ${reply}`,
         notice,
         !approvalKind && reviewHint,
       ].filter(Boolean).join('\n\n'),
       home: !module,
       busy,
-      reviewRunning: reviews.running,
+      reviewRunning: closing,
       approval: Boolean(approvalKind),
       approvalKind,
       exam: examSnapshot(),
@@ -109,50 +108,50 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   }
 
   async function mount(target) {
-    const nextReview = await reviews.get(target.directory);
+    const nextReview = await moduleReview(workspace,target.directory);
     const stamp = await workspaceStamp(workspace, modules, target);
     const [next, nextQuotes, history] = await Promise.all([readMount(target), readQuotePools(workspace, target),
-      recoveryTurns(target.directory, nextReview.cursor)]);
+      target.foreground?.provider === 'agy' ? [] : recoveryTurns(target.directory, nextReview.book.cursor,nextReview.book.closures)]);
     if (!stopped) await release();
     if (stopped) return;
     module = target;
     review = nextReview;
     recovered = formatRecovery(history);
-    seenCursor = review.cursor;
+
+    profile = undefined;
+    if (target.profile) {
+      if (!desks.has(target.profile)) desks.set(target.profile,createProfileDesk({file:target.profile}));
+      profile=desks.get(target.profile);
+    }
     reviewHint = review.brief();
     mounted = { ...next.visible, recent: history.at(-1) };
     baseContext = [next.context, recovered].filter(Boolean).join('\n\n');
     quotes = nextQuotes;
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
+    const desk=profile;
     dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, connect,
-      foreground: () => module.foreground });
-    review.schedule();
+      foreground: () => module.foreground, proposeProfile:desk && ((n,question)=>n.kind==='profile_read' ? desk.requestRead({topic:n.topic,question}) : desk.propose(n)) });
     body = moduleWelcome(module, next);
     onChange();
   }
 
   async function reloadWorkspace(force = false) {
     const stamp = await workspaceStamp(workspace, modules, module);
-    if (!force && stamp === lastStamp && (!review || seenCursor === review.cursor)) return;
+    if (!force && stamp === lastStamp) return;
     lastStamp = stamp;
     const [nextModules, nextIncidents] = await readOverview(workspace);
     const current = module && nextModules.find(({ id }) => id === module.id);
     if (module && !current) throw new Error(`当前模块 ${module.id} 的 module.yaml 不可用。`);
+    routingChanged = Boolean(module && ((module.foreground?.provider ?? 'codex') !== (current.foreground?.provider ?? 'codex') || module.profile !== current.profile));
+    if (routingChanged) throw new Error('模块的提供方或档案目标已更换。请先 /list 回大厅再进入，原话已保存。');
     const [next, nextQuotes] = await Promise.all([current && readMount(current), readQuotePools(workspace, current)]);
     const focus = next ? next.focus : (await Promise.all([readFocus(workspace), readHygiene(workspace)]))[0];
     [modules, incidents] = [nextModules, nextIncidents];
     quotes = nextQuotes;
     if (next) {
       module = current;
-      let recent = mounted?.recent;
-      if (review && seenCursor !== review.cursor) {
-        const tail = await recoveryTurns(current.directory, review.cursor);
-        recent = tail.at(-1);
-        recovered = formatRecovery(tail);
-        seenCursor = review.cursor;
-      }
-      mounted = { ...next.visible, recent };
+      mounted = { ...next.visible, recent:mounted?.recent };
       baseContext = [next.context, recovered].filter(Boolean).join('\n\n');
       dialogue.updateContext(exam ? baseContext + '\n\n' + exam.overlay : baseContext);
     } else body = overview(modules, incidents);
@@ -168,9 +167,11 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
 
   async function release() {
     clearExam();
+    routingChanged = false;
     baseContext = '';
     recovered = reviewHint = '';
-    if (!stopped) review?.schedule();
+    profile?.cancelRead();
+    profile = undefined;
     review = undefined;
     const previous = dialogue;
     dialogue = undefined;
@@ -217,10 +218,22 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
       busy = true;
       revising = /^other\s/u.test(choice);
       onChange();
-      const message = await review.decide(choice);
+      const message = await review.decide(choice, dialogue.liveSession);
       notice = message;
       reviewHint = review.brief();
       if (!review.approval) await refreshIfChanged();
+      return;
+    }
+    if (profile?.approval && !draft) {
+      await refreshIfChanged();
+      if (routingChanged) {profile.cancelRead(); notice='档案目标已改变，请先回大厅再进入。'; return;}
+      const decision=await profile.decide(choice);
+      if (typeof decision==='object') {
+        if (!dialogue?.liveSession || stopped) {notice='原对话已结束，本次没有发送档案。'; return;}
+        return speak(decision.question,[],decision.excerpt);
+      }
+      notice=decision;
+      if (!profile.approval) await refreshIfChanged();
       return;
     }
     if (choice === 'n') {
@@ -267,10 +280,10 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     await returnAfterArchive([`已保存：${approved.changes.map(({ file }) => file).join('、')}。${warning ?? ''}`, approved.advisory].filter(Boolean).join('\n'));
   }
 
-  async function speak(input, attachments) {
-    review?.suspend();
+  async function speak(input, attachments, excerpt) {
     await refreshIfChanged();
     if (stopped) return;
+    if (routingChanged) throw Error('模块的提供方或档案目标已更换。请先 /list 再进入。');
     const current = dialogue;
     activeInput = input;
     body += `\n\n你: ${input}`;
@@ -280,12 +293,13 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     try {
       result = await current.speak(input, (text) => { reply = text; onChange(); }, attachments, {
         mode: exam ? 'EXAM' : module.id === 'ops' && openIncidents(incidents).length ? 'GATE' : 'EXPLORE',
-        boundSkills: exam ? [exam.gate] : [],
+        boundSkills: exam ? [exam.gate] : [], excerpt,
       });
       if (!result) return;
-      body += result.text ? `\n\nCodex: ${result.text}` : '\n\nCodex 没有返回文本。';
+      body += result.text ? `\n\n${agentName()}: ${result.text}` : `\n\n${agentName()} 没有返回文本。`;
+      if (result.notice) notice=result.notice;
     } catch (error) {
-      if (reply) body += `\n\nCodex: ${reply}`;
+      if (reply) body += `\n\n${agentName()}: ${reply}`;
       throw error;
     } finally {
       reply = '';
@@ -372,14 +386,15 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   }
 
   async function act(input, attachments, asMessage) {
-    if ((draft || exam?.settlement || review?.approval) && input.trim() !== '/quit') return decide(input);
+    const localClose = !asMessage && input.trim() === '/close';
+    if ((draft || exam?.settlement || ((review?.approval || profile?.approval) && !localClose)) && input.trim() !== '/quit') return decide(input);
     const action = asMessage && module ? { type: 'message', text: input } : routeInput(input, modules, module, { inExam: Boolean(exam) });
     notice = '';
     switch (action.type) {
       case 'quit':
         stopped = true;
         draft = undefined;
-        await Promise.all([release(), reviews.close()]);
+        await release();
         return;
       case 'open': {
         if (!openFile) throw new Error('/open 需要交互式终端。');
@@ -392,8 +407,17 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
         return;
       }
       case 'exam':
+        if (module.foreground?.provider==='agy') {notice='私人交流模块不进行 EXAM 考核。'; return;}
         await handleExam(action);
         return;
+      case 'profile': {
+        await refreshIfChanged();
+        if (routingChanged) throw Error('档案目标已更换，请先回大厅再进入。');
+        const discuss=await profile.discuss(action.text);
+        if (discuss) return speak(discuss.question,[],discuss.excerpt);
+        notice=await profile.command(action.text);
+        return;
+      }
       case 'evolve':
         notice = await review.command(action.command);
         reviewHint = review.brief();
@@ -403,14 +427,29 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
           notice = '当前处于 EXAM 考核中，请先用 /exam end 结案落盘，或用 /exam abort 取消后再 /close。';
           return;
         }
-        if (!action.review) {
-          const summary = await savedProgress(module.directory);
-          const recent = await recoveryTurns(module.directory, review.cursor);
-          return returnAfterArchive([summary, recent.length ? '近期原话已保存，重新进入模块时可直接接续。' : ''].filter(Boolean).join('\n\n'));
+        if (!action.review || module.foreground?.provider==='agy') {
+          const current=dialogue, directory=module.directory;
+          await refreshIfChanged();
+          const privateModule=module.foreground?.provider==='agy' || routingChanged;
+          let receipt=privateModule?'已结束本次交流。':'';
+          if (current.completedTurns.length) {
+            busy=closing=true; notice='正在请本模块原会话收尾…'; onChange();
+            try {
+              receipt=await review.finish(current,privateModule,()=>!stopped && !routingChanged && current===dialogue);
+            } finally {closing=false;}
+          }
+          if (stopped) return;
+          if (current.lostTurns) receipt+=' 原先失联会话的原话保留，未另建线程补审。';
+          const summary = privateModule?'':await savedProgress(directory);
+          return returnAfterArchive([receipt,summary].filter(Boolean).join('\n\n'));
         }
         const current = dialogue;
         if (!current?.transcript.length) {
           notice = '当前模块没有可结算的对话；可以用 /list 回大厅。';
+          return;
+        }
+        if (!current.liveSession || current.lostTurns) {
+          notice='深度归档需要完整的原会话。原话已保存；未新建线程重审，可用 /close 结束。';
           return;
         }
         await refreshIfChanged();
@@ -418,7 +457,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
         busy = true;
         onChange();
         const directory = module.directory;
-        const session = await current.getSession();
+        const session = current.liveSession;
         if (!session || stopped) return;
         const proposed = await proposeArchive(workspace, directory, session, current.transcript, current.signaled);
         if (!stopped) {
@@ -495,10 +534,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
   function submit(input, { attachments, asMessage } = {}) {
     if (stopped || !input.trim()) return;
     if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachments, asMessage })) : undefined;
-    review?.suspend();
-    return run(() => act(input, attachments, asMessage)).finally(() => {
-      if (!exam && !examRequest && !draft && !stopped) review?.schedule();
-    });
+    return run(() => act(input, attachments, asMessage));
   }
 
   await refresh();
@@ -511,7 +547,6 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     lastStamp = await workspaceStamp(workspace, modules);
     quotes = await readQuotePools(workspace);
   }
-  notice = await reviews.resume(modules.filter(m => m.id !== module?.id));
   return {
     snapshot,
     listen(listener) {
@@ -527,7 +562,7 @@ export async function openLobby(workspace, { connect = openCodexSession, reviewC
     },
     async shutdown() {
       stopped = true;
-      await Promise.all([release(), reviews.close(), inFlight]);
+      await Promise.all([release(), inFlight]);
     },
   };
 }

@@ -38,7 +38,7 @@ function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
 
-export async function openCodexSession({ directory, context, loadSkill, onModelRun, readOnly = false }, connect = openCodexRpc) {
+export async function openCodexSession({ directory, context, loadSkill, recordNote, onModelRun }, connect = openCodexRpc) {
   let threadId, active, settings;
 
   function tryInterrupt(run) {
@@ -97,36 +97,29 @@ export async function openCodexSession({ directory, context, loadSkill, onModelR
   }
 
   async function tool(call) {
-    if (!active || active.cancelled || readOnly || call?.threadId !== threadId || !call.turnId ||
-        active.turnId !== call.turnId || call.namespace != null || call.tool !== 'ordo_load_skill' ||
+    if (!active || active.cancelled || call?.threadId !== threadId || !call.turnId ||
+        active.turnId !== call.turnId || active.settling || call.namespace != null) throw new Error('本轮不开放方法工具。');
+    if (call.tool === 'ordo_note' && recordNote) return {success:true,contentItems:[{type:'inputText',text:await recordNote(call.arguments)}]};
+    if (call.tool !== 'ordo_load_skill' ||
         !loadSkill || typeof call.arguments?.id !== 'string' || Object.keys(call.arguments).length !== 1) {
       throw new Error('本轮没有此 Skill 调用。');
     }
     const text = await loadSkill(call.arguments.id);
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
-  const useSkill = !readOnly && loadSkill;
-  const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined, readOnly);
+  const useSkill=Boolean(loadSkill);
+  const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined);
   try {
-    const reviewOptions = readOnly ? { environments: [], selectedCapabilityRoots: [], config: { web_search: 'disabled' } } : {};
-    if (readOnly) {
-      // Config layers merge tables: an empty mcp_servers table does not disable
-      // inherited servers. Explicitly turn each off before starting the thread.
-      const { config } = await rpc.request('config/read', { cwd: directory, includeLayers: false });
-      reviewOptions.config.mcp_servers = Object.fromEntries(Object.keys(config.mcp_servers ?? {})
-        .map((name) => [name, { enabled: false }]));
-    }
     const opened = await rpc.request('thread/start', {
-      cwd: directory, sandbox: readOnly ? 'read-only' : codexSandbox, approvalPolicy: 'never', ephemeral: true,
-      ...reviewOptions, developerInstructions: context,
+      cwd: directory, sandbox: codexSandbox, approvalPolicy: 'never', ephemeral: true,
+      developerInstructions: context,
       ...(useSkill && { dynamicTools: [{ type: 'function', name: 'ordo_load_skill', deferLoading: false,
         description: '按当前模块清单的 id 取得本轮使用的 Skill 正文和版本。', inputSchema: {
           type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false,
-        } }] }),
+        } }, ...(recordNote ? [{type:'function',name:'ordo_note',deferLoading:false,description:'仅在必要时留下本轮本人逐字短句。非写入，仅供收尾；本人档案另需同意。',
+            inputSchema:{type:'object',properties:{kind:{enum:['method','profile','profile_read'],type:'string'},text:{type:'string'},topic:{type:'string'},corrects:{type:'string'}},required:['kind','text'],additionalProperties:false}}] : [])] }),
     });
     if (!opened.thread?.id || opened.thread.path != null) throw new Error('Codex 未创建临时会话。');
-    if (readOnly && (opened.sandbox?.type !== 'readOnly' || opened.sandbox.networkAccess ||
-        opened.approvalPolicy !== 'never')) throw new Error('复盘未获得只读隔离，已中止。');
     threadId = opened.thread.id;
     settings = { model: opened.model, effort: opened.reasoningEffort };
   } catch (error) {
@@ -142,14 +135,15 @@ export async function openCodexSession({ directory, context, loadSkill, onModelR
         content: [{ type: 'input_text', text: 'ORDO 工作区已更新。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + context }],
       }] });
     },
-    async send(text, onDelta = () => {}, { outputSchema, model, effort, images = [], onProgress = () => {} } = {}) {
+    async send(text, onDelta = () => {}, { outputSchema, model, effort, settling = false, images = [], onProgress = () => {} } = {}) {
       if (active) throw new Error('Codex 仍在处理上一条消息。');
       const completion = Promise.withResolvers();
-      const run = active = { onDelta, report: onProgress, items: new Set(), tools: new Map(), ...completion };
+      const run = active = { settling, onDelta, report: onProgress, items: new Set(), tools: new Map(), ...completion };
       try {
         await Promise.all([rpc.request('turn/start', {
           threadId, input: [{ type: 'text', text, text_elements: [] },
             ...images.map((path) => ({ type: 'localImage', path }))], outputSchema, model, effort,
+          ...(settling && {sandboxPolicy:{type:'readOnly',networkAccess:false}}),
         }).then(({ turn }) => {
           run.turnId ??= turn?.id;
           settings = { model: model ?? settings.model, effort: effort ?? settings.effort };

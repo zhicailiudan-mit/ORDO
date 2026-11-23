@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readEvolution } from './evolution-store.js';
 import { lockActive } from './file-lock.js';
-import { hasJournalWork } from './session-log.js';
 import { readModule } from './modules.js';
 
 // Only project identifiers and enumerated outcomes leave this reader. Quotes, state,
@@ -15,26 +14,22 @@ const checks = {
 };
 async function inspect(directory, flag) {
   let book = await readEvolution(directory);
-  let owner;
-  if (book.permit === 'held' || book.applying) {
-    owner = await lockActive(directory, 'review');
-    if (owner === false) book = await readEvolution(directory); // a normal batch may just have committed
-  }
-  if (![undefined,'off','on','held'].includes(book.permit)) throw Error('permit');
-  const lines = [];
-  if (book.applying && owner === false) lines.push('查归档：有待恢复事务，核对本模块磁盘文件，不回放模型。');
-  else if (book.applying || book.permit === 'held' && owner !== false) {
-    lines.push(owner === true ? '模块事务仍在处理，不按失败统计。' : '不能确定事务是否仍在处理，不按失败统计。');
-  } else if (book.permit === 'held') {
-    flag('held'); lines.push('查调度：复盘已暂停（held），未确认是调用失败、结果无效还是中断；不自动重试。');
-  } else if (book.permit === 'on') {
-    lines.push(await hasJournalWork(directory, book.cursor) ? '已授权；游标后有已结束轮次，单次快照不判停滞。' : '已授权；游标后没有已结束轮次。');
-  } else lines.push('未开启额外调用；仅记录，不按失败统计。');
+  const owner = await lockActive(directory,'review'), lines=[];
+  if (owner) lines.push('模块事务仍在处理，不按失败统计。');
+  else if (book.applying) lines.push('查归档：有待恢复事务，核对本模块磁盘文件，不回放模型。');
+  else if (book.permit === 'held') { flag('held'); lines.push('旧后台复盘曾暂停，历史未重放。'); }
+  else lines.push('显式结束时由原会话收尾，不另开后台模型。');
+  const closures = Object.values(book.closures ?? {});
+  const incomplete=closures.filter(c=>c.status==='incomplete').length;
+  if (incomplete) lines.push('有 '+incomplete+' 场收尾未完成，原话保留，未自动重试。');
+  const started=closures.filter(c=>c.status==='closing').length;
+  if (started) lines.push('有 '+started+' 场已开始收尾、未见完成回执（可能仍在处理），不重发模型请求。');
+  if (closures.some(c=>c.status==='done')) lines.push('已有原会话收尾回执。');
   if (book.pending) lines.push('有待审批提案；等待决定是正常状态。');
   const latest = new Map();
   for (const h of book.history) {
     if (!h || !['accepted','rejected'].includes(h.decision)) throw Error('history');
-    if (h.decision === 'accepted' && skillFile.test(h.file)) latest.set(h.file, h);
+    if (h.decision === 'accepted' && !h.undoneAt && skillFile.test(h.file)) latest.set(h.file, h);
   }
   for (const [file, h] of latest) {
     const o = h.observation;

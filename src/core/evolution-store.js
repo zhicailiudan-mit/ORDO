@@ -69,9 +69,3 @@ export async function commitEvolution(directory, previous, next, changes = []) {
   await write(directory, { ...previous, applying: { next, changes } });
   await finish(directory, previous, next, changes);
 }
-
-export async function setReviewPermit(directory, permit) {
-  if (!['on', 'off', 'held'].includes(permit)) throw new Error('未知的复盘授权状态。');
-  const book = await recoverEvolution(directory);
-  await write(directory, { ...book, permit });
-}

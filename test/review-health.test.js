@@ -30,7 +30,7 @@ test('会诊只投影最新可核实的模块事实，隔离无效账本，不�
   const check=await reviewHealth(root);
   assert.match(check,/broken · 模块清单或状态无效/);
   assert.match(check,/ops · 账本或游标不可核验/);
-  assert.match(check,/os · 已授权；游标后没有已结束轮次/);
+  assert.match(check,/os · 显式结束时由原会话收尾/);
   assert.match(check,/有待审批提案/); assert.match(check,/skills\/x\.md：查加载/);
   assert.match(check,/模型条件不全/); assert.match(check,/未记载采纳版本/);
   assert.doesNotMatch(check,/跨模块|查执行|PRIVATE_SOURCE|not-registered/);
@@ -43,8 +43,8 @@ test('真实事务锁区分批次运行中的 held 与脱锁暂停，不执行�
   const os=await book(root,'os',{permit:'held',history:[record('skills/trace.md','recurred')]});
   const original=await readFile(os,'utf8'), directory=join(root,'modules','os');
   const during=await withModuleLock(directory,()=>reviewHealth(root));
-  assert.match(during,/os · 模块事务仍在处理/); assert.doesNotMatch(during,/查调度：复盘已暂停/);
+  assert.match(during,/os · 模块事务仍在处理/); assert.doesNotMatch(during,/旧后台复盘曾暂停/);
   const after=await reviewHealth(root);
-  assert.match(after,/os · 查调度：复盘已暂停/); assert.match(after,/skills\/trace.md：查执行/);
+  assert.match(after,/os · 旧后台复盘曾暂停/); assert.match(after,/skills\/trace.md：查执行/);
   assert.equal(await readFile(os,'utf8'),original);
 }));

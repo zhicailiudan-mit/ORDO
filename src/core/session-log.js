@@ -6,6 +6,7 @@ export function createJournal(directory) {
   const session = randomUUID();
   const pending = new Map();
   return {
+    session,
     async begin({ text, mode = 'EXPLORE', attachments = [] }) {
       const id = randomUUID();
       const refs = attachments.map(({ type, ref, path }) => ({ type, ref, path }));
@@ -13,12 +14,13 @@ export function createJournal(directory) {
       pending.set(id, start);
       return id;
     },
-    async finish(id, { text = '', interrupted = false, skills = [], modelRun } = {}) {
+    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note } = {}) {
       const start = pending.get(id);
       if (!start) throw new Error('不能重复结算或结算其他会话的输入。');
       pending.delete(id);
       try {
-        await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun });
+        const range = await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun, note });
+        return range[0] + range[1];
       } catch (error) { pending.set(id, start); throw error; }
     },
   };
@@ -44,7 +46,7 @@ async function turn(file, event, seq, end) {
   return {
     id, session: input.session, mode: input.mode, at: input.at, user: input.text,
     assistant: kind === 'input' ? '' : event.text, attachments: input.attachments ?? [],
-    skills: event.skills ?? [], ...(event.modelRun && { modelRun: event.modelRun }), status: kind === 'input' ? 'unfinished' : kind, seq,
+    skills: event.skills ?? [], ...(event.note && {note:event.note}), ...(event.modelRun && { modelRun: event.modelRun }), status: kind === 'input' ? 'unfinished' : kind, seq,
   };
 }
 
@@ -70,7 +72,7 @@ function excerpt(text, budget) {
   return text.length <= budget ? text : text.slice(0, budget / 2) + '…〔节选〕…' + text.slice(-budget / 2);
 }
 
-export function recentJournal(directory, { limit = 30, after = 0 } = {}) {
+export function recentJournal(directory, { limit = 30, after = 0, settled = {} } = {}) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('近期对话范围须为 1–100 轮。');
   return readSnapshot(directory, after, async (file, end) => {
     const seen = new Set(), recent = [];
@@ -79,17 +81,19 @@ export function recentJournal(directory, { limit = 30, after = 0 } = {}) {
     for await (const { event, seq } of records(file, 0, end, true)) {
       checked(event);
       if (seen.has(event.id)) continue;
-      if (seen.size === limit) break;
+      if (recent.length === limit) break;
       seen.add(event.id);
       if (seq <= after && event.kind !== 'input') continue;
-      recent.push(await turn(file, event, seq, end));
+      const t = await turn(file, event, seq, end);
+      if (t.status === 'complete' && t.mode !== 'EXAM' && settled[t.session]?.status === 'done' && seq <= settled[t.session].through) continue;
+      recent.push(t);
     }
     return recent.reverse();
   });
 }
 
-export async function recoveryTurns(directory, after = 0) {
-  return (await recentJournal(directory, { limit: 4, after })).map((t) => ({
+export async function recoveryTurns(directory, after = 0, settled = {}) {
+  return (await recentJournal(directory, { limit: 4, after, settled })).map((t) => ({
     mode: t.mode, status: t.status, user: excerpt(t.user, 640), assistant: excerpt(t.assistant, 1320),
     ...(t.attachments.length && { attachments: t.attachments.slice(0, 4).map(({ type, ref, path }) =>
       ({ type, ref, path: excerpt(path ?? '', 180) })) }),

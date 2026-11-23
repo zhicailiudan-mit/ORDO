@@ -65,13 +65,14 @@ export function routeInput(input, modules, activeModule, { inExam = false } = {}
         { type: 'notice', text: '请先进入模块再用 /close。' };
     }
     if (command === '/exam') return examCommand(text, activeModule);
+    if (command === '/profile') return activeModule?.profile ? {type:'profile', text} : {type:'notice',text:'当前模块没有绑定个人档案。'};
     if (command === '/evolve') {
       if (!activeModule) return { type: 'notice', text: '请先进入要复盘的模块。' };
       if (inExam) return { type: 'notice', text: '考核结束后可查看模块复盘。' };
-      if (args.length === 0 || args.length === 1 && ['on', 'off', 'retry'].includes(args[0])) {
+      if (args.length === 0 || args.length === 1 && ['undo', 'on', 'off', 'retry'].includes(args[0])) {
         return { type: 'evolve', command: args[0] ?? 'view' };
       }
-      return { type: 'notice', text: '用法：/evolve [on | off | retry]' };
+      return { type: 'notice', text: '用法：/evolve 查看改进；/evolve undo 撤回最近的自动方法更新。' };
     }
     if (command === '/explain' && !args.length && inExam) return { type: 'exam', action: 'end' };
     if (command === '/incident') return incidentCommand(text, activeModule);

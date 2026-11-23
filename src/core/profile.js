@@ -62,6 +62,11 @@ const extract = (records, target) => active(records).filter(r => r.topic === tar
 
 export function createProfileDesk({file}) {
   let pending;
+  async function selection(target, question) {
+    const rows = await access(file, false, all => extract(all, target).slice(-3));
+    if (!rows.length) throw Error('没有符合这次选择的有效记录，未发送给模型。');
+    return {question:question.trim(), excerpt:rows.map(r => `${r.date} · ${r.topic}：${r.text}`).join('\n')};
+  }
   async function propose({topic, text:raw, corrects}) {
     if (pending) throw Error('先处理当前档案草案，再留下一条。');
     const text = clean(raw);
@@ -82,12 +87,19 @@ export function createProfileDesk({file}) {
     get approval() { return Boolean(pending); },
     get preview() {
       if (!pending) return '';
+      if (pending.read) return ['本次续谈将发给当前模块 Agent 的内容：',pending.read.question,pending.read.excerpt,'y 同意发送以上节选 · n 不发送'].join('\n\n');
       const {old, record} = pending;
       return ['个人档案 · ' + record.topic, ...(old ? ['订正原记录：' + old.text] : []),
         '将记为（' + record.date + '）：' + record.text,
         'y 写入正本 · n 不记 · o 修改措辞'].join('\n');
     },
     propose,
+    async requestRead({topic,question}) {
+      if (pending || !topics.includes(topic) || !question?.trim()) throw Error('无法为本次请求准备阅读预览。');
+      pending={topic,read:await selection(topic,question)};
+      return '';
+    },
+    cancelRead() { if (pending?.read) pending=null; },
     async command(raw) {
       const text = raw.trim(), record = /^\/profile\s+记\s+(身体|心情|学业|生活)\s+(.+)$/u.exec(text);
       if (record) return propose({topic:record[1], text:record[2]});
@@ -104,12 +116,18 @@ export function createProfileDesk({file}) {
       const [, target, question] = /^\/profile\s+聊\s+#?([^\s]+)\s+([\s\S]+)$/u.exec(raw.trim()) ?? [];
       if (!(topics.includes(target) || idPattern.test(target)) || !question?.trim())
         throw Error('用法：/profile 聊 <类别或记录ID> <想聊的问题>。只发送所选片段。');
-      const rows = await access(file, false, all => extract(all, target).slice(-3));
-      if (!rows.length) throw Error('没有符合这次选择的有效记录，未发送给模型。');
-      return {question:question.trim(), excerpt:rows.map(r => `${r.date} · ${r.topic}：${r.text}`).join('\n')};
+      return selection(target,question);
     },
     async decide(input) {
       if (!pending) return '';
+      if (pending.read) {
+        if (input === 'n') { pending=null; return '这次没有发送档案内容。'; }
+        if (input !== 'y') return '请先核对节选，选择同意或不发送。';
+        const {topic,read}=pending;
+        const actual=await selection(topic,read.question);
+        pending=null;
+        return actual.excerpt===read.excerpt ? read : '档案在预览后已变更，这次没有发送。';
+      }
       if (input === 'n') { pending = null; return '没有写入个人档案。'; }
       const revise = /^other\s+([\s\S]+)$/u.exec(input);
       if (revise) { pending.record.text = clean(revise[1]); return ''; }

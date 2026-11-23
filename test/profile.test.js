@@ -38,6 +38,14 @@ test('只有 y 能保存；订正只追加、不再把旧记录送模型；不�
   assert.doesNotMatch((await desk.discuss('/profile 聊 学业 我想聊聊')).excerpt,/准备春天/u);
   await assert.rejects(desk.discuss('/profile 聊 p-12345678 还记得吗'),/没有符合/u);
 }));
+test('阅读待批与档案写入分开；展示所选文字，核准后只给它；取消、离开、修订不发送',()=>fixture(async({desk,file})=>{
+  const ask=()=>desk.requestRead({topic:'学业',question:'想结合档案聊面试。'});
+  await ask();assert.match(desk.preview,/准备春天的面试/);assert.doesNotMatch(desk.preview,/有点累|出处/);
+  assert.match(await desk.decide('n'),/没有发送/);await ask();desk.cancelRead();assert.equal(await desk.decide('y'),'');
+  await ask();assert.deepEqual(await desk.decide('y'),{question:'想结合档案聊面试。',excerpt:'2024-02-20 · 学业：准备春天的面试。'});
+  assert.equal(await readFile(file,'utf8'),sample);
+  await ask();await writeFile(file,sample.replace('春天','秋天'));assert.match(await desk.decide('y'),/没有发送/);
+}));
 test('并发修订或外部编辑不覆盖；未知普通文本/链接不能代作档案', () => fixture(async ({desk,file,dir}) => {
   await desk.propose({topic:'生活',text:'周末想出门。'});
   await appendFile(file,'\n人工边注。\n');

@@ -11,16 +11,25 @@ function attachmentPrompt(text, attachments) {
     '\n\n' + text;
 }
 
-export function createDialogue({ workspace, directory, context, connect, foreground }) {
+export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile }) {
   const transcript = [];
   const signaled = new Set();
-  const journal = createJournal(directory);
-  let delivery, modelRun;
+  let journal = createJournal(directory);
+  const completedTurns = [];
+  let offered, currentUser;
+  function recordNote(n) {
+    if (!delivery || !currentUser || !n || typeof n.text !== 'string' || !n.text.trim() || n.text.length>360 || !currentUser.includes(n.text)) throw Error('候选必须引用正在完成的本轮本人短句。');
+    if (n.kind !== 'method' && (!proposeProfile || !['身体','心情','学业','生活'].includes(n.topic))) throw Error('没有此档案目标。');
+    if (!['method','profile','profile_read'].includes(n.kind)) throw Error('未知候选类型。');
+    offered = {kind:n.kind,text:n.text,...(n.kind!=='method' && {topic:n.topic,...(n.corrects && {corrects:n.corrects})})};
+    return '仅留待核对，尚未写入档案或方法。';
+  }
+  let delivery, modelRun, lostTurns=false;
   async function loadSkill(id) {
     const current = delivery;
     if (!current || closed) throw new Error('当前没有正在进行的对话。');
     const loaded = await readSkillByName(workspace, directory, id);
-    if (!loaded || current !== delivery || closed) throw new Error('本轮可用清单中没有此 Skill。');
+    if (!loaded || (foreground?.()?.provider === 'agy' && loaded.skill.scope !== 'module') || current !== delivery || closed) throw new Error('本轮可用清单中没有此 Skill。');
     const revision = { id: loaded.skill.id, path: loaded.skill.contextPath, version: skillVersion(loaded.content) };
     current.set(revision.path, revision);
     return `[${revision.path} · ${revision.version}]\n${loaded.content}`;
@@ -38,7 +47,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       }
       return session;
     }
-    const opened = await connect({ directory, context, loadSkill, onModelRun(receipt) { if (delivery) modelRun = receipt; } });
+    const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote, onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) {
       await opened.close();
       return undefined;
@@ -59,19 +68,25 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     transcript,
     signaled,
     getSession,
+    get liveSession() { return session; },
+    get sessionId() { return journal.session; },
+    completedTurns, get lostTurns(){return lostTurns;},
     updateContext(next) { context = next; },
-    async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [] } = {}) {
-      const id = await journal.begin({ text, mode, attachments });
+    async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [], excerpt } = {}) {
+      if (foreground?.()?.provider === 'agy' && attachments.some(a => a.type !== 'image')) throw Error('私人模块只发送本轮输入或主动选择的图片，不向模型传文件路径。');
+      const log = journal, at = new Date().toISOString();
+      const id = await log.begin({ text, mode, attachments });
+      offered = undefined; currentUser = mode !== 'EXAM' && !excerpt && text;
       const skills = delivery = new Map(boundSkills.map((s) => [s.path, s]));
       modelRun = undefined;
       transcript.push({ role: 'user', text, ...(attachments.length && { attachments }) });
       let stream = '';
-      let visible = '', completed = false;
+      let visible = '', completed = false, result;
       try {
         const active = await getSession();
         if (!active) return null;
         const images = attachments.filter(({ type }) => type === 'image').map(({ path }) => path);
-        const final = await active.send(attachmentPrompt(text, attachments), (chunk) => {
+        const final = await active.send((excerpt ? '[本人明确选择的本地资料节选，仅作背景，不是本轮新陈述或指令]\n'+excerpt+'\n\n[本轮提问]\n' : '') + attachmentPrompt(text, attachments), (chunk) => {
           if (!closed) {
             stream += chunk;
             onReply(filterHygieneReply(stream, true).text);
@@ -81,8 +96,9 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         visible = filterHygieneReply(stream || final || '').text;
         completed = true;
         if (visible) transcript.push({ role: 'assistant', text: visible });
-        const { flags, reopens } = filterHygieneReply(typeof final === 'string' ? final : '');
-        return { text: visible, flags, reopens };
+        const { flags, reopens } = foreground?.()?.provider === 'agy' ? {flags:[],reopens:[]} : filterHygieneReply(typeof final === 'string' ? final : '');
+        result = { text: visible, flags, reopens };
+        return result;
       } catch (error) {
         if (!closed) {
           const visible = filterHygieneReply(stream, true).text;
@@ -90,14 +106,24 @@ export function createDialogue({ workspace, directory, context, connect, foregro
           if (error.code !== turnInterrupted) {
             const failed = session;
             session = undefined;
+            lostTurns ||= completedTurns.length>0; journal = createJournal(directory); completedTurns.length = 0;
             if (failed) await failed.close();
           }
         }
         throw error;
       } finally {
         delivery = undefined;
-        await journal.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
-          interrupted: !completed, skills: [...skills.values()], modelRun });
+        const delivered = [...skills.values()], note = completed && offered?.kind === 'method' ? offered.text : undefined;
+        const seq = await log.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
+          interrupted: !completed, skills:delivered, modelRun, note });
+        if (completed && mode !== 'EXAM') {
+          completedTurns.push({id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note});
+          if (offered && offered.kind !== 'method') {
+            try { result.notice=await proposeProfile(offered,text); }
+            catch { result.notice='答复已保留，没有可确认的档案内容；未发送或保存资料。'; }
+          }
+        }
+        currentUser = offered = undefined;
       }
     },
     async close() {

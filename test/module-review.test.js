@@ -1,199 +1,125 @@
 import assert from 'node:assert/strict';
-import { appendFile, readFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
-import { readEvolution, setReviewPermit } from '../src/core/evolution.js';
-import { recentJournal } from '../src/core/session-log.js';
 import { createPresenter } from '../src/tui/presenter.js';
-import { terminalFrame } from '../src/tui/frame.js';
-import { driveTerminal } from '../src/tui/terminal.js';
-import { plain } from '../src/tui/layout.js';
+import { readEvolution } from '../src/core/evolution.js';
+import { openLobby } from '../src/core/lobby.js';
+import { profileMarker } from '../src/core/profile.js';
 import { withWorkspace } from './workspace-fixture.js';
 
-async function until(check) {
-  for (let i = 0; i < 180; i++) { if (await check()) return; await delay(20); }
-  assert.fail('未等到预期状态。');
-}
-const empty = () => ({ state: null, memories: [], proposal: null, observations: [] });
-
-test('普通终端入口：直接关窗接续，授权空闲复盘，审批、真实方法加载和回看', () => withWorkspace(async (workspace) => {
-  const directory = join(workspace, 'modules/os'), skill = 'skills/trace.md';
-  await appendFile(join(directory,'module.yaml'),'foreground: {model: lecturer, effort: high}\n');
-  const file = (path) => readFile(join(directory, path), 'utf8');
-  const original = await file(skill), before = await file('memory.md');
-  const first = '以后都保留对象名，这次不要只列步骤。';
-  let reviews = 0, calls = 0;
-  const options = { initialModule: 'os', refreshEvery: 0, reviewIdleMs: 45,
-    connect: async ({ context, loadSkill, onModelRun }) => ({
-      async send(input, delta) {
-        const selected = { requestedModel:'lecturer', requestedEffort:'high' };
-        onModelRun(input === '同样方法再看一个对象' ? {...selected, reroutedTo:'other-model'} : selected);
-        let text = '按对象串起了两步。';
-        if (calls++ === 1) {
-          assert.ok(context.includes(first));
-          text = '仍接得上之前的提问。';
-        } else if (input === '同样方法再看丙和丁') {
-          text = '丙把对象移交给丁。'; // Correct-looking output alone does not prove the Skill was used.
-        } else if (calls > 2) {
-          const method = await loadSkill('trace');
-          assert.match(method, /新的方法正文/);
-          text = '甲把对象移交给乙。';
-        }
-        delta(text); return text;
-      }, async refreshContext() {}, async close() {},
-    }),
-    reviewConnect: async ({ readOnly }) => ({
-      async send(prompt, _, settings) {
-        reviews++;
-        assert.equal(readOnly, true);
-        assert.equal(settings.model, undefined); assert.equal(settings.effort, undefined);
-        const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)), t = input.turns[0];
-        assert.equal(t.modelRun.requestedModel,'lecturer');
-        if (t.user === '同样方法再看一个对象') assert.equal(t.modelRun.reroutedTo,'other-model');
-        const quote = { role: 'user', turn: t.id, quote: t.user };
-        return JSON.stringify(!input.observe.length ? { ...empty(),
-          state: { text: 'STATUS: 已讲交接，未验证\n下一步：核对下一个对象。', evidence: [quote] },
-          memories: [{ turn: t.id, quote: '以后都保留对象名', conflictsWith: null }],
-          proposal: { file: skill, remove: original, insert: '新的方法正文：讲清移交双方。', expected: '下次说明双方。',
-            reason: '缺少当前交接的主体。', evidence: [quote] },
-        } : { ...empty(), observations: [{ id: input.observe[0].id, turn: t.id, status: 'behavior_changed',
-          note: '一定只是 Skill 导致质量上升。', evidence: { role: 'assistant', turn: t.id, quote: t.assistant } }] });
-      }, async close() {},
-    }),
-  };
-  let view = await createPresenter(workspace, options);
-  const screen = () => terminalFrame(view.snapshot(), [], 0, Infinity, 72, 29).lines.map(plain).join('\n');
+const empty=()=>({state:null,memories:[],proposal:null,observations:[]});
+const index=text=>JSON.parse(text.slice(text.lastIndexOf('\n')+1));
+test('自然提出结合档案→只在本地预览类别→拒绝不发、确认才在原线程续谈；回大厅不泄私域状态',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os'),file=join(w,'private.md'),ask='想结合我的档案聊聊备考';
+  await appendFile(join(dir,'module.yaml'),"foreground: {provider: agy, model: private}\nprofile: '"+file+"'\n");
+  await writeFile(join(dir,'state.md'),'STATUS: 私人断点样本\n');
+  await writeFile(file,profileMarker+'\n- 2026-01-10 · 学业 · #p-12345678\n  内容：备考科目甲。\n  来源：出处不送\n\n- 2026-01-11 · 身体 · #p-22345678\n  内容：私密身体乙。\n  来源：另外的出处\n');
+  let opens=0; const calls=[];
+  const v=await openLobby(w,{initialModule:'os',connect:async({context,recordNote})=>{
+    opens++;assert.doesNotMatch(context,/查验模块状态|私密身体乙|出处不送/);return {close(){},refreshContext(){},
+      async send(text,emit,s){calls.push(text);if(s.outputSchema)return JSON.stringify(empty());
+        if(text===ask) recordNote({kind:'profile_read',text:'聊聊备考',topic:'学业'});
+        emit('好的。');return '好的。';}};
+  }});
   try {
-    await view.submit(first);
-    assert.equal(await file('memory.md'), before);
-    assert.doesNotMatch(await file('state.md'), /交接，未验证/);
-    await view.shutdown();
-    view = await createPresenter(workspace, options);
-    assert.match(screen(), /最近提问：以后都保留对象名/);
-    await view.submit('还能接续吗？');
-    await view.submit('/evolve on');
-    assert.match(screen(), /消耗额度或产生费用/);
-    await view.submit('n');
-    await delay(70);
-    assert.equal(reviews, 0);
-    await view.submit('/evolve on'); await view.submit('y');
-    await until(() => view.snapshot().reviewHint.includes('改进'));
-    assert.match(await file('state.md'), /已讲交接，未验证/);
-    assert.match(await file('memory.md'), /以后都保留对象名/);
-    assert.equal(await file(skill), original);
-    await view.submit('/evolve');
-    assert.equal(view.snapshot().approvalKind, 'evolution');
-    assert.match(screen(), /下次应看到：下次说明双方/);
-    await view.submit('y');
-    assert.match(await file(skill), /新的方法正文/);
-    await view.submit('同样方法再看丙和丁');
-    assert.deepEqual((await recentJournal(directory)).at(-1).skills, []);
-    await until(async () => (await readEvolution(directory)).history.at(-1)?.observation?.status === 'not_loaded');
-    await view.submit('同样方法再看一个对象');
-    const turns = await recentJournal(directory);
-    assert.equal(turns.length, 4);
-    assert.equal(turns.at(-1).skills[0].path, skill);
-    await until(async () => (await readEvolution(directory)).history.at(-1)?.observation?.status === 'behavior_changed');
-    await view.submit('/evolve');
-    assert.match(view.snapshot().body, /已观察到行为变化.*甲把对象移交给乙/);
-    const {observation,evidence}=(await readEvolution(directory)).history.at(-1);
-    assert.equal(observation.modelRun.reroutedTo,'other-model');
-    assert.equal(evidence[0].modelRun.reroutedTo,undefined);
-    assert.doesNotMatch(view.snapshot().body, /一定只是 Skill/);
-    assert.match(view.snapshot().body, /模型条件.+请求 lecturer.*服务端改派至 other-model/);
-    assert.equal(reviews, 3);
-    await view.submit('/close'); assert.ok(view.snapshot().home);
-  } finally { await view.shutdown(); }
+    await v.submit(ask);assert.equal(v.snapshot().approvalKind,'profile');assert.match(v.snapshot().body,/备考科目甲/);
+    assert.doesNotMatch(v.snapshot().body,/私密身体乙|出处不送/);await v.submit('n');assert.equal(calls.length,1);
+    await v.submit(ask);await v.submit('y');assert.equal(calls.length,3);assert.equal(opens,1);
+    assert.ok(calls[2].includes(ask));assert.match(calls[2],/备考科目甲/);assert.doesNotMatch(calls[2],/私密身体乙|出处不送/);
+    await v.submit('/close');assert.ok(v.snapshot().home);assert.doesNotMatch(v.snapshot().body,/私人断点样本|备考科目甲|私密身体乙/);
+  }finally{await v.shutdown();}
 }));
-
-test('已授权模块：普通对话后立即结束，切去其他模块也能完成原复盘，重开后真正读到新记忆', () => withWorkspace(async workspace => {
-  const dir = join(workspace,'modules/os'), ops = join(workspace,'modules/ops');
-  await setReviewPermit(dir, 'on');
-  const preference = '以后讲交接时保留双方名字';
-  const finish = Promise.withResolvers();
-  let started = 0, mountedContext;
-  const opts = {initialModule:'os',refreshEvery:0,reviewIdleMs:230,
-    connect:async ({context}) => {
-      mountedContext = context;
-      return {async send(_, emit) { const text='甲把队列交给乙。'; emit(text); return text; }, async close(){}, async refreshContext(){}};
-    },
-    reviewConnect:async ({directory,readOnly}) => ({async send(prompt) {
-      ++started; assert.equal(directory,dir); assert.equal(readOnly,true);
-      const {turns} = JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1));
-      const last = turns.at(-1); assert.equal(last.user,'对，这样就清楚了。'+preference);
-      await finish.promise;
-      return JSON.stringify({...empty(), memories:[{turn:last.id,quote:preference,conflictsWith:null}]});
-    }, async close(){} })
-  };
-  let view = await createPresenter(workspace,opts);
-  try {
-    await view.submit('上一轮只有函数名，请解释谁把队列交给谁。');
-    await view.submit('对，这样就清楚了。'+preference);
-    await view.submit('/close'); assert.ok(view.snapshot().home);
-    await until(()=>started===1);
-    await view.submit('/use ops');
-    assert.equal(view.snapshot().module,'ops');
-    assert.equal(view.snapshot().reviewRunning,true); // resident maintenance must wait even after the originating module unmounts
-    await view.submit('这个模块的独立问题');
-    assert.ok(!mountedContext.includes(preference));
-    finish.resolve();
-    await until(async()=> (await readEvolution(dir)).cursor>0 && !view.snapshot().reviewRunning);
-    assert.equal((await readEvolution(dir)).permit,'on'); assert.equal((await readEvolution(ops)).cursor,0);
-    await view.shutdown(); view=await createPresenter(workspace,opts);
-    await view.submit('接着讲');
-    assert.ok(mountedContext.includes('- '+preference));
-    assert.ok(!mountedContext.includes('对，这样就清楚了。'));
-    assert.equal(started,1);
-  } finally {finish.resolve(); await view.shutdown();}
+test('提供方热变更不能向原线程发送新输入或另一私域的收尾内容',()=>withWorkspace(async w=>{
+  let requests=0;const dir=join(w,'modules/os');
+  const v=await openLobby(w,{initialModule:'os',connect:async()=>({close(){},refreshContext(){throw Error('越界刷新');},
+    send(text,emit){requests++;emit('好');return '好';}})});
+  try{
+    await v.submit('旧线程');await appendFile(join(dir,'module.yaml'),'foreground: {provider: agy, model: changed}\n');
+    await writeFile(join(dir,'state.md'),'STATUS: 新私域断点不可见\n');
+    await v.submit('不应发');assert.equal(requests,1);await v.submit('/close');assert.equal(requests,1);
+    assert.ok(v.snapshot().home);assert.match(v.snapshot().notice,/未完成收尾/);assert.doesNotMatch(v.snapshot().body,/新私域断点不可见/);
+  }finally{await v.shutdown();}
 }));
-
-test('后台引文不足不写入、不自动重试；新挂载重试相同批次需再次确认', () => withWorkspace(async (workspace) => {
-  const directory = join(workspace, 'modules/os');
-  let calls = 0;
-  const reviewed = [];
-  const options = { initialModule: 'os', refreshEvery: 0, reviewIdleMs: 10,
-    connect: async () => ({ async send(_, emit) { emit('可接续'); return '可接续'; }, async close() {} }),
-    reviewConnect: async () => ({ async send(prompt) {
-      reviewed.push(JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)).turns.map(t => t.id));
-      const result = empty();
-      if (++calls === 1) result.state = {text:'STATUS: 无依据不能写', evidence:[]};
-      return JSON.stringify(result);
-    }, async close() {} }) };
-  let view = await createPresenter(workspace, options);
+test('发起原线程收尾前留回执；收尾中断不能把延迟响应说成已完成',()=>withWorkspace(async w=>{
+  let notify,sendLate;const sent=new Promise(resolve=>{notify=resolve;});
+  const v=await openLobby(w,{initialModule:'os',connect:async()=>({close(){sendLate?.(JSON.stringify(empty()));},refreshContext(){},
+    async send(text,emit,s){if(!s?.settling){emit('答复');return '答复';}notify();return new Promise(resolve=>{sendLate=resolve;});}})});
   try {
-    await view.submit('问题'); await view.submit('/evolve on'); await view.submit('y');
-    await until(() => view.snapshot().reviewHint.includes('未自动重试'));
-    assert.match(view.snapshot().reviewHint, /state\.evidence：收到 0 条.*额度.*\/evolve retry.*y/);
-    const rejected = await readEvolution(directory);
-    assert.equal(rejected.permit, 'held'); assert.equal(rejected.cursor, 0); assert.equal(rejected.pending, null);
-    await view.shutdown(); view = await createPresenter(workspace, options);
-    await delay(50); assert.equal(calls, 1);
-    await view.submit('/evolve retry'); await view.submit('n'); await delay(25); assert.equal(calls, 1);
-    await view.submit('/evolve retry'); await view.submit('y');
-    await until(async () => (await readEvolution(directory)).permit === 'on' && (await readEvolution(directory)).cursor > 0);
-    assert.equal(calls, 2);
-    assert.deepEqual(reviewed[1], reviewed[0]);
-    await view.submit('/evolve off'); assert.equal((await readEvolution(directory)).permit, 'off');
-  } finally { await view.shutdown(); }
+    await v.submit('先聊再关');const closing=v.submit('/close');await sent;
+    const directory=join(w,'modules/os');
+    assert.equal(Object.values((await readEvolution(directory)).closures)[0].status,'closing');
+    await v.shutdown();await closing;
+    assert.equal(Object.values((await readEvolution(directory)).closures)[0].status,'incomplete');
+  }finally{await v.shutdown();}
 }));
-
-test('窄栏实际键盘入口 /evolve on → n，再开启 → y，均不发无数据的模型请求', () => withWorkspace(async (workspace) => {
-  const dir = join(workspace, 'modules/os');
-  const presenter = await createPresenter(workspace, { initialModule: 'os', refreshEvery: 0, reviewIdleMs: 15,
-    connect: () => assert.fail('无新对话时无需模型') });
-  const input = Object.assign(new PassThrough(), { setRawMode() {} }), screen = [];
-  const output = Object.assign(new Writable({ write(chunk, _, done) {
-    for (const [, row, line] of chunk.toString().matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/gu)) screen[Number(row) - 1] = plain(line);
-    done();
-  } }), { columns: 60, rows: 23 });
-  const running = driveTerminal(presenter, { input, output });
-  const see = (s) => until(() => screen.join('\n').includes(s)).catch(() => assert.fail(s + '\n' + screen.join('\n')));
+test('普通使用→同一线程全场收尾→原模块状态、偏好与已投放方法→下次真正投放→撤回',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os'), path='skills/trace.md', original=await readFile(join(dir,path),'utf8');
+  await appendFile(join(dir,'module.yaml'),'foreground: {model: lecturer, effort: high}\n');
+  const pref='以后讲交接请保留对象名称', questions=Array.from({length:11},(_,i)=>i===0?pref:'第'+i+'问'+'.'.repeat(100));
+  let opened=0,closes=0;
+  const options={initialModule:'os',refreshEvery:0,connect:async({context,loadSkill,recordNote,onModelRun})=>{
+    const n=++opened, user=[];
+    return {async close(){}, async refreshContext(){}, async send(text,emit,s) {
+      assert.equal(s.model,'lecturer');assert.equal(s.effort,'high');
+      if (!s.outputSchema) {
+        user.push(text); const skill=await loadSkill('trace');
+        if(n===1 && text===pref) recordNote({kind:'method',text:pref});
+        if(n===2) {assert.match(context,/已讲未考核/);assert.ok(context.includes(pref));assert.match(skill,/明确移交双方/);}
+        onModelRun({requestedModel:'lecturer',requestedEffort:'high'});
+        emit('甲把对象交接给乙。');return '甲把对象交接给乙。';
+      }
+      closes++;assert.equal(s.settling,true);
+      const {turns,observe}=index(text);assert.equal(turns.length,user.length);
+      if(n===1) {
+        assert.equal(turns.length,11);assert.ok(!text.includes(questions[1]));assert.equal(turns[0].note,pref);
+        const proof={turn:turns[0].id,role:'user',quote:pref};
+        return JSON.stringify({...empty(),state:{text:'STATUS: 已讲未考核',evidence:[proof]},memories:[{turn:proof.turn,quote:pref,conflictsWith:null}],
+          proposal:{file:path,remove:original,insert:'明确移交双方',expected:'指出交接双方',reason:'原方法缺少交接',evidence:[proof]}});
+      }
+      return JSON.stringify({...empty(),observations:[{id:observe[0].id,turn:turns[0].id,status:'behavior_changed',note:'不是因果证据',
+        evidence:{turn:turns[0].id,role:'assistant',quote:'把对象交接给'}}]});
+    }};
+  }};
+  const v=await createPresenter(w,options);
   try {
-    input.write('/evolve on\r'); await see('可能消耗额度');
-    input.write('n'); await see('没有变更复盘授权'); assert.notEqual((await readEvolution(dir)).permit, 'on');
-    input.write('/evolve on\r'); await see('[y] 授权'); input.write('y');
-    await see('本模块已授权'); assert.equal((await readEvolution(dir)).permit, 'on');
-  } finally { input.end(); await running; }
+    for(const q of questions) await v.submit(q);
+    await v.submit('/close');assert.ok(v.snapshot().home);assert.equal(closes,1);
+    assert.match(v.snapshot().notice,/11 轮/);assert.equal(opened,1);
+    await v.submit('/use os'); await v.submit('另一个可比任务'); await v.submit('/close');
+    assert.equal(opened,2);assert.equal(closes,2);
+    assert.equal((await readEvolution(dir)).history.at(-1).observation.status,'behavior_changed');
+    await v.submit('/use os');await v.submit('/evolve undo');assert.equal(await readFile(join(dir,path),'utf8'),original);
+    await v.submit('/close');assert.equal(closes,2);assert.equal(opened,2);
+  } finally {await v.shutdown();}
+}));
+test('为空、切模块、分离均不派单；无效收尾只说原话留存，不重试；另一同模块终端不被结算',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os');let turns=0, closes=0;
+  const opts={initialModule:'os',refreshEvery:0,connect:async()=>({async close(){},async refreshContext(){},
+    async send(text,emit,s){if(!s?.outputSchema){turns++;emit('回复');return '回复';} closes++;
+      if(text.includes('另一终端')) assert.fail('串会话');
+      return '无法解析';}})};
+  const a=await createPresenter(w,opts),b=await createPresenter(w,opts);
+  try {
+    await a.submit('/close');assert.equal(turns+closes,0);await a.submit('/use os');
+    await b.submit('另一终端');await a.submit('这次');await a.submit('/close');assert.ok(a.snapshot().home);
+    assert.match(a.snapshot().notice,/未完成收尾/);assert.equal(closes,1);
+    assert.equal(Object.values((await readEvolution(dir)).closures)[0].status,'incomplete');
+    await a.submit('/use ops');await a.submit('/list');await b.submit('/list');assert.equal(closes,1);
+  } finally {await Promise.all([a.shutdown(),b.shutdown()]);}
+}));
+test('新方法只进建议，回大厅不代批；重新进入可提出意见或采纳，未挂载原线程不花额度',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os'),file='skills/new-way.md';let calls=0;
+  const v=await createPresenter(w,{initialModule:'os',refreshEvery:0,connect:async()=>({async close(){},async refreshContext(){},
+    async send(text,emit,s){calls++;if(!s?.outputSchema){emit('需要一种新方法');return '需要一种新方法';}const t=index(text).turns[0];
+      return JSON.stringify({...empty(),proposal:{file,remove:'',insert:'新方法正文',reason:'独立用途',expected:'走完专属流程',
+        evidence:[{turn:t.id,role:'assistant',quote:'需要一种新方法'}]}});}})});
+  try {
+    await v.submit('开始');await v.submit('/close');assert.ok(v.snapshot().home);assert.match(v.snapshot().notice,/待听取意见/);
+    await assert.rejects(readFile(join(dir,file)),{code:'ENOENT'});
+    await v.submit('/use os');await v.submit('/evolve');assert.equal(v.snapshot().approvalKind,'evolution');
+    await v.submit('/close');assert.ok(v.snapshot().home);assert.equal(calls,2);
+    await v.submit('/use os');await v.submit('/evolve');await v.submit('y');
+    assert.match(await readFile(join(dir,file),'utf8'),/新方法正文/);assert.equal(calls,2);
+  }finally{await v.shutdown();}
 }));

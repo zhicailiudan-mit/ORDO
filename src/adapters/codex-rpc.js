@@ -2,10 +2,8 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { withCodexCommand } from './codex.js';
 
-function launchPipe(directory, readOnly) {
+function launchPipe(directory) {
   const disabled = ['hooks', 'apps'];
-  if (readOnly) disabled.push('plugins', 'shell_tool', 'unified_exec', 'computer_use', 'browser_use', 'image_generation',
-    'multi_agent', 'multi_agent_v2', 'code_mode', 'code_mode_only', 'view_image', 'goals', 'memories');
   return withCodexCommand(['app-server', ...disabled.flatMap((feature) => ['--disable', feature]), '--stdio'],
     (executable, args) => new Promise((resolve, reject) => {
       const child = spawn(executable, args, { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true });
@@ -101,8 +99,8 @@ function connect(child, onEvent, onFailure, onTool) {
   return { request, notify: (method) => write({ method }), close };
 }
 
-export async function openCodexRpc(directory, onEvent = () => {}, onFailure = () => {}, onTool, readOnly = false) {
-  const rpc = connect(await launchPipe(directory, readOnly), onEvent, onFailure, onTool);
+export async function openCodexRpc(directory, onEvent = () => {}, onFailure = () => {}, onTool) {
+  const rpc = connect(await launchPipe(directory), onEvent, onFailure, onTool);
   try {
     await rpc.request('initialize', { clientInfo: { name: 'ordo', title: 'ORDO', version: '0.2.0' }, capabilities: { experimentalApi: true } });
     rpc.notify('initialized');
