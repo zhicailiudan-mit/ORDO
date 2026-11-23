@@ -11,11 +11,12 @@ import { reviewSchema } from '../src/core/evolution-evidence.js';
 
 test('动态工具只服务于实际普通会话中的当轮、无命名空间的 Skill 调用', async () => {
   let callback, notify;
-  const session = await openCodexSession({ directory: '.', context: '', loadSkill: async (id) => '正文:' + id },
+  const runs=[];
+  const session = await openCodexSession({ directory: '.', context: '', loadSkill: async (id) => '正文:' + id, onModelRun:r=>runs.push(r) },
     async (_dir, onEvent, _fail, tool) => {
       callback = tool; notify = onEvent;
       return { async request(method) {
-        if (method === 'thread/start') return { thread: { id: 'thread', path: null } };
+        if (method === 'thread/start') return { thread: { id: 'thread', path: null }, model:'server-default', reasoningEffort:'low' };
         return { turn: { id: 'turn' } };
       }, close() {} };
     });
@@ -29,7 +30,14 @@ test('动态工具只服务于实际普通会话中的当轮、无命名空间�
     await assert.rejects(callback({ ...call, ...other }));
   }
   notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } });
-  await answer; await session.close(); await assert.rejects(callback(call));
+  await answer;
+  assert.deepEqual(runs,[]); // The thread default isn't a report of actual per-turn inference.
+  const changed=session.send('新的可比问题',undefined,{model:'lecturer',effort:'high'});
+  notify('turn/started', { threadId: 'thread', turn: { id: 'turn' } });
+  notify('model/rerouted',{threadId:'thread',turnId:'turn',toModel:'alternate'});
+  notify('turn/completed', { threadId:'thread',turn:{ id:'turn',status:'completed'} });
+  await changed; assert.deepEqual(runs,[{requestedModel:'lecturer',requestedEffort:'high',reroutedTo:'alternate'}]);
+  await session.close(); await assert.rejects(callback(call));
 });
 
 // Opt in with an exact native binary. The isolated CODEX_HOME has no credentials;
@@ -74,9 +82,12 @@ test('本机 App Server 往返 Skill 正文；独立复盘不挂载写工具', {
         return result;
       } };
     };
-    const normal = await openCodexSession({ directory: dir, context: 'fixture', loadSkill: async () => '方法正文版本-A' }, connect);
+    let run;
+    const normal = await openCodexSession({ directory: dir, context: 'fixture', loadSkill: async () => '方法正文版本-A',
+      onModelRun(r) { run = r; } }, connect);
     sessions.push(normal);
-    assert.equal(await normal.send('用合适的方法'), '本机回执');
+    assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high'}), '本机回执');
+    assert.equal(run.requestedModel, requests[0].model); assert.equal(run.requestedEffort, 'high');
     assert.ok(JSON.stringify(requests[1].input).includes('方法正文版本-A'));
     await normal.close();
     // A configured external stdio MCP must not even start in the review thread.

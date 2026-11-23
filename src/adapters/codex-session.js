@@ -38,7 +38,7 @@ function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
 
-export async function openCodexSession({ directory, context, loadSkill, readOnly = false }, connect = openCodexRpc) {
+export async function openCodexSession({ directory, context, loadSkill, onModelRun, readOnly = false }, connect = openCodexRpc) {
   let threadId, active, settings;
 
   function tryInterrupt(run) {
@@ -64,6 +64,7 @@ export async function openCodexSession({ directory, context, loadSkill, readOnly
       return;
     }
     if (method === 'model/rerouted' && event.toModel) {
+      run.reroutedTo = event.toModel;
       run.report({ model: event.toModel });
       return;
     }
@@ -154,6 +155,12 @@ export async function openCodexSession({ directory, context, loadSkill, readOnly
           settings = { model: model ?? settings.model, effort: effort ?? settings.effort };
           tryInterrupt(run);
         }), completion.promise]);
+        // turn/completed doesn't attest which model/effort produced an answer.
+        // Persist the actual outgoing selection and any explicit server reroute, never inferred defaults.
+        if (model || effort || run.reroutedTo) onModelRun?.({
+          ...(model && { requestedModel: model }), ...(effort && { requestedEffort: effort }),
+          ...(run.reroutedTo && { reroutedTo: run.reroutedTo }),
+        });
         return run.answer;
       } finally {
         clearTimeout(run.cancelDeadline);

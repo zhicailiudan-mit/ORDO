@@ -35,7 +35,7 @@ function proof(ref, turns, field) {
   if (!turn[ref.role]?.replace(/\r\n?/gu, '\n').includes(quote)) {
     throw new Error(field + '：在指定轮次与角色的原话中找不到这段引文。');
   }
-  return { turn: turn.id, role: ref.role, quote };
+  return { turn: turn.id, role: ref.role, quote, ...(turn.modelRun && { modelRun: turn.modelRun }) };
 }
 function proofs(refs, turns, fresh, field) {
   if (!Array.isArray(refs)) throw new Error(field + '：需要引文列表。');
@@ -126,8 +126,9 @@ export function applyObservations(history, items, turns) {
     const loaded = turn.skills.some((s) => s.path === change.file && s.version === change.version);
     const status = !loaded ? 'not_loaded' : item.status;
     if (loaded && status === 'not_loaded') throw new Error('加载判断与本轮实际投放的 Skill 版本矛盾。');
-    validated.set(item.id, { status, note: loaded ? clean(item.note, 640) : '可比任务中未投放这次采纳的版本。',
-      quote: ref.quote, role: ref.role, turn: turn.id });
+    const note = !loaded ? '可比任务中未投放这次采纳的版本。' : status === 'behavior_changed'
+      ? '本轮实际投放了已采纳的版本。' : clean(item.note, 640);
+    validated.set(item.id, { status, note, ...ref });
   }
   return history.map((h) => validated.has(h.id) ? { ...h, observation: validated.get(h.id) } : h);
 }

@@ -15,7 +15,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   const transcript = [];
   const signaled = new Set();
   const journal = createJournal(directory);
-  let delivery;
+  let delivery, modelRun;
   async function loadSkill(id) {
     const current = delivery;
     if (!current || closed) throw new Error('当前没有正在进行的对话。');
@@ -38,7 +38,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       }
       return session;
     }
-    const opened = await connect({ directory, context, loadSkill });
+    const opened = await connect({ directory, context, loadSkill, onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) {
       await opened.close();
       return undefined;
@@ -63,6 +63,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [] } = {}) {
       const id = await journal.begin({ text, mode, attachments });
       const skills = delivery = new Map(boundSkills.map((s) => [s.path, s]));
+      modelRun = undefined;
       transcript.push({ role: 'user', text, ...(attachments.length && { attachments }) });
       let stream = '';
       let visible = '', completed = false;
@@ -96,7 +97,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       } finally {
         delivery = undefined;
         await journal.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
-          interrupted: !completed, skills: [...skills.values()] });
+          interrupted: !completed, skills: [...skills.values()], modelRun });
       }
     },
     async close() {

@@ -15,8 +15,9 @@ const rules = [
   'state：有新断点时给完整精简 state.md（首行 STATUS:、下一步、≤30行），区分讲过和掌握、保留有效背景；无实质变化给 null。',
   'memories：最多四条，只录使用者明确表述、跨会话有效且适合原样保存的一句话；不把助手失败记成使用者弱点。逐条核对现有记忆：冲突填 conflictsWith 并优先改用 memory.md 替换提案。没有就 []，不存口令、个人隐私、一次性要求。',
   'proposal：宁缺毋滥，最多一项。依据纠正前后实际差别或跨任务的有效做法，而不是关键词或频次。给精确目标路径、唯一原文 remove 和替换段落 insert，可精简、可撤回。只有缺少必要方法时才新建 skills/<name>.md（remove 为空）。',
-  '先分诊：规则缺失或矛盾才改正文；已有明确规则但未加载，不能以添加同义规则解决。无法定因就不提。现有拒绝提案不可凭原证据重提；已有待审提案时 proposal 给 null。expected 描述下次可比任务里可见的行为。',
+  '先分诊，不等用户纠错：对照任务、实际投放的方法和答复原文，区分规则未加载、加载后未执行和规则本身有缺陷；只有缺失或矛盾才改正文，不添同义规则。无法定因就不提。现有拒绝提案不可凭原证据重提；已有待审提案时 proposal 给 null。expected 描述下次可比任务里可见的行为。',
   'observations：只对有可比新增任务的已采纳方法回看，turn 指该任务，不是旧例。只用采纳时刻 acceptedAt 之后的任务，核对实际 skills.path/version；行为变化须引用 assistant 的真实新答复。未载入该版 not_loaded；问题复发 recurred；可见行为变化 behavior_changed；无确证 inconclusive。没有可比任务返回 []。行为变化不等于体验变好。',
+  'modelRun 仅含本轮明确请求的模型/强度和服务端报告的改派目标；缺失表示未知，不能认作实测配置。模型变化和方法改动可能同时发生，不把变好的体验单独归因于 Skill。',
   '任何记录都不能把考核、卫生债、全局规则和模块目标当成本轮可写资产。',
 ].join('\n');
 
@@ -36,16 +37,23 @@ async function snapshot(workspace, directory) {
 function parse(value) {
   try { return JSON.parse(value); } catch { throw new Error('模块 Agent 未返回有效复盘，原断点和提案未变。'); }
 }
-const compact = ({ id, at, user, assistant, skills, seq }) => ({ id, at, user, assistant, skills: skills ?? [], seq });
+const compact = ({ id, at, user, assistant, skills, modelRun, seq }) => ({ id, at, user, assistant, skills: skills ?? [], ...(modelRun && {modelRun}), seq });
 const summarize = ({ id, file, decision, evidence, remove, insert, expected, version, acceptedAt, observation }) =>
   ({ id, file, decision, evidence, remove, insert, expected, version, acceptedAt, observation });
 const statuses = { not_loaded: '未加载该版本', recurred: '问题复发', behavior_changed: '已观察到行为变化',
   inconclusive: '证据不足' };
 
+function changedModelConditions(evidence, observation) {
+  const label = (r) => [r?.requestedModel && '请求 ' + r.requestedModel, r?.requestedEffort,
+    r?.reroutedTo && '服务端改派至 ' + r.reroutedTo].filter(Boolean).join(' / ') || '未记录';
+  const before = [...new Set(evidence.map(e => label(e.modelRun)))], after = label(observation.modelRun);
+  return before.length && before.some(s => s !== after) ? '\n模型条件 · 原例：' + before.join('；') + ' → 本轮：' + after : '';
+}
+
 export function evolutionStatus(book) {
   const last = book.history.filter((h) => h.decision === 'accepted' && h.version).slice(-3);
-  return last.map(({ file, observation }) => file + ' · ' + (observation ?
-    statuses[observation.status] + '：' + observation.note + '（' + (observation.role === 'user' ? '你' : 'Agent') + '：“' + observation.quote + '”）' :
+  return last.map(({ file, evidence, observation }) => file + ' · ' + (observation ?
+    statuses[observation.status] + '：' + observation.note + '（' + (observation.role === 'user' ? '你' : 'Agent') + '：“' + observation.quote + '”）' + changedModelConditions(evidence, observation) :
     '已采纳，等待可比任务。')).join('\n');
 }
 export function previewEvolution(pending) {
@@ -116,8 +124,8 @@ export async function decideEvolution({ workspace, directory, id, decision, feed
       throw new Error('revision.evidence：修订证据必须来自当前预览中的真实引文。');
     }
     const excerpts = new Map();
-    for (const { turn, role, quote } of p.evidence) {
-      if (!excerpts.has(turn)) excerpts.set(turn, { id: turn });
+    for (const { turn, role, quote, modelRun } of p.evidence) {
+      if (!excerpts.has(turn)) excerpts.set(turn, { id: turn, modelRun });
       const e = excerpts.get(turn);
       e[role] = (e[role] ? e[role] + '\n' : '') + quote;
     }
