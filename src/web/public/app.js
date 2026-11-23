@@ -67,6 +67,7 @@ let reconnectTimer = null;
 let reconnectDelay = 1000;
 let syncing = false;
 let attached = null; // { file, url, imageId }
+const parkedDrafts = new Map(); // In this tab only. Unsent text and pictures never change module or enter storage.
 let pendingSend = null; // { fingerprint, id, module, text, hadImage }
 let pendingDecision = null; // { fingerprint, id }
 let pendingClose = null; // { fingerprint, id }
@@ -126,28 +127,39 @@ function autoResizeTextarea(el) {
   updateComposerHeightVar();
 }
 
-function clearAttachment() {
-  if (attached?.url) URL.revokeObjectURL(attached.url);
-  attached = null;
-  pendingSend = null;
+function showAttachment(next) {
+  attached = next;
   els.imageInput.value = '';
-  els.attachmentThumb.removeAttribute('src');
   els.attachmentThumb.hidden = false;
-  els.attachmentBar.hidden = true;
+  if (next) {
+    els.attachmentThumb.src = next.url;
+    els.attachmentName.textContent = next.file.name || '已选图片';
+    els.attachmentSize.textContent = formatBytes(next.file.size);
+  } else els.attachmentThumb.removeAttribute('src');
+  els.attachmentBar.hidden = !next;
   updateComposerControls();
+}
+
+function clearAttachment() {
+  if (attached) URL.revokeObjectURL(attached.url);
+  pendingSend = null;
+  showAttachment(null);
 }
 
 function setAttachment(file) {
   clearAttachment();
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  attached = { file, url, imageId: null };
-  els.attachmentThumb.hidden = false;
-  els.attachmentThumb.src = url;
-  els.attachmentName.textContent = file.name || '已选图片';
-  els.attachmentSize.textContent = formatBytes(file.size);
-  els.attachmentBar.hidden = false;
-  updateComposerControls();
+  if (file) showAttachment({file,url:URL.createObjectURL(file),imageId:null});
+}
+
+function switchDraft(from,to) {
+  const text = els.messageInput.value;
+  if (from && (text || attached || pendingSend)) parkedDrafts.set(from,{text,attached,pendingSend});
+  const saved = parkedDrafts.get(to);
+  parkedDrafts.delete(to);
+  els.messageInput.value = saved?.text ?? '';
+  pendingSend = saved?.pendingSend ?? null;
+  showAttachment(saved?.attached ?? null);
+  autoResizeTextarea(els.messageInput);
 }
 
 function showBanner(text, kind = 'info', actionLabel = '', onAction = null) {
@@ -326,7 +338,6 @@ function renderAll({ snapBottom = false } = {}) {
     const leftModule = activeModule !== null;
     conversation.reset();
     activeModule = null;
-    clearAttachment();
     renderLobby(els.content, { state, busy: actionBusy || connStatus === 'offline', onSelectModule: enterModule });
     updateComposerControls();
     updateJumpButton();
@@ -358,7 +369,7 @@ function applyServerState(next) {
   loadError = '';
 
   if (prevModule !== next.module) {
-    pendingSend = null;
+    switchDraft(prevModule,next.module);
     pendingDecision = null;
     pendingClose = null;
     reviseOpen = false;
@@ -374,7 +385,7 @@ function applyServerState(next) {
       if (pendingExitCleanup.accepted) {
         const done = pendingExitCleanup;
         pendingExitCleanup = null;
-        clearDraftIfMatching(done.expectedText, done.expectedAttachment);
+        clearDraftIfMatching(done.module,done.expectedText,done.expectedAttachment);
       }
     } else if (next.module !== pendingExitCleanup.module) {
       pendingExitCleanup = null;
@@ -427,6 +438,9 @@ function enterAuthRequired(message = '') {
   pendingDecision = null;
   pendingClose = null;
   pendingExitCleanup = null;
+  for (const saved of parkedDrafts.values()) if (saved.attached) URL.revokeObjectURL(saved.attached.url);
+  parkedDrafts.clear();
+  els.messageInput.value = '';
   clearAttachment();
   renderAll();
 }
@@ -575,7 +589,7 @@ async function runAction(payload, { snapBottom = false, trackDecision = false, t
       // HTTP 202 only confirms acceptance; clear draft ONLY once server confirms we actually returned to Lobby.
       if (!state?.module && cleanup.reachedLobby) {
         pendingExitCleanup = null;
-        clearDraftIfMatching(cleanup.expectedText, cleanup.expectedAttachment);
+        clearDraftIfMatching(cleanup.module,cleanup.expectedText,cleanup.expectedAttachment);
       }
     }
     if (snapBottom) stickToBottom = true;
@@ -606,14 +620,18 @@ async function enterModule(moduleId) {
   }
 }
 
-function clearDraftIfMatching(expectedText, expectedAttachment) {
-  if (els.messageInput.value === expectedText) {
-    els.messageInput.value = '';
-    autoResizeTextarea(els.messageInput);
+function clearDraftIfMatching(module,expectedText,expectedAttachment) {
+  if (state?.module !== module) {
+    const saved = parkedDrafts.get(module);
+    if (!saved || saved.text !== expectedText || saved.attached !== expectedAttachment) return;
+    if (saved.attached) URL.revokeObjectURL(saved.attached.url);
+    parkedDrafts.delete(module);
+    return;
   }
-  if (expectedAttachment && attached === expectedAttachment) {
-    clearAttachment();
-  }
+  if (els.messageInput.value !== expectedText || attached !== expectedAttachment) return;
+  els.messageInput.value = '';
+  autoResizeTextarea(els.messageInput);
+  if (expectedAttachment) clearAttachment();
 }
 
 async function exitModule(action, { targetModule, targetRevision, scoped, clearDraft, expectedText = '', expectedAttachment = null }) {
@@ -666,6 +684,7 @@ async function sendCurrentDraft() {
   if (actionBusy || state?.busy || state?.approval || connStatus === 'offline' || !state?.module) return;
   // Capture target module BEFORE image upload so a desktop module switch cannot redirect this draft.
   const targetModule = state.module;
+  const targetRevision = state.closeRevision;
   const rawText = els.messageInput.value;
   const text = rawText.trim();
   const pendingAttachment = attached;
@@ -722,18 +741,10 @@ async function sendCurrentDraft() {
       imageId = pendingAttachment.imageId || await uploadImage(pendingAttachment.file);
       pendingAttachment.imageId = imageId;
     }
-    const payload = { id: actionId, action: 'send', module: targetModule, text };
+    const payload = { id: actionId, action: 'send', module: targetModule, closeRevision:targetRevision, text };
     if (imageId) payload.imageId = imageId;
     await postAction(payload);
-    if (
-      state?.module === targetModule &&
-      els.messageInput.value.trim() === text &&
-      attached === pendingAttachment
-    ) {
-      els.messageInput.value = '';
-      autoResizeTextarea(els.messageInput);
-      if (pendingAttachment) clearAttachment();
-    }
+    clearDraftIfMatching(targetModule,rawText,pendingAttachment);
     if (pendingSend?.id === actionId) pendingSend = null;
     stickToBottom = true;
     requestAnimationFrame(() => scrollToBottom());

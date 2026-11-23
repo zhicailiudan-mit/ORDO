@@ -23,6 +23,7 @@ test('手机只结束所见的那次挂载：真实断点、纯导航及失败�
     assert.throws(()=>phone.act({...first,action:'send',text:'/close'},'photo.png'),status(400));
     await p.submit('/use ops'); assert.throws(()=>phone.act(close),status(409));
     await p.submit('/use os'); assert.throws(()=>phone.act(close),status(409));
+    assert.throws(()=>phone.act({...first,action:'send',text:'旧页面里的问题'}),status(409));
     const current=target();
     await p.submit('/evolve on'); const approval=phone.snapshot().approval;
     assert.throws(()=>phone.act({...current,action:'close'}),status(409));

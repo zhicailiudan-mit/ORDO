@@ -105,7 +105,8 @@ export function bridge(presenter) {
     if (decide && (action !== 'revise' || text.trim()))
       return presenter.submit(action === 'approve' ? 'y' : action === 'reject' ? 'n' : 'other ' + text.trim());
     if (action === 'send') {
-      if (!s.module || id !== s.module) throw invalid(409,'模块已改变，草稿未发送。');
+      if (!s.module || id !== s.module || (request.closeRevision !== undefined && request.closeRevision !== s.closeRevision))
+        throw invalid(409,'模块已改变，草稿未发送。');
       if (!text.trim() && !image) throw invalid(400,'请写点内容或选择照片。');
       const cmd = text.trim();
       if (!image && (/^\/evolve(?: (?:on|off|retry))?$/u.test(cmd) || cmd === '/brief')) return presenter.submit(cmd);
