@@ -5,6 +5,7 @@ import { readGoal } from './goal.js';
 import { scanSkills, skillVersion } from './skills.js';
 import { autoChanges, buildPatch, applyObservations, clean, patchSchema, reviewSchema } from './evolution-evidence.js';
 import { commitEvolution, recoverEvolution } from './evolution-store.js';
+import { methodView, updatedAssets } from './change-view.js';
 export { readEvolution, recoverEvolution } from './evolution-store.js';
 
 const rules = [
@@ -112,7 +113,10 @@ export async function reflectModule({ workspace, directory, turns, sessionId, as
     }
     await commitEvolution(directory,book,next,changes);
     const receipt=changes.map(c=>c.file);
-    return {pending:next.pending,notice:['原会话已收尾 · '+fresh.size+' 轮',receipt.length?'已更新 '+receipt.join('、'):'无需改动已保存的内容',
+    const thisPatch=next.history.length>book.history.length ? next.history.at(-1) : next.pending!==book.pending ? next.pending : null;
+    return {pending:next.pending,changes:privateModule ? null : {
+      method:methodView(thisPatch) ?? methodView([...byId.values()].at(-1)),assets:updatedAssets(changes,raw)},
+      notice:['原会话已收尾 · '+fresh.size+' 轮',receipt.length?'已更新 '+receipt.join('、'):'无需改动已保存的内容',
       next.pending && '有待听取意见的提案，回到模块用 /evolve 查看。'].filter(Boolean).join('；')};
   });
 }

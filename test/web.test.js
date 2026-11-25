@@ -27,6 +27,8 @@ test('桌面启动只接受本机签发的一次性票据，不从网址、同�
     const login=(value,headers={})=>fetch(w.url+'/api/desktop-login',{method:'POST',
       headers:{origin:w.url,'content-type':'application/json',...headers},body:JSON.stringify({ticket:value})});
     assert.equal((await fetch(w.url+'/api/ledger')).status,401);
+    assert.equal((await fetch(w.url+'/api/goal-map')).status,401);
+    assert.equal((await fetch(w.url+'/api/turn-input')).status,401);
     assert.equal((await login(ticket,{origin})).status,403);
     assert.equal((await login(ticket,{'x-forwarded-for':'100.64.0.1'})).status,403);
     assert.equal((await login('not-a-ticket')).status,401);
@@ -306,7 +308,11 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
   const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,
     connect:async({loadSkill})=>({close(){},refreshContext(){},async send(q,chunk,settings){
       if(settings?.outputSchema) return JSON.stringify({verdict:'GAP',topic:'调度',summary:'待核对让出条件',verified_points:[],gaps:['没有交代让出条件']});
-      if(q==='学一轮')await loadSkill('trace');
+      if(q==='学一轮'){
+        await loadSkill('trace');
+        settings.onInput?.({kind:'context',provider:'codex',state:'initial',text:'仅点开时可见的合成指令'});
+        settings.onInput?.({kind:'message',label:'本轮消息',text:q});
+      }
       chunk('在本轮作答');return '在本轮作答';
     }})});
   const b=bridge(p), scope=()=>({module:'os',closeRevision:b.snapshot().closeRevision});
@@ -320,12 +326,16 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
     assert.ok(answer.turnId && answer.turnId!==old && answer.basis.skills[0].version);
     assert.deepEqual(answer.basis.skills.map(s=>s.id),['trace']);
     assert.deepEqual(answer.basis.indexed,['Skill · skills/active-gate.md','资料 · xv6']);
+    assert.equal(b.turnInput('os',scope().closeRevision,answer.turnId).events[0].text,'学一轮');
+    assert.ok(!JSON.stringify(b.snapshot()).includes('仅点开时可见的合成指令'));
+    assert.throws(()=>b.turnInput('ops',scope().closeRevision,answer.turnId),e=>e.status===409);
     assert.equal(p.snapshot().unsettledSession,true);
     await b.act({action:'list',...scope()});
     await writeFile(join(dir,'skills/later.md'),'只在之后登记');
     await b.act({action:'use',module:'os'});await b.ready();
     assert.deepEqual(b.snapshot().entries.at(-1).basis,answer.basis);
     assert.equal(b.snapshot().entries.at(-1).turnId,answer.turnId);
+    assert.throws(()=>b.turnInput('os',scope().closeRevision,answer.turnId),e=>e.status===404);
     const oldScope=scope();
     await send('/exam 1m 调度');
     assert.equal(b.snapshot().examRequest,true);
@@ -336,6 +346,8 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
     assert.doesNotMatch(b.snapshot().notice,/历史正文|ORDO_M1_CONTEXT_OK/);
     assert.throws(()=>b.act({action:'send',...oldScope,text:'旧草稿'}),e=>e.status===409);
     await assert.rejects(b.ledger('os',scope().closeRevision),e=>e.status===409);
+    await assert.rejects(b.goalMap('os',scope().closeRevision),e=>e.status===409);
+    assert.throws(()=>b.turnInput('os',scope().closeRevision,answer.turnId),e=>e.status===409);
     await send('只考调度因果');
     assert.ok(b.snapshot().exam);
     assert.ok(b.snapshot().entries.some(e=>e.role==='assistant'));

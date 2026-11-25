@@ -1,4 +1,5 @@
 import { openModuleSession } from '../adapters/module-session.js';
+import { latestMethod } from './change-view.js';
 import { createProfileDesk } from './profile.js';
 import { archivePreview, proposeArchive } from './archive.js';
 import { saveArchive } from './archive-files.js';
@@ -23,7 +24,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
   let module;
   let dialogue;
   let baseContext = '';
-  let review, profile, closing = false, recovered = '', reviewHint = '';
+  let review, profile, changeReceipt, closing = false, recovered = '', reviewHint = '';
   const desks = new Map();
   let exam, examRequest;
   let body = '';
@@ -81,6 +82,8 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       examRequest,
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
       lastJournalTurn:dialogue?.lastJournalTurn,
+      latestChange:module && !exam && !examRequest && !routingChanged && module.foreground?.provider!=='agy' ? latestMethod(review?.book) : null,
+      changeReceipt:module ? null : changeReceipt,
       conversation: body, reply, notice, reviewHint, activeInput, briefVersion, quotes,
       stopped,
     };
@@ -170,6 +173,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
   }
 
   async function release() {
+    changeReceipt=undefined;
     clearExam();
     routingChanged = false;
     baseContext = '';
@@ -181,8 +185,9 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     if (previous) await previous.close();
   }
 
-  async function returnAfterArchive(message) {
+  async function returnAfterArchive(message, result) {
     await release();
+    changeReceipt=result;
     module = undefined;
     mounted = undefined;
     quotes = { global: quotes.global, local: [] };
@@ -445,7 +450,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
           if (stopped) return;
           if (current.lostTurns) receipt+=' 原先失联会话的原话保留，未另建线程补审。';
           const summary = privateModule?'':await savedProgress(directory);
-          return returnAfterArchive([receipt,summary].filter(Boolean).join('\n\n'));
+          return returnAfterArchive([receipt,summary].filter(Boolean).join('\n\n'), privateModule ? null : review.changeReceipt);
         }
         const current = dialogue;
         if (!current?.transcript.length) {
@@ -553,6 +558,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
   }
   return {
     snapshot,
+    turnInput(id) {return !exam && !examRequest && !routingChanged && module ? dialogue?.readTurnInput(id) ?? null : null;},
     listen(listener) {
       onChange = listener;
       return () => { onChange = () => {}; };

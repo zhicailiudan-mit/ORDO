@@ -102,11 +102,16 @@ test('普通使用→同一线程全场收尾→原模块状态、偏好与已�
     for(const q of questions) await v.submit(q);
     await v.submit('/close');assert.ok(v.snapshot().home);assert.equal(closes,1);
     assert.match(v.snapshot().notice,/11 轮/);assert.equal(opened,1);
-    await v.submit('/use os'); await v.submit('另一个可比任务'); await v.submit('/close');
+    const changes=v.snapshot().changeReceipt;
+    assert.equal(changes.method.after,'明确移交双方');assert.equal(changes.method.triggers[0].quote,pref);
+    assert.deepEqual(changes.assets.map(x=>x.file),['state.md','memory.md']);
+    assert.equal(changes.assets[0].triggers[0].role,'user');
+    await v.submit('/use os');assert.equal(v.snapshot().latestChange.id,changes.method.id);
+    await v.submit('另一个可比任务'); await v.submit('/close');
     assert.equal(opened,2);assert.equal(closes,2);
     assert.equal((await readEvolution(dir)).history.at(-1).observation.status,'behavior_changed');
     await v.submit('/use os');await v.submit('/evolve undo');assert.equal(await readFile(join(dir,path),'utf8'),original);
-    await v.submit('/close');assert.equal(closes,2);assert.equal(opened,2);
+    await v.submit('/close');assert.equal(closes,2);assert.equal(opened,2);assert.ok(!v.snapshot().changeReceipt);
   } finally {await v.shutdown();}
 }));
 test('为空、切模块、分离均不派单；无效收尾只说原话留存，不重试；另一同模块终端不被结算',()=>withWorkspace(async w=>{

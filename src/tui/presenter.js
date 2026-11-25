@@ -256,6 +256,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
       return () => { listener = () => {}; };
     },
     submit,
+    turnInput: id => core.turnInput(id),
     async openReference(value) {
       const view = read();
       if (view.exam || view.approval) throw new Error('当前视图不打开引用。');

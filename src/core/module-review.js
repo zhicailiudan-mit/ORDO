@@ -5,13 +5,14 @@ import { withModuleLock } from './session-log.js';
 
 // One mount, no timers, independent clients or background inference.
 export async function moduleReview(workspace,directory) {
-  let book=await readEvolution(directory), approval;
+  let book=await readEvolution(directory), approval, changeReceipt;
   if (book.applying) book=await withModuleLock(directory,()=>recoverEvolution(directory));
   const pendingHint=()=>book.pending?'有待听取意见的改进 · /evolve 查看':'';
   return {
-    get book(){return book;}, get approval(){return approval;},
+    get book(){return book;}, get approval(){return approval;}, get changeReceipt(){return changeReceipt;},
     get preview(){return approval && previewEvolution(approval);}, brief:pendingHint,
     async finish(current, privateModule, canSend) {
+      changeReceipt=undefined;
       const turns=current.completedTurns, sessionId=current.sessionId, thread=current.liveSession;
       if (!turns.length) return '';
       const attempt=randomUUID(), range={count:turns.length,through:turns.at(-1).seq};
@@ -32,6 +33,7 @@ export async function moduleReview(workspace,directory) {
           return result;
         });
         const result=await reflectModule({workspace,directory,turns,sessionId,attempt,ask,privateModule});
+        changeReceipt=result.changes;
         return privateModule ? '原会话已收尾 · '+range.count+' 轮。'+(result.pending?'有待听取意见的提案，回到模块用 /evolve 查看。':'') : result.notice;
       } catch(error) {
         let receipt='原话已保存，本次未完成收尾，不会自动重试。'+(privateModule?'':' '+error.message);

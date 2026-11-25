@@ -111,9 +111,12 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     const device = sessions.has(paired) ? undefined : await deviceTrust(req,origin);
     const token = device || (sessions.has(paired) && paired);
     if (!token) throw invalid(401,'请先在本机终端查看配对码。');
-    if (req.method === 'GET' && url === '/api/ledger') {
+    if (req.method === 'GET' && ['/api/ledger','/api/goal-map','/api/turn-input'].includes(url)) {
       const params = new URL(req.url,local).searchParams;
-      return json(res,200,await view.ledger(params.get('module'),params.get('revision')));
+      const id=params.get('module'), rev=params.get('revision');
+      const data=url==='/api/turn-input' ? view.turnInput(id,rev,params.get('turn'))
+        : url==='/api/goal-map' ? await view.goalMap(id,rev) : await view.ledger(id,rev);
+      return json(res,200,data);
     }
     if (req.method === 'GET' && url === '/api/models') return json(res,200,await view.models());
     if (req.method === 'GET' && ['/api/state','/api/events'].includes(url)) {

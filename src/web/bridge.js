@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { recentJournal } from '../core/session-log.js';
 import { moduleLedger, turnBasis } from '../core/workbench.js';
+import { readGoalMap } from '../core/goal-map.js';
 import { parseExamArgs } from '../core/exam.js';
 
 export const invalid = (status, message) => Object.assign(new Error(message), { status });
@@ -64,7 +65,11 @@ export function bridge(presenter) {
     const seen=new Set(entries.map(e=>e.turnId).filter(Boolean));
     const cancelKey=v.waiting && v.waiting.phase!=='checking' && !v.waiting.cancelled ? v.waiting.requestId ?? null : null;
     return { module: selected, closeRevision:revision, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
-      exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked),ledger:Boolean(mod && !locked && !privateModule)},
+      exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked),ledger:Boolean(mod && !locked && !privateModule),
+        input:Boolean(mod && !locked),goalMap:Boolean(mod && v.mounted?.hasGoal && !locked && !privateModule)},
+      latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null,
+      receiptChange:receipt ? v.changeReceipt?.method ?? null : null,
+      receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
       brief:mod && !locked && !privateModule ? {status:v.cockpit?.statusLine ?? '',checkpoint:v.cockpit?.checkpoint ?? '',goal:v.mounted?.goalDigest?.split('\n').find(Boolean) ?? ''} : null,
       busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status:locked?'':status.replace(/^STATUS:\s*/u,'') })),
       entries: [...(locked?[]:history.filter(e=>!seen.has(e.turnId))),...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
@@ -73,15 +78,32 @@ export function bridge(presenter) {
       notice: [historyError, !receipt && statusNotice, note, !locked && !privateModule && !entries.length && !v.home && !note && !v.notice && v.cockpit?.checkpoint].filter(Boolean)
         .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel:Boolean(cancelKey), cancelKey };
   }
+  // Route by mounted module, never by a browser-supplied file path. Recheck across I/O.
+  function scope(id,rev,allowPrivate=false) {
+    const v=presenter.snapshot(), mod=v.modules.find(m=>m.id===id);
+    if (!mod || selected!==id || revision!==rev || v.exam || v.examRequest || (!allowPrivate && mod.foreground?.provider==='agy'))
+      throw invalid(409,'模块或考核状态已变化，请返回当前对话。');
+    return mod;
+  }
   async function ledger(id,rev) {
-    const scope=()=>{
-      const v=presenter.snapshot(), mod=v.modules.find(m=>m.id===id);
-      if (!mod || selected!==id || revision!==rev || v.exam || v.examRequest || mod.foreground?.provider==='agy')
-        throw invalid(409,'模块或考核状态已变化，无法查看本次记录。');
-      return mod;
-    };
-    const data=await moduleLedger(scope());
-    scope();return data;
+    const data=await moduleLedger(scope(id,rev));
+    scope(id,rev);return data;
+  }
+  async function goalMap(id,rev) {
+    const mod=scope(id,rev), {cockpit}=presenter.snapshot();
+    if (!presenter.snapshot().mounted?.hasGoal) throw invalid(404,'本模块还没有目标纲领。');
+    const {evidence}=await moduleLedger(mod);
+    scope(id,rev);
+    const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence});
+    scope(id,rev);
+    if(!data)throw invalid(404,'本模块还没有目标纲领。');
+    return data;
+  }
+  function turnInput(id,rev,turn) {
+    scope(id,rev,true);
+    const data=typeof turn==='string' && turn.length<=100 && presenter.turnInput?.(turn);
+    if(!data)throw invalid(404,'本轮的原始输入没有留存，无法逐字还原。');
+    return data;
   }
   async function models() {
     const available = () => {
@@ -170,5 +192,5 @@ export function bridge(presenter) {
       shutdown() {}, // the host closes both views and the shared presenter together
     };
   }
-  return { listen, snapshot, act, models, ledger, desktop, ready: () => loading, dispose:unsubscribe };
+  return { listen, snapshot, act, models, ledger, goalMap, turnInput, desktop, ready: () => loading, dispose:unsubscribe };
 }
