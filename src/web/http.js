@@ -1,10 +1,10 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
 import { bridge, invalid } from './bridge.js';
 import { openPhotos, photoLimit } from './photos.js';
 import { iphoneAccess } from './trusted-iphone.js';
 import { desktopPage, desktopRequest, desktopTickets } from './desktop-access.js';
+import { readShell } from './shell.js';
 
 const types = { html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
   webmanifest:'application/manifest+json',svg:'image/svg+xml',png:'image/png' };
@@ -30,7 +30,7 @@ async function payload(req) {
 export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust=iphoneAccess()}) {
   // A private HTTPS reverse proxy is optional. Its public origin must be pinned, never taken from forwarded headers.
   if (origin && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/iu.test(origin)) throw Error('外部地址应为没有路径的 HTTPS 地址。');
-  const photos = await openPhotos(workspace), view = bridge(presenter);
+  const asset = await readShell(), photos = await openPhotos(workspace), view = bridge(presenter);
   const sessions = new Set(), recent = new Map(), peers = new Set();
   const code = String(randomInt(10000000,100000000));
   const desktop = desktopTickets();
@@ -89,10 +89,8 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     }
     if (req.method === 'GET' && !url.startsWith('/api/')) {
       const name = url === '/' ? 'index.html' : url.slice(1);
-      if (!/^[\w-]+(?:\/[\w-]+)*\.(?:html|css|js|svg|png|webmanifest)$/u.test(name)) throw invalid(404,'找不到资源。');
-      let bytes;
-      try { bytes = await readFile(new URL('./public/' + name,import.meta.url)); }
-      catch { throw invalid(404,'找不到资源。'); }
+      const bytes = asset(name);
+      if (!bytes) throw invalid(404,'找不到资源。');
       res.writeHead(200,{'Content-Type':types[name.split('.').at(-1)]}); res.end(bytes); return;
     }
     if (req.method === 'POST' && !origins.includes(req.headers.origin)) throw invalid(403,'需要同源请求。');

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { withWorkspace } from './workspace-fixture.js';
 import { restartBlocker } from '../src/web/cli.js';
 import { callHost } from '../src/web/resident-control.js';
+import { readShell } from '../src/web/shell.js';
 import { repo, startResident, replaceResident, restartResident, openResidentDesktop } from '../src/web/resident.js';
 
 test('维护等候回复、复盘、审批、考核、草稿和手机图片，但空闲的已挂载模块可更新',() => {
@@ -19,6 +21,19 @@ test('维护等候回复、复盘、审批、考核、草稿和手机图片，�
 });
 
 const exec = promisify(execFile);
+test('当前宿主固定自己启动时的页面与脚本，新宿主才切换，不读取私有文件',()=>withWorkspace(async workspace=>{
+  const dir=join(workspace,'shell'), root=pathToFileURL(dir+sep);
+  await mkdir(join(dir,'ui'),{recursive:true});
+  await writeFile(join(dir,'index.html'),'页面一');
+  await writeFile(join(dir,'ui','app.js'),'脚本一');
+  await writeFile(join(dir,'private.md'),'不应出现在静态资源中');
+  const first=await readShell(root);
+  await writeFile(join(dir,'index.html'),'页面二');
+  await writeFile(join(dir,'ui','app.js'),'脚本二');
+  assert.equal(String(first('index.html')),'页面一'); assert.equal(String(first('ui/app.js')),'脚本一');
+  assert.equal(first('private.md'),undefined); assert.equal(first('../private.md'),undefined);
+  assert.equal(String((await readShell(root))('index.html')),'页面二');
+}));
 async function until(test) {
   for (let i=0;i<80;i++) { try { const result = await test(); if (result) return result; } catch {} await delay(140); }
   throw Error('未等到预期的宿主状态。');
