@@ -95,6 +95,31 @@ export async function restartResident(dir = residentDir) {
   if (first.blocked) return {queued:true,reason:first.blocked};
   return ready(dir,first.pid);
 }
+// One-shot migration for an already-running host that cannot itself guard an
+// unfinished original conversation. Never replace a different or newer host.
+export async function waitForLobbyRestart(pid, dir=residentDir) {
+  if (!Number.isSafeInteger(pid) || pid < 1) throw Error('需要原宿主的进程编号。');
+  const idle=s=>s.pid===pid && s.module===null && !s.queued && !s.blocked;
+  for (;;) {
+    const status=await callHost(dir);
+    if (status.pid!==pid || status.queued) return;
+    if (idle(status)) {
+      await sleep(200);
+      if (idle(await callHost(dir))) {
+        const next=await restartResident(dir);
+        if (next.queued) return;
+        const cfg=await configuration(dir);
+        const local=next.url.startsWith('http://127.0.0.1:') ? next.url : 'http://127.0.0.1:'+(cfg.port ?? 43171);
+        for (const origin of new Set([next.url,local])) {
+          const page=await fetch(origin,{signal:AbortSignal.timeout(8000)});
+          if (!next.desktopLaunch || !page.ok || !(await page.text()).includes('id="app"')) throw Error('新工作台未就绪。');
+        }
+        return next;
+      }
+    }
+    await sleep(900);
+  }
+}
 export async function replaceResident(dir = residentDir) {
   const c = await configuration(dir);
   for (;;) {
@@ -116,6 +141,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     else if (cmd === 'start') console.log(JSON.stringify(await startResident(dir,module)));
     else if (cmd === 'status') console.log(JSON.stringify(await callHost(dir)));
     else if (cmd === 'restart') console.log(JSON.stringify(await restartResident(dir)));
+    else if (cmd === 'restart-at-lobby') await waitForLobbyRestart(Number(process.argv[3]),process.argv[4] || residentDir);
     else if (cmd === 'replace') console.log(JSON.stringify(await replaceResident(dir)));
     else if (cmd === 'login') {
       for (let n = 0;; n++) {
@@ -124,6 +150,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
     }
     else if (cmd === 'stop') console.log(JSON.stringify(await callHost(dir,'stop')));
-    else throw Error('用法：node src/web/resident.js start|status|restart|replace|stop');
+    else throw Error('用法：node src/web/resident.js start|status|restart|restart-at-lobby 原PID|replace|stop');
   } catch (e) { console.error('ORDO：' + e.message); process.exitCode = 1; if (process.connected) process.disconnect(); }
 }

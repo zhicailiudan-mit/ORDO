@@ -11,7 +11,7 @@ import { withWorkspace } from './workspace-fixture.js';
 import { restartBlocker } from '../src/web/cli.js';
 import { callHost } from '../src/web/resident-control.js';
 import { readShell } from '../src/web/shell.js';
-import { repo, startResident, replaceResident, restartResident, openResidentDesktop } from '../src/web/resident.js';
+import { repo, startResident, replaceResident, restartResident, openResidentDesktop, waitForLobbyRestart } from '../src/web/resident.js';
 
 test('维护等候回复、复盘、审批、考核、草稿和手机图片，但空闲的已挂载模块可更新',() => {
   for (const key of ['busy','reviewRunning','approval','exam','examRequest','modelMenu','unsettledSession'])
@@ -96,6 +96,13 @@ test('Windows Herdr：分离后保留桌面草稿，排队重启、完整替换�
     assert.equal(replaced.module,'os'); assert.notEqual(replaced.pid,next.pid); assert.notEqual(replaced.address,address);
     address = replaced.address;
     assert.equal((await fetch(replaced.url)).status,200);
+    assert.equal(await waitForLobbyRestart(first.pid,dir),undefined,'保留其他或更新的宿主');
+    const planned=waitForLobbyRestart(replaced.pid,dir);
+    await delay(300);
+    assert.equal((await callHost(dir)).queued,false,'有活跃模块时不发重启命令');
+    await exec(hc,['send','--force',address,'/list']);
+    const upgraded=await planned;
+    assert.notEqual(upgraded.pid,replaced.pid); assert.equal(upgraded.module,null);
   } finally {
     if (viewer) await exec(hc,['kill',viewer]).catch(()=>{});
     try { await callHost(dir,'stop'); } catch {}
