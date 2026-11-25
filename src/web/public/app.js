@@ -1,6 +1,9 @@
-import { AuthError, fetchState, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
+import { AuthError, fetchState, fetchLedger, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
 import { createModelPicker, formatModelSummary } from './model-picker.js';
 import { ConversationRenderer, hasCloseSupport, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
+
+import { bindRuler } from './turn-details.js';
+import { createWorkbench } from './workbench.js';
 
 const els = {
   app: document.getElementById('app'),
@@ -73,6 +76,21 @@ let pendingDecision = null; // { fingerprint, id }
 let pendingClose = null; // { fingerprint, id }
 let pendingExitCleanup = null; // { module, expectedText, expectedAttachment, accepted, reachedLobby }
 
+const ruler = bindRuler(document.getElementById('turn-ruler'),els.main);
+const workbench = createWorkbench({getState:()=>state, fetchLedger, auth:enterAuthRequired,
+  gate:()=>!state || authRequired || actionBusy || state.busy || state.approval || connStatus!=='connected',
+  submit:text=>runAction({action:'send',id:uid(),module:state.module,closeRevision:state.closeRevision,text},{snapBottom:true}),
+  render:()=>renderAll(), follow:()=>{stickToBottom=distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();}});
+els.content.addEventListener('ordo-details',e=>{
+  stickToBottom=!e.detail && distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();
+});
+els.content.addEventListener('click', e=>{
+  const ref=e.target.closest('button[data-source-ref]');
+  if(!ref || !state?.module || authRequired || state.approval || state.mode==='EXAM' || state.examRequest)return;
+  const input=els.messageInput, start=input.selectionStart ?? input.value.length, end=input.selectionEnd ?? start;
+  const quote=(start && !/\s$/u.test(input.value.slice(0,start))?' ':'')+ref.dataset.sourceRef+' ';
+  input.setRangeText(quote,start,end,'end');input.dispatchEvent(new Event('input'));input.focus({preventScroll:true});
+});
 function extractFragmentCode() {
   const hash = window.location.hash;
   if (!hash || hash.length < 2) return null;
@@ -111,7 +129,7 @@ function scrollToBottom() {
 
 function updateJumpButton() {
   const inModule = Boolean(state && state.module && !authRequired);
-  els.jumpBottom.hidden = !inModule || stickToBottom || els.main.scrollHeight <= els.main.clientHeight + 24;
+  els.jumpBottom.hidden = workbench.reviewing || !inModule || stickToBottom || els.main.scrollHeight <= els.main.clientHeight + 24;
 }
 
 function updateComposerHeightVar() {
@@ -151,9 +169,14 @@ function setAttachment(file) {
   if (file) showAttachment({file,url:URL.createObjectURL(file),imageId:null});
 }
 
+function draftScope(s) {
+  if(!s?.module)return null;
+  return s.exam || s.examRequest || s.mode==='EXAM' ? s.module+'\0'+s.closeRevision : s.module;
+}
 function switchDraft(from,to) {
   const text = els.messageInput.value;
-  if (from && (text || attached || pendingSend)) parkedDrafts.set(from,{text,attached,pendingSend});
+  if (from?.includes('\0')) { if(attached)URL.revokeObjectURL(attached.url); }
+  else if (from && (text || attached || pendingSend)) parkedDrafts.set(from,{text,attached,pendingSend});
   const saved = parkedDrafts.get(to);
   parkedDrafts.delete(to);
   els.messageInput.value = saved?.text ?? '';
@@ -260,7 +283,7 @@ function updateBanner() {
     showBanner(localNotice, 'info', '关闭', () => { localNotice = ''; updateBanner(); });
     return;
   }
-  if (state.notice) {
+  if (state.notice && state.notice !== state.brief?.checkpoint) {
     showBanner(state.notice, /错误|失败|超时/u.test(state.notice) ? 'warn' : 'info');
     return;
   }
@@ -274,7 +297,7 @@ function updateComposerControls() {
   const busy = Boolean(state?.busy);
   const offline = connStatus === 'offline';
 
-  els.composerWrap.hidden = !inModule;
+  els.composerWrap.hidden = !inModule || workbench.reviewing;
   if (!inModule) {
     updateComposerHeightVar();
     return;
@@ -296,7 +319,8 @@ function updateComposerControls() {
     reviseTargetKey = null;
     els.attachmentBar.hidden = !attached;
     const hasContent = Boolean(els.messageInput.value.trim() || attached);
-    els.pickImageBtn.disabled = actionBusy || busy || offline;
+    const locked=Boolean(state.exam||state.examRequest||state.mode==='EXAM');
+    els.pickImageBtn.hidden=locked;els.pickImageBtn.disabled = locked || actionBusy || busy || offline;
     els.cancelBtn.hidden = !canCancel;
     els.cancelBtn.disabled = actionBusy || offline;
     els.sendBtn.hidden = canCancel && !hasContent;
@@ -307,9 +331,11 @@ function updateComposerControls() {
 }
 
 function renderAll({ snapBottom = false } = {}) {
+  const reviewing=workbench.sync(state,!authRequired);
   syncTopbar();
   updateBanner();
-
+  if(!state?.module || authRequired || reviewing || state.mode==='EXAM' || state.examRequest)ruler(null,false);
+  if(reviewing){els.composerWrap.hidden=true;els.jumpBottom.hidden=true;return;}
   if (authRequired) {
     conversation.reset();
     els.composerWrap.hidden = true;
@@ -349,6 +375,7 @@ function renderAll({ snapBottom = false } = {}) {
   const shouldFollow = snapBottom || switchedModule || stickToBottom;
   activeModule = state.module;
   conversation.render(els.content, state);
+  ruler(state, state.mode !== 'EXAM' && !state.examRequest);
   updateComposerControls();
 
   if (shouldFollow) {
@@ -359,6 +386,7 @@ function renderAll({ snapBottom = false } = {}) {
 }
 
 function applyServerState(next) {
+  const pastScope=draftScope(state);
   const prevModule = state?.module ?? null;
   const prevCloseRevision = state?.closeRevision;
   const prevApprovalKey = state?.approval?.key ?? null;
@@ -368,8 +396,8 @@ function applyServerState(next) {
   authRequired = false;
   loadError = '';
 
-  if (prevModule !== next.module) {
-    switchDraft(prevModule,next.module);
+  if (pastScope !== draftScope(next)) {
+    switchDraft(pastScope,draftScope(next));
     pendingDecision = null;
     pendingClose = null;
     reviseOpen = false;
@@ -385,7 +413,7 @@ function applyServerState(next) {
       if (pendingExitCleanup.accepted) {
         const done = pendingExitCleanup;
         pendingExitCleanup = null;
-        clearDraftIfMatching(done.module,done.expectedText,done.expectedAttachment);
+        clearDraftIfMatching(done.draftScope,done.expectedText,done.expectedAttachment);
       }
     } else if (next.module !== pendingExitCleanup.module) {
       pendingExitCleanup = null;
@@ -564,6 +592,7 @@ async function runAction(payload, { snapBottom = false, trackDecision = false, t
   const cleanup = trackExit?.clearDraft
     ? {
         module: trackExit.module,
+        draftScope: trackExit.draftScope,
         expectedText: trackExit.expectedText,
         expectedAttachment: trackExit.expectedAttachment,
         prevNotice: state?.notice || '',
@@ -589,7 +618,7 @@ async function runAction(payload, { snapBottom = false, trackDecision = false, t
       // HTTP 202 only confirms acceptance; clear draft ONLY once server confirms we actually returned to Lobby.
       if (!state?.module && cleanup.reachedLobby) {
         pendingExitCleanup = null;
-        clearDraftIfMatching(cleanup.module,cleanup.expectedText,cleanup.expectedAttachment);
+        clearDraftIfMatching(cleanup.draftScope,cleanup.expectedText,cleanup.expectedAttachment);
       }
     }
     if (snapBottom) stickToBottom = true;
@@ -621,7 +650,7 @@ async function enterModule(moduleId) {
 }
 
 function clearDraftIfMatching(module,expectedText,expectedAttachment) {
-  if (state?.module !== module) {
+  if (draftScope(state) !== module) {
     const saved = parkedDrafts.get(module);
     if (!saved || saved.text !== expectedText || saved.attached !== expectedAttachment) return;
     if (saved.attached) URL.revokeObjectURL(saved.attached.url);
@@ -643,7 +672,7 @@ async function exitModule(action, { targetModule, targetRevision, scoped, clearD
   }
   const payload = scoped ? { action, module: targetModule, closeRevision: targetRevision } : { action };
   const ok = await runAction(payload, {
-    trackExit: { module: targetModule, closeRevision: targetRevision, scoped, clearDraft, expectedText, expectedAttachment },
+    trackExit: { module: targetModule, draftScope:draftScope(state), closeRevision: targetRevision, scoped, clearDraft, expectedText, expectedAttachment },
   });
   if (ok) void refreshStateNow();
   return ok;
@@ -685,6 +714,7 @@ async function sendCurrentDraft() {
   // Capture target module BEFORE image upload so a desktop module switch cannot redirect this draft.
   const targetModule = state.module;
   const targetRevision = state.closeRevision;
+  const targetScope=draftScope(state);
   const rawText = els.messageInput.value;
   const text = rawText.trim();
   const pendingAttachment = attached;
@@ -744,7 +774,7 @@ async function sendCurrentDraft() {
     const payload = { id: actionId, action: 'send', module: targetModule, closeRevision:targetRevision, text };
     if (imageId) payload.imageId = imageId;
     await postAction(payload);
-    clearDraftIfMatching(targetModule,rawText,pendingAttachment);
+    clearDraftIfMatching(targetScope,rawText,pendingAttachment);
     if (pendingSend?.id === actionId) pendingSend = null;
     stickToBottom = true;
     requestAnimationFrame(() => scrollToBottom());
@@ -793,7 +823,7 @@ function syncViewport() {
   els.app.style.setProperty('--vv-top', `${top}px`);
   els.app.classList.toggle('kbd-open', keyboardOpen);
   updateComposerHeightVar();
-  if (stickToBottom && state?.module) {
+  if (!workbench.reviewing && stickToBottom && state?.module) {
     requestAnimationFrame(() => scrollToBottom());
   }
 }
@@ -811,7 +841,7 @@ els.main.addEventListener('scroll', () => {
 els.pickImageBtn.addEventListener('click', () => els.imageInput.click());
 els.imageInput.addEventListener('change', () => {
   const file = els.imageInput.files?.[0];
-  if (file) setAttachment(file);
+  if (file && !state?.exam && !state?.examRequest && state?.mode!=='EXAM') setAttachment(file);
 });
 els.attachmentThumb.addEventListener('error', () => {
   els.attachmentThumb.hidden = true;
@@ -842,10 +872,14 @@ els.composerForm.addEventListener('submit', (e) => {
   void sendCurrentDraft();
 });
 
+const cancelTarget=()=>state?.canCancel && {action:'cancel',module:state.module,closeRevision:state.closeRevision,...(state.cancelKey && {cancelKey:state.cancelKey})};
+let aimedCancel;
+els.cancelBtn.addEventListener('pointerdown',()=>{aimedCancel=cancelTarget();});
+els.cancelBtn.addEventListener('pointercancel',()=>{aimedCancel=null;});
+els.cancelBtn.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')aimedCancel=cancelTarget();});
 els.cancelBtn.addEventListener('click', () => {
-  const targetModule = state?.module;
-  if (!targetModule) return;
-  void runAction({ action: 'cancel', module: targetModule });
+  const target=aimedCancel || cancelTarget();aimedCancel=null;
+  if(target) void runAction(target);
 });
 
 els.approveBtn.addEventListener('click', () => void submitApproval('approve'));

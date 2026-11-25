@@ -1,3 +1,4 @@
+import { makeBasis, drawBrief } from './turn-details.js';
 import { renderMarkdown } from './markdown.js';
 import { formatModelSummary } from './model-picker.js';
 
@@ -307,8 +308,16 @@ function buildNoticeEntry(text) {
 }
 
 function buildEntryNode(entry, provider) {
-  if (entry.role === 'user') return buildUserEntry(entry.text);
-  if (entry.role === 'assistant') return buildAssistantEntry(entry.text, false, provider);
+  if (entry.role === 'user') {
+    const el=buildUserEntry(entry.text);
+    if(entry.turnId){el.dataset.turnId=entry.turnId;el.tabIndex=-1;}
+    return el;
+  }
+  if (entry.role === 'assistant') {
+    const el=buildAssistantEntry(entry.text, false, provider);
+    if(entry.basis) el.append(makeBasis(entry.basis));
+    return el;
+  }
   return buildNoticeEntry(entry.text);
 }
 
@@ -347,19 +356,22 @@ export class ConversationRenderer {
       this.waitSlot = document.createElement('div');
       this.waitSlot.className = 'stream';
       this.liveWrap.append(this.draftSlot, this.waitSlot);
-      container.append(this.streamEl, this.liveWrap);
+      this.brief=document.createElement('header');this.brief.className='session-intro';
+      container.append(this.brief,this.streamEl, this.liveWrap);
       this.moduleId = state.module;
       this.committed = [];
       this.draftKey = '';
       this.waitKey = '';
     }
 
+    drawBrief(this.brief,state);
     const entries = Array.isArray(state.entries) ? state.entries : [];
+    const keyOf=e=>JSON.stringify([e.role,e.text,e.turnId,e.basis]);
     let common = 0;
     while (
       common < this.committed.length &&
       common < entries.length &&
-      this.committed[common].key === `${entries[common].role}\0${entries[common].text}`
+      this.committed[common].key === keyOf(entries[common])
     ) {
       common++;
     }
@@ -367,11 +379,13 @@ export class ConversationRenderer {
       const removed = this.committed.pop();
       removed.node.remove();
     }
+    let ordinal=this.committed.reduce((n,v)=>n+Number(!!v.node.dataset.turnId),0);
     for (let i = common; i < entries.length; i++) {
       const item = entries[i];
       const node = buildEntryNode(item, state.provider);
+      if(node.dataset.turnId) node.dataset.turnLabel=String(++ordinal).padStart(2,'0');
       this.streamEl.appendChild(node);
-      this.committed.push({ key: `${item.role}\0${item.text}`, node });
+      this.committed.push({ key: keyOf(item), node });
     }
 
     const last = entries.at(-1);

@@ -64,6 +64,12 @@ export async function fetchState(signal) {
   return parseJsonResponse(response, '读取状态失败');
 }
 
+export async function fetchLedger(module, revision, signal) {
+  const query=new URLSearchParams({module, revision});
+  const r=await fetch('/api/ledger?'+query,{credentials:'same-origin',cache:'no-store',signal});
+  return parseJsonResponse(r,'读取回看失败');
+}
+
 export async function fetchModels(signal) {
   let response;
   try {

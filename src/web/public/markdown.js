@@ -47,6 +47,14 @@ function span(text, cls) {
   return el;
 }
 
+const numberedRef = /^(.*?)(?::|#L)([1-9]\d{0,7})(?:[-–](?:L)?[1-9]\d{0,7})?$/u;
+function sourceRef(value,label=value) {
+  const match=numberedRef.exec(value);
+  if(!match || !isFileToken(match[1]) || /\s/u.test(match[1]) || !/[\p{L}_]/u.test(match[1]))return null;
+  const b=document.createElement('button');
+  b.type='button';b.className='source-ref';b.dataset.sourceRef=value;b.textContent=label;b.title='引用 '+value;
+  b.setAttribute('aria-label',b.title);return b;
+}
 function appendPlainWithPaths(parent, text) {
   if (!text) return;
   const parts = text.split(/(\s+)/u);
@@ -59,7 +67,7 @@ function appendPlainWithPaths(parent, text) {
     const m = /^([('"\[{（【]*)(.*?)([.:;,!?'"\])}，。！？；：、）】]*)$/u.exec(part);
     if (m && m[2] && isFileToken(m[2])) {
       if (m[1]) parent.appendChild(document.createTextNode(m[1]));
-      parent.appendChild(span(m[2], 'md-file'));
+      parent.appendChild(sourceRef(m[2]) || span(m[2], 'md-file'));
       if (m[3]) parent.appendChild(document.createTextNode(m[3]));
     } else {
       parent.appendChild(document.createTextNode(part));
@@ -76,7 +84,7 @@ function appendInline(parent, text) {
       const el = document.createElement('code');
       el.className = isFileToken(code.trim()) ? 'md-file' : 'md-inline-code';
       el.textContent = code;
-      parent.appendChild(el);
+      parent.appendChild(sourceRef(code.trim()) || el);
     } else if (label !== undefined) {
       let safeUrl;
       try {
@@ -104,7 +112,7 @@ function appendInline(parent, text) {
   appendPlainWithPaths(parent, text.slice(cursor));
 }
 
-function highlightCode(codeEl, lines, lang) {
+function highlightCode(codeEl, lines, lang, file) {
   const profile = dialects.get((lang || '').split(/\s/u, 1)[0].toLowerCase());
   if (!profile) {
     codeEl.textContent = lines.join('\n');
@@ -126,7 +134,11 @@ function highlightCode(codeEl, lines, lang) {
   lines.forEach((raw, idx) => {
     if (idx > 0) frag.appendChild(document.createTextNode('\n'));
     const gutter = /^ *\d{1,7} {2}/u.exec(raw)?.[0] ?? '';
-    if (gutter) frag.appendChild(span(gutter, 'tok-gutter'));
+    if (gutter) {
+      const ref = file && sourceRef(file + ':' + gutter.trim(), gutter);
+      if(ref) ref.classList.add('tok-gutter');
+      frag.appendChild(ref || span(gutter, 'tok-gutter'));
+    }
     const line = raw.slice(gutter.length);
     let cursor = 0;
     const addComment = (start) => {
@@ -162,13 +174,18 @@ function highlightCode(codeEl, lines, lang) {
   codeEl.appendChild(frag);
 }
 
-function buildCodeBlock(lang, lines) {
+function buildCodeBlock(lang, lines, caption) {
   const wrap = document.createElement('div');
   wrap.className = 'code-wrap';
   const head = document.createElement('div');
   head.className = 'code-head';
   const tag = document.createElement('span');
-  tag.textContent = lang || 'code';
+  // Associate a gutter with a file only when the fence or its own caption names that file.
+  const tokens=lang.split(/\s+/u);
+  const clean=String(caption||'').trim().replace(/^[`*]+|[`*:：]+$/gu,'');
+  const path=tokens.find(t=>isFileToken(t)) || (isFileToken(clean) && !/\s/u.test(clean) ? clean : '');
+  const file=path.replace(/(?::|#L)\d+(?:[-–]L?\d+)?$/u,'');
+  tag.textContent=lang || 'code';
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'code-copy';
@@ -188,7 +205,7 @@ function buildCodeBlock(lang, lines) {
   const pre = document.createElement('pre');
   pre.className = 'code-pre';
   const code = document.createElement('code');
-  highlightCode(code, lines, lang);
+  highlightCode(code, lines, lang, file);
   pre.appendChild(code);
   wrap.append(head, pre);
   return wrap;
@@ -211,6 +228,7 @@ export function renderMarkdown(source) {
       const marker = fence[1];
       const lang = fence[2].trim();
       const body = [];
+      const caption=lines[i-1];
       i++;
       while (i < lines.length) {
         const close = fencePattern.exec(lines[i]);
@@ -220,7 +238,7 @@ export function renderMarkdown(source) {
         }
         body.push(lines[i++]);
       }
-      frag.appendChild(buildCodeBlock(lang, body));
+      frag.appendChild(buildCodeBlock(lang, body, caption));
       continue;
     }
 
