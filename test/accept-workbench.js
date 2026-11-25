@@ -28,8 +28,18 @@ export function verifyWorkbench(page, {preview}={}) {
     ]}));
     const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async()=>{throw Error('此验收不调用模型');}});
     const web=await openWeb(p,{workspace,port:0,deviceTrust:async()=>null});
-    const click=s=>page.click(s,{label:s});
-    const text=(sel,needle)=>page.waitForFunction(([s,n])=>document.querySelector(s)?.innerText.includes(n),[sel,needle]);
+    const click=async s=>{
+      await page.waitForSelector(s,{state:'visible'});
+      const available=await page.evaluate(selector=>{
+        const b=document.querySelector(selector);b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();
+        return !b.disabled && b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      },s);
+      assert.equal(available,true,'控件无法点按：'+s);await page.press(s,'Enter');
+    };
+    const text=async(sel,needle)=>{
+      try {await page.waitForFunction(([s,n])=>document.querySelector(s)?.innerText.includes(n),[sel,needle]);}
+      catch(error){throw Error('没有显示 '+sel+' → '+needle,{cause:error});}
+    };
     try {
       await page.cdp('Emulation.setDeviceMetricsOverride',{width:680,height:860,mobile:false,deviceScaleFactor:1});
       await page.cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
@@ -72,6 +82,9 @@ export function verifyWorkbench(page, {preview}={}) {
       assert.equal(await page.evaluate(()=>!document.querySelector('.basis-toggle') && document.querySelector('#view-tabs').hidden),true);
       await page.press('#tools-btn','Enter');await page.press('#tools-body > button','Enter');await page.waitForFunction(()=>document.querySelector('#exam-strip').hidden);
       assert.deepEqual(await page.evaluate(()=>[document.querySelector('#message-input').value.trim(),document.querySelector('#attachment-bar').hidden]),['kernel/proc.c:73',false]);
+    } catch(error) {
+      const view=await page.evaluate(()=>document.body.innerText.slice(0,1000)).catch(()=>'');
+      throw Error(error.message+'，当前页面：'+view,{cause:error});
     } finally {await web.close();await p.shutdown();}
   },'ordo-glyph-accept-');
 }
