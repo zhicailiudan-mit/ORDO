@@ -61,6 +61,22 @@ test('无阶段格式回退到原文分区，围栏、摘要和资料列表不�
   assert.equal(buildGoalMap('## Stage 1: Systems\n### 协议\n- 追踪握手').stages[0].title,'Systems');
 });
 
+test('提问引用过只接受最近普通问答的明确标题与行号配对，不能替人判定掌握',()=>{
+  const [s1,s2]=buildGoalMap(charter).stages, t=s1.topics[1], repeated=s1.topics[0];
+  const q=n=>`「${n.title}」（${n.ref}）`;
+  const past=[{turnId:'outside-window',text:q(s1)}];
+  const discussion=Array.from({length:30},(_,i)=>({turnId:'t'+i,text:'读过一些相关资料。'}));
+  Object.assign(discussion[0],{text:'我想深入'+q(t)+'。'});
+  Object.assign(discussion[1],{text:'沿'+q(s2)+'的主线继续。本场先略过：'+q(s1)+'。'});
+  Object.assign(discussion[2],{text:'只贴链接 '+s1.ref+'，以及标题「'+s1.title+'」，没有声明对应关系。'});
+  Object.assign(discussion[3],{text:'仅提过「'+s1.title+'」。去看另一节 '+s2.ref+'。'});
+  Object.assign(discussion[4],{text:'不按相同题名猜归属：'+q(repeated)+'。'});
+  Object.assign(discussion[5],{text:'我想深入'+q(t)+'。Sensitive private words.'});
+  const m=buildGoalMap(charter,{discussions:[...past,...discussion]});
+  assert.deepEqual(m.discussed,[{nodeId:t.id,turnId:'t5'},{nodeId:s2.id,turnId:'t1'}]);
+  assert.equal(m.evidence.length,0);assert.ok(!JSON.stringify(m).includes('Sensitive private words.'));
+});
+
 test('只读取当前模块的普通 goal.md；无文件、外部硬链接、超大文本均有明确结果',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'ordo-goal-map-')),file=join(dir,'goal.md');
   try {

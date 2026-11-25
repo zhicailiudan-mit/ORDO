@@ -68,7 +68,31 @@ function group(rows, i, isPhase, bound) {
   return stage;
 }
 
-export function buildGoalMap(source,{checkpoint='',status='',evidence=[]}={}) {
+// A question can cite a goal, but it is not an exam receipt. Resolve only explicitly paired
+// title + source references on today's map. Keep no question text in the projection.
+function citedNodes(nodes,turns) {
+  const titles=new Map(),refs=new Map(),found=new Map();
+  for(const n of nodes) {
+    const t=normal(n.title);
+    titles.set(t,(titles.get(t)??0)+1);
+    refs.set(n.ref,n);
+  }
+  for(const {turnId,text} of turns.slice(-30)) {
+    if(!turnId || typeof text!=='string')continue;
+    const question=text.split(/(?:先略过|先跳过|暂(?:时)?(?:放下|放一放|略过|跳过)|暂放|暂缓)/u,1)[0];
+    for(const m of question.matchAll(/[（(]\s*`?(goal\.md:[1-9]\d{0,6})`?\s*[)）]/gu)) {
+      const n=refs.get(m[1]);if(!n || titles.get(normal(n.title))!==1)continue;
+      const before=question.slice(Math.max(0,m.index-256),m.index).trimEnd().toLowerCase();
+      const paired=[n.title.toLowerCase(),normal(n.title)].some(t=>before.endsWith('「'+t+'」') ||
+        before.endsWith('['+t+']') || before.endsWith('`'+t+'`') ||
+        (before.endsWith(t) && (!before.slice(0,-t.length) || /[\s，,：:；;]$/u.test(before.slice(0,-t.length)))));
+      if(paired)found.set(n.id,turnId);
+    }
+  }
+  return [...found].map(([nodeId,turnId])=>({nodeId,turnId}));
+}
+
+export function buildGoalMap(source,{checkpoint='',status='',evidence=[],discussions=[]}={}) {
   const rows=scan(source); if(!rows.length)return null;
   let truncated=false;
   const bound={text:(s,n)=>{if(s.length<=n)return s;truncated=true;return s.slice(0,n-1)+'…';},
@@ -122,7 +146,7 @@ export function buildGoalMap(source,{checkpoint='',status='',evidence=[]}={}) {
     return {kind,topic,requestedTopic,detail,at,source,nodeId,link:selected?'selected':nodeId?'topic':null};
   });
   return {title:bound.text(first?.text || '学习目标',240),source:'goal.md',mode:phases.length?'phases':'outline',
-    purpose,stages,guidance,current,evidence:receipts,truncated};
+    purpose,stages,guidance,current,evidence:receipts,discussed:citedNodes(all,discussions),truncated};
 }
 
 export async function readGoalMap(directory, progress) {
