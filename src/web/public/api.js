@@ -65,9 +65,13 @@ export async function fetchState(signal) {
 }
 
 export async function fetchLedger(module, revision, signal) {
-  const query=new URLSearchParams({module, revision});
-  const r=await fetch('/api/ledger?'+query,{credentials:'same-origin',cache:'no-store',signal});
-  return parseJsonResponse(r,'读取回看失败');
+  return scopedRead('ledger',{module,revision},signal);
+}
+export const fetchGoal = (module,revision,signal)=>scopedRead('goal-map',{module,revision},signal);
+export const fetchInput = (module,revision,turn,signal)=>scopedRead('turn-input',{module,revision,turn},signal);
+async function scopedRead(name, params, signal) {
+  const r=await fetch('/api/'+name+'?'+new URLSearchParams(params),{credentials:'same-origin',cache:'no-store',signal});
+  return parseJsonResponse(r,'读取失败');
 }
 
 export async function fetchModels(signal) {

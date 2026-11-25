@@ -13,6 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/agency.css">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -26,7 +27,7 @@
         <div class="topbar-right">
           <nav id="view-tabs" aria-label="工作台视图" hidden>
             <button type="button" id="show-stream" aria-pressed="true">对话</button>
-            <button type="button" id="show-ledger" aria-pressed="false">回看</button>
+            <button type="button" id="show-route" aria-pressed="false">学习路线</button>
           </nav>
           <span id="conn-pill" class="conn-pill" hidden></span>
           <span id="hygiene-pill" class="hygiene-pill" hidden></span>
@@ -40,18 +41,24 @@
             <span id="model-label" class="model-trigger-value">跟随 Codex</span>
             <span id="model-hint" class="model-trigger-hint" aria-hidden="true">▾</span>
           </button>
-          <button id="tools-btn" type="button" aria-haspopup="dialog" hidden>操作 ▾</button>
+          <div class="direct-actions">
+            <button id="exam-btn" type="button" aria-haspopup="dialog" hidden>闭卷自测</button>
+            <button id="profile-btn" type="button" hidden>个人近况</button>
+            <button id="methods-btn" type="button" hidden>方法变化</button>
+          </div>
         </div>
       </div>
       <div id="exam-strip" hidden><span id="exam-label"></span><time id="exam-clock"></time></div>
       <nav id="turn-ruler" class="turn-ruler" aria-label="当前模块的对话轮次" hidden></nav>
+      <button type="button" id="latest-change" class="change-strip" hidden></button>
     </header>
 
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
 
     <main id="main" class="main-scroll" aria-live="polite">
       <div id="content" class="container"></div>
-      <section id="ledger-view" class="container" aria-label="回看" hidden></section>
+      <section id="method-view" class="container" aria-label="方法怎样改变" hidden></section>
+      <section id="route-view" class="container" aria-label="学习路线" hidden></section>
     </main>
 
     <button id="jump-bottom" class="jump-bottom" type="button" hidden aria-label="滚动到最新消息">↓ 最新</button>
@@ -98,10 +105,10 @@
       </div>
     </footer>
 
-    <dialog id="tools-dialog" class="model-sheet" aria-labelledby="tools-title">
-      <div class="sheet-card"><header class="sheet-head"><h2 id="tools-title" class="sheet-title">模块操作</h2>
-        <button id="tools-close" class="icon-btn sheet-close" aria-label="关闭" type="button">×</button></header>
-        <div id="tools-body" class="sheet-body"></div></div>
+    <dialog id="exam-dialog" class="model-sheet" aria-labelledby="exam-title">
+      <div class="sheet-card"><header class="sheet-head"><h2 id="exam-title" class="sheet-title">闭卷自测</h2>
+        <button id="exam-close" class="icon-btn sheet-close" aria-label="关闭" type="button">×</button></header>
+        <div id="exam-body" class="sheet-body"></div></div>
     </dialog>
     <dialog id="model-dialog" class="model-sheet" aria-labelledby="model-dialog-title">
       <div class="sheet-card">

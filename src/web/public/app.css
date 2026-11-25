@@ -470,34 +470,7 @@ summary:focus-visible {
   color: var(--brass);
 }
 
-#tools-btn {
-  flex: 0 0 auto;
-  min-height: 28px;
-  padding: 0 10px;
-  background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.2;
-  color: var(--prose);
-  cursor: pointer;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-}
 
-#tools-btn:hover:not(:disabled) {
-  color: var(--ink);
-  border-color: var(--brass);
-  background: var(--surface-2);
-}
-
-#tools-btn:disabled {
-  opacity: 0.48;
-  cursor: default;
-}
 
 /* Row 3: Interactive Vernier Turn Ruler (#turn-ruler.turn-ruler) */
 #turn-ruler {
@@ -1899,11 +1872,11 @@ details.ledger-record > pre,
 }
 
 /* ==========================================================================
-   Native <dialog> Sheets (#model-dialog & #tools-dialog reusing .sheet-card)
+   Native <dialog> Sheets (#model-dialog & #exam-dialog reusing .sheet-card)
    ========================================================================== */
 
 dialog.model-sheet,
-dialog#tools-dialog {
+dialog#exam-dialog {
   border: 0;
   padding: 0;
   background: transparent;
@@ -1915,7 +1888,7 @@ dialog#tools-dialog {
 }
 
 dialog.model-sheet::backdrop,
-dialog#tools-dialog::backdrop {
+dialog#exam-dialog::backdrop {
   background: var(--backdrop);
 }
 
@@ -2227,7 +2200,7 @@ dialog#tools-dialog::backdrop {
   }
 
   dialog.model-sheet,
-  dialog#tools-dialog {
+  dialog#exam-dialog {
     max-width: 460px;
     width: calc(100% - 32px);
     margin: auto;

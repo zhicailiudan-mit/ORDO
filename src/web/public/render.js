@@ -1,4 +1,6 @@
-import { makeBasis, drawBrief } from './turn-details.js';
+import { drawBrief } from './turn-details.js';
+import { inputPanel } from './input-panel.js';
+import { drawCloseChanges } from './change-record.js';
 import { renderMarkdown } from './markdown.js';
 import { formatModelSummary } from './model-picker.js';
 
@@ -174,6 +176,9 @@ function receiptSummaryLine(text) {
 
 export function renderLobby(container, { state, busy, onSelectModule }) {
   const receiptText = typeof state.receipt === 'string' ? state.receipt.trim() : '';
+  const changeKey=JSON.stringify([state.receiptChange,state.receiptUpdates]);
+  const previousChanges=container.querySelector(':scope > .close-changes');
+  const savedChanges=previousChanges?.dataset.key===changeKey?previousChanges:null;
   const prevDetails = container.querySelector(':scope > details.receipt-card');
   const reuseDetails = prevDetails && prevDetails.dataset.receiptKey === receiptText ? prevDetails : null;
 
@@ -206,6 +211,8 @@ export function renderLobby(container, { state, busy, onSelectModule }) {
     }
   }
 
+  const changes=savedChanges||drawCloseChanges(state);
+  if(changes){changes.dataset.key=changeKey;container.prepend(changes);}
   const modules = Array.isArray(state.modules) ? state.modules : [];
 
   const head = document.createElement('div');
@@ -307,15 +314,16 @@ function buildNoticeEntry(text) {
   return el;
 }
 
-function buildEntryNode(entry, provider) {
+function buildEntryNode(entry, state) {
   if (entry.role === 'user') {
     const el=buildUserEntry(entry.text);
     if(entry.turnId){el.dataset.turnId=entry.turnId;el.tabIndex=-1;}
     return el;
   }
   if (entry.role === 'assistant') {
-    const el=buildAssistantEntry(entry.text, false, provider);
-    if(entry.basis) el.append(makeBasis(entry.basis));
+    const el=buildAssistantEntry(entry.text, false, state.provider);
+    if(entry.turnId && !state.exam && !state.examRequest && state.mode!=='EXAM' && (state.capabilities?.input||entry.basis))
+      el.append(inputPanel(entry,{module:state.module,closeRevision:state.closeRevision,capabilities:{input:state.capabilities?.input}}));
     return el;
   }
   return buildNoticeEntry(entry.text);
@@ -345,7 +353,7 @@ export class ConversationRenderer {
   }
 
   render(container, state) {
-    if (this.moduleId !== state.module || !this.streamEl || !container.contains(this.streamEl)) {
+    if (this.moduleId !== state.module || this.mountRevision!==state.closeRevision || !this.streamEl || !container.contains(this.streamEl)) {
       container.textContent = '';
       this.streamEl = document.createElement('div');
       this.streamEl.className = 'stream';
@@ -359,6 +367,7 @@ export class ConversationRenderer {
       this.brief=document.createElement('header');this.brief.className='session-intro';
       container.append(this.brief,this.streamEl, this.liveWrap);
       this.moduleId = state.module;
+      this.mountRevision=state.closeRevision;
       this.committed = [];
       this.draftKey = '';
       this.waitKey = '';
@@ -382,7 +391,7 @@ export class ConversationRenderer {
     let ordinal=this.committed.reduce((n,v)=>n+Number(!!v.node.dataset.turnId),0);
     for (let i = common; i < entries.length; i++) {
       const item = entries[i];
-      const node = buildEntryNode(item, state.provider);
+      const node = buildEntryNode(item, state);
       if(node.dataset.turnId) node.dataset.turnLabel=String(++ordinal).padStart(2,'0');
       this.streamEl.appendChild(node);
       this.committed.push({ key: keyOf(item), node });

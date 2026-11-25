@@ -1,4 +1,4 @@
-import { AuthError, fetchState, fetchLedger, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
+import { AuthError, fetchState, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
 import { createModelPicker, formatModelSummary } from './model-picker.js';
 import { ConversationRenderer, hasCloseSupport, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
 
@@ -77,8 +77,13 @@ let pendingClose = null; // { fingerprint, id }
 let pendingExitCleanup = null; // { module, expectedText, expectedAttachment, accepted, reachedLobby }
 
 const ruler = bindRuler(document.getElementById('turn-ruler'),els.main);
-const workbench = createWorkbench({getState:()=>state, fetchLedger, auth:enterAuthRequired,
+const workbench = createWorkbench({getState:()=>state, auth:enterAuthRequired,
   gate:()=>!state || authRequired || actionBusy || state.busy || state.approval || connStatus!=='connected',
+  putDraft:text=>{
+    const input=els.messageInput;
+    input.value+=(input.value?'\n':'')+text;
+    input.dispatchEvent(new Event('input'));input.focus({preventScroll:true});
+  },
   submit:text=>runAction({action:'send',id:uid(),module:state.module,closeRevision:state.closeRevision,text},{snapBottom:true}),
   render:()=>renderAll(), follow:()=>{stickToBottom=distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();}});
 els.content.addEventListener('ordo-details',e=>{
