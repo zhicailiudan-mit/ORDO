@@ -59,16 +59,19 @@ export function bridge(presenter) {
     // A close applies to this mount, not a later session of the same module.
     const receipt = v.home && v.archiveReceipt ? v.notice || null : null;
     const note = locked ? '' : receipt && v.note?.startsWith(receipt) ? v.note.slice(receipt.length).trim() : v.note;
+    const statusNotice = locked ? v.examRequest ? '请确认本场闭卷考核的侧重与禁考项，回复后开始计时。'
+      : v.exam?.timedOut ? '考核时间已到，可继续作答或结束考核。' : '' : v.notice;
     const seen=new Set(entries.map(e=>e.turnId).filter(Boolean));
+    const cancelKey=v.waiting && v.waiting.phase!=='checking' && !v.waiting.cancelled ? v.waiting.requestId ?? null : null;
     return { module: selected, closeRevision:revision, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
-      exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile),ledger:Boolean(mod && !locked && !privateModule)},
+      exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked),ledger:Boolean(mod && !locked && !privateModule)},
       brief:mod && !locked && !privateModule ? {status:v.cockpit?.statusLine ?? '',checkpoint:v.cockpit?.checkpoint ?? '',goal:v.mounted?.goalDigest?.split('\n').find(Boolean) ?? ''} : null,
       busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status:locked?'':status.replace(/^STATUS:\s*/u,'') })),
       entries: [...(locked?[]:history.filter(e=>!seen.has(e.turnId))),...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
       modelSettings:selection(v.modelSettings),provider:v.mounted?.foreground?.provider ?? 'codex',
-      waitingQuote:v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
-      notice: [historyError, !receipt && v.notice, note, !locked && !privateModule && !entries.length && !v.home && !note && !v.notice && v.cockpit?.checkpoint].filter(Boolean)
-        .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel: Boolean(v.waiting && v.waiting.phase !== 'checking' && !v.waiting.cancelled) };
+      waitingQuote:!locked && v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
+      notice: [historyError, !receipt && statusNotice, note, !locked && !privateModule && !entries.length && !v.home && !note && !v.notice && v.cockpit?.checkpoint].filter(Boolean)
+        .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel:Boolean(cancelKey), cancelKey };
   }
   async function ledger(id,rev) {
     const scope=()=>{
@@ -99,7 +102,8 @@ export function bridge(presenter) {
     const s = snapshot();
     const {action, text = '', module: id} = request;
     if (action === 'cancel') {
-      if (!s.canCancel || id !== s.module) throw invalid(409,'当前回复已变化，请刷新。');
+      if (!s.canCancel || id!==s.module || request.closeRevision!==s.closeRevision || request.cancelKey!==s.cancelKey)
+        throw invalid(409,'要中止的回复已变化，请刷新后重新确认。');
       presenter.interrupt(); return;
     }
     if (s.busy) throw invalid(409,'另一端正在操作，请稍后。');

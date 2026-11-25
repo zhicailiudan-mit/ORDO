@@ -332,6 +332,8 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
     assert.deepEqual(b.snapshot().entries,[]);
     assert.equal(b.snapshot().brief,null);
     assert.ok(b.snapshot().modules.every(m=>!m.status));
+    assert.throws(()=>b.act({...scope(),action:'send',text:'确认范围'},'scope-photo.png'),e=>e.status===400);
+    assert.doesNotMatch(b.snapshot().notice,/历史正文|ORDO_M1_CONTEXT_OK/);
     assert.throws(()=>b.act({action:'send',...oldScope,text:'旧草稿'}),e=>e.status===409);
     await assert.rejects(b.ledger('os',scope().closeRevision),e=>e.status===409);
     await send('只考调度因果');
@@ -339,6 +341,7 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
     assert.ok(b.snapshot().entries.some(e=>e.role==='assistant'));
     assert.ok(!JSON.stringify(b.snapshot()).includes('历史正文'));
     assert.ok(b.snapshot().entries.every(e=>!e.basis));
+    assert.throws(()=>b.act({...scope(),action:'send',text:'回答'},'answer-photo.png'),e=>e.status===400);
     await send('/exam end');
     const approval=b.snapshot().approval;
     await b.act({action:'approve',...scope(),approvalKey:approval.key});
@@ -348,6 +351,51 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
     assert.match(ledger.evidence[0].detail,/让出条件/);
     await assert.rejects(b.ledger('ops',scope().closeRevision),e=>e.status===409);
   }finally{b.dispose();await p.shutdown();}
+}));
+
+test('中止绑定原操作：旧按钮不能中止同一模块的下一轮、重挂或新考场',()=>withWorkspace(async workspace=>{
+  let job,interrupted=0;
+  const dir=join(workspace,'modules/os');
+  await writeFile(join(dir,'goal.md'),'# 目标\n独立解释');
+  await writeFile(join(dir,'skills/active-gate.md'),'考核练习');
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async()=>({
+    async close(){},refreshContext(){},interrupt(){interrupted++;job.end.resolve();},
+    async send(text,delta){delta('处理中');job.start.resolve();await job.end.promise;return '完成';},
+  })}),b=bridge(p);
+  const mount=()=>({module:'os',closeRevision:b.snapshot().closeRevision});
+  async function start(text) {
+    job={start:Promise.withResolvers(),end:Promise.withResolvers()};
+    const done=b.act({...mount(),action:'send',text});
+    await job.start.promise;
+    const key=b.snapshot().cancelKey;
+    assert.ok(key && b.snapshot().canCancel);
+    assert.equal(b.snapshot().cancelKey,key);
+    return {request:{...mount(),action:'cancel',cancelKey:key},done};
+  }
+  const rejected=req=>assert.throws(()=>b.act(req),err=>err.status===409);
+  try{
+    await b.ready();
+    const first=await start('第一轮');
+    job.end.resolve();await first.done;
+    assert.equal(b.snapshot().cancelKey,null);
+    const second=await start('第二轮');
+    rejected(first.request);
+    rejected({action:'cancel',module:'os'});
+    assert.equal(interrupted,0);
+    b.act(second.request);await second.done;
+    assert.equal(interrupted,1);
+    await b.act({...mount(),action:'list'});
+    await b.act({action:'use',module:'os'});
+    const third=await start('重挂后');
+    rejected({...third.request,closeRevision:first.request.closeRevision});
+    rejected({...second.request,closeRevision:third.request.closeRevision});
+    job.end.resolve();await third.done;
+    const exam=await start('/exam 15m 内存');
+    rejected(third.request);
+    rejected({...exam.request,closeRevision:third.request.closeRevision});
+    assert.equal(interrupted,1);
+    b.act(exam.request);await exam.done;assert.equal(interrupted,2);
+  }finally{job?.end.resolve();b.dispose();await p.shutdown();}
 }));
 
 test('回看只显示本模块的已确认 EXAM 回执、标记盲区和真实方法差异',()=>withWorkspace(async workspace=>{

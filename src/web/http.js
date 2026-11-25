@@ -43,8 +43,8 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
   }
   let attempts = 0, reset = 0, frame, local, activeUploads = 0;
   function frames() {
-    const {draftReply,pendingUser,busy,canCancel,notice,waitingQuote,...stable} = view.snapshot();
-    const live = {draftReply,pendingUser,busy,canCancel,notice,waitingQuote};
+    const {draftReply,pendingUser,busy,canCancel,cancelKey,notice,waitingQuote,...stable} = view.snapshot();
+    const live = {draftReply,pendingUser,busy,canCancel,cancelKey,notice,waitingQuote};
     return {base:JSON.stringify(stable),live:JSON.stringify(live),full:JSON.stringify({...stable,...live})};
   }
   function publish(client,f) {

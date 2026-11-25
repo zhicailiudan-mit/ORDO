@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { openModuleSession } from '../adapters/module-session.js';
 import { agyCatalog } from '../adapters/agy-session.js';
@@ -166,14 +167,14 @@ export async function createPresenter(workspace, { connect = openModuleSession,
         const extra = turn.reply && body.startsWith(turn.reply) ? body.slice(turn.reply.length) : '';
         const suffix = turn.failed || /^\n\n系统：卫生提醒未记账/u.test(extra) ? extra : '';
         entries.push({ type: 'agent', text: suffix ? turn.reply : body, elapsed: turn.elapsed, modelSettings: turn.modelSettings, receipt, turnId:receipt?.id, examAt });
-        if (suffix.trim()) entries.push({ type: 'notice', text: suffix.trim() });
-      } else if (tail.trim()) entries.push({ type: 'notice', text: tail.trim() });
+        if (suffix.trim()) entries.push({ type: 'notice', text: suffix.trim(), examAt });
+      } else if (tail.trim()) entries.push({ type: 'notice', text: tail.trim(), examAt });
       entries.push(...flags);
       anchor = view.text;
     } else if (!view.home && !view.approval && view.text.startsWith(anchor)) {
       note = view.text.slice(anchor.length).trim();
       if (note.startsWith('错误：') || note.startsWith('系统：')) {
-        entries.push({ type: 'notice', text: note.replace(/^系统：/u, '') });
+        entries.push({ type: 'notice', text: note.replace(/^系统：/u, ''), examAt:view.exam?.startedAt });
         anchor = view.text;
         note = '';
       }
@@ -211,7 +212,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
       (!view.home && !input.trimStart().startsWith('/')) || /^\s*(?:@|\/close\s+review\s*$)/u.test(input))
       ? 'mounting' : undefined;
     const turn = {
-      input, home: view.home, openIds: new Set(openIncidents(view.incidentRecords).map(({ id }) => id)),
+      input, requestId:randomUUID(), home: view.home, openIds: new Set(openIncidents(view.incidentRecords).map(({ id }) => id)),
       phase, at: performance.now(), display: display ?? (examStart ? examOpeningDisplay(examParsed)
         : view.examRequest && !trimmed.startsWith('/') ? '确认考核范围：' + input : undefined),
     };
@@ -247,7 +248,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
         modelSettings: pending?.modelSettings ?? preferred(view) ?? connected?.settings ?? defaults,
         modelMenu: picker.menu,
         entries: [...entries, ...live], busy: view.busy || Boolean(pending),
-        waiting: pending?.phase && (!view.approval || view.revising) ? { phase: pending.phase, at: pending.at,
+        waiting: pending?.phase && (!view.approval || view.revising) ? { phase: pending.phase, at: pending.at, requestId:pending.requestId,
           lastEvent: pending.lastEvent, activity: pending.activity, cancelled: pending.cancelled } : undefined };
     },
     listen(onChange) {
