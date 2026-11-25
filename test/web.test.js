@@ -379,6 +379,24 @@ test('切换到私域配置后，旧普通入口在下一次热刷新前也不�
   } finally { b.dispose(); await p.shutdown(); }
 }));
 
+test('本人带着目标节点提问：完成后和重进模块都只记为引用，不算通过',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os');
+  await writeFile(join(dir,'goal.md'),'# 学习主线\n## Phase 1：开始\n**主要学习任务：**\n1. 函数交接。\n');
+  const p=await createPresenter(w,{initialModule:'os',refreshEvery:0,
+    connect:async()=>({close(){},refreshContext(){},send(q,delta){delta('解释交接。');return '解释交接。';}})}), b=bridge(p);
+  try {
+    await b.ready();
+    const map=()=>b.goalMap('os',b.snapshot().closeRevision);
+    const n=(await map()).stages[0].topics[0];
+    await p.submit('我想深入「'+n.title+'」（'+n.ref+'）。');
+    const current=await map();
+    assert.equal(current.discussed[0].nodeId,n.id);
+    assert.deepEqual(current.evidence,[]);
+    await p.submit('/list');await p.submit('/use os');await b.ready();
+    assert.deepEqual((await map()).discussed,current.discussed);
+  } finally { b.dispose();await p.shutdown(); }
+}));
+
 test('中止绑定原操作：旧按钮不能中止同一模块的下一轮、重挂或新考场',()=>withWorkspace(async workspace=>{
   let job,interrupted=0;
   const dir=join(workspace,'modules/os');

@@ -133,7 +133,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         const delivered = [...skills.values()], note = completed && offered?.kind === 'method' ? offered.text : undefined;
         const seq = await log.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
           interrupted: !completed, skills:delivered, modelRun, note });
-        lastJournalTurn = { id, mode, attachments, skills:delivered, index };
+        lastJournalTurn = { id, mode, completed, attachments, skills:delivered, index };
         if (completed && mode !== 'EXAM') {
           completedTurns.push({id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note});
           if (offered && offered.kind !== 'method') {

@@ -11,7 +11,7 @@ const selection = settings => settings?.model ? {model:settings.model,effort:set
 // One presenter for all clients. Reconnecting never mounts another module or starts a new turn.
 export function bridge(presenter) {
   const listeners = new Set();
-  let selected, history = [], historyError = '', loading = Promise.resolve(), generation = randomUUID();
+  let selected, history = [], recentQuestions = [], historyError = '', loading = Promise.resolve(), generation = randomUUID();
   let examState, revision = randomUUID();
   let approvalText, approvalKey;
   const notify = () => { for (const fn of listeners) fn(); };
@@ -24,10 +24,12 @@ export function bridge(presenter) {
       selected = id;
       const current = generation = randomUUID();
       history = [];
+      recentQuestions = [];
       historyError = '';
       const dir = view.modules.find((m) => m.id === id)?.directory;
       loading = dir ? recentJournal(dir).then((turns) => {
         if (generation !== current) return;
+        recentQuestions=turns.filter(t=>t.status==='complete' && t.mode!=='EXAM').map(t=>({turnId:t.id,text:t.user}));
         history = turns.flatMap((turn) => [
           { role: 'user', text: turn.user, turnId:turn.id },
           ...(turn.assistant ? [{ role: 'assistant', text: turn.assistant, turnId:turn.id,
@@ -98,11 +100,14 @@ export function bridge(presenter) {
     await diskScope(id,rev);return data;
   }
   async function goalMap(id,rev) {
-    const mod=await diskScope(id,rev), {cockpit}=presenter.snapshot();
+    const mod=await diskScope(id,rev), {cockpit,entries}=presenter.snapshot();
     if (!presenter.snapshot().mounted?.hasGoal) throw invalid(404,'本模块还没有目标纲领。');
     const {evidence}=await moduleLedger(mod);
+    const completed=new Set(entries.filter(e=>e.receipt?.completed && e.receipt.mode!=='EXAM').map(e=>e.turnId));
+    const current=entries.filter(e=>e.type==='user' && completed.has(e.turnId)).map(e=>({turnId:e.turnId,text:e.text}));
+    const discussions=[...new Map([...recentQuestions,...current].map(q=>[q.turnId,q])).values()].slice(-30);
     scope(id,rev);
-    const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence});
+    const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence,discussions});
     await diskScope(id,rev);
     if(!data)throw invalid(404,'本模块还没有目标纲领。');
     return data;
