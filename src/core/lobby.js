@@ -74,7 +74,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       ].filter(Boolean).join('\n\n'),
       home: !module,
       busy,
-      reviewRunning: closing,
+      reviewRunning: closing, routingChanged,
       unsettledSession:Boolean(dialogue?.liveSession && dialogue.completedTurns.length),
       approval: Boolean(approvalKind),
       approvalKind,

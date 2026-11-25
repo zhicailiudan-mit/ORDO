@@ -365,6 +365,20 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
   }finally{b.dispose();await p.shutdown();}
 }));
 
+test('切换到私域配置后，旧普通入口在下一次热刷新前也不能读取新目标或方法',()=>withWorkspace(async w=>{
+  const dir=join(w,'modules/os');
+  await writeFile(join(dir,'goal.md'),'# 原目标\n## 阶段 1：起点\n- 了解结构。\n');
+  const p=await createPresenter(w,{initialModule:'os',refreshEvery:0}), b=bridge(p);
+  try {
+    const rev=b.snapshot().closeRevision;
+    assert.equal((await b.goalMap('os',rev)).title,'原目标');
+    await appendFile(join(dir,'module.yaml'),'foreground: {provider: agy, model: changed}\n');
+    await writeFile(join(dir,'goal.md'),'# 新私域目标\n');
+    await assert.rejects(b.goalMap('os',rev),e=>e.status===409);
+    await assert.rejects(b.ledger('os',rev),e=>e.status===409);
+  } finally { b.dispose(); await p.shutdown(); }
+}));
+
 test('中止绑定原操作：旧按钮不能中止同一模块的下一轮、重挂或新考场',()=>withWorkspace(async workspace=>{
   let job,interrupted=0;
   const dir=join(workspace,'modules/os');

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { recentJournal } from '../core/session-log.js';
 import { moduleLedger, turnBasis } from '../core/workbench.js';
 import { readGoalMap } from '../core/goal-map.js';
+import { readModule } from '../core/modules.js';
 import { parseExamArgs } from '../core/exam.js';
 
 export const invalid = (status, message) => Object.assign(new Error(message), { status });
@@ -17,7 +18,7 @@ export function bridge(presenter) {
   function changed() {
     const view = presenter.snapshot();
     const id = view.home ? null : view.module;
-    const phase = view.exam ? view.exam.startedAt : view.examRequest ? 'scope' : null;
+    const phase = view.routingChanged ? 'remount' : view.exam ? view.exam.startedAt : view.examRequest ? 'scope' : null;
     if (selected !== id || examState !== phase) {revision=randomUUID();examState=phase;}
     if (selected !== id) {
       selected = id;
@@ -65,8 +66,8 @@ export function bridge(presenter) {
     const seen=new Set(entries.map(e=>e.turnId).filter(Boolean));
     const cancelKey=v.waiting && v.waiting.phase!=='checking' && !v.waiting.cancelled ? v.waiting.requestId ?? null : null;
     return { module: selected, closeRevision:revision, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
-      exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked),ledger:Boolean(mod && !locked && !privateModule),
-        input:Boolean(mod && !locked),goalMap:Boolean(mod && v.mounted?.hasGoal && !locked && !privateModule)},
+      exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !v.routingChanged && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked && !v.routingChanged),ledger:Boolean(mod && !locked && !privateModule && !v.routingChanged),
+        input:Boolean(mod && !locked && !v.routingChanged),goalMap:Boolean(mod && v.mounted?.hasGoal && !locked && !privateModule && !v.routingChanged)},
       latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null,
       receiptChange:receipt ? v.changeReceipt?.method ?? null : null,
       receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
@@ -81,21 +82,28 @@ export function bridge(presenter) {
   // Route by mounted module, never by a browser-supplied file path. Recheck across I/O.
   function scope(id,rev,allowPrivate=false) {
     const v=presenter.snapshot(), mod=v.modules.find(m=>m.id===id);
-    if (!mod || selected!==id || revision!==rev || v.exam || v.examRequest || (!allowPrivate && mod.foreground?.provider==='agy'))
+    if (!mod || selected!==id || revision!==rev || v.routingChanged || v.exam || v.examRequest || (!allowPrivate && mod.foreground?.provider==='agy'))
       throw invalid(409,'模块或考核状态已变化，请返回当前对话。');
     return mod;
   }
+  async function diskScope(id,rev) {
+    const mod=scope(id,rev);
+    const live=await readModule(mod.directory).catch(()=>null);
+    if (!live || live.profile!==mod.profile || JSON.stringify(live.foreground)!==JSON.stringify(mod.foreground))
+      throw invalid(409,'模块配置已改变，请重新进入。');
+    return scope(id,rev);
+  }
   async function ledger(id,rev) {
-    const data=await moduleLedger(scope(id,rev));
-    scope(id,rev);return data;
+    const data=await moduleLedger(await diskScope(id,rev));
+    await diskScope(id,rev);return data;
   }
   async function goalMap(id,rev) {
-    const mod=scope(id,rev), {cockpit}=presenter.snapshot();
+    const mod=await diskScope(id,rev), {cockpit}=presenter.snapshot();
     if (!presenter.snapshot().mounted?.hasGoal) throw invalid(404,'本模块还没有目标纲领。');
     const {evidence}=await moduleLedger(mod);
     scope(id,rev);
     const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence});
-    scope(id,rev);
+    await diskScope(id,rev);
     if(!data)throw invalid(404,'本模块还没有目标纲领。');
     return data;
   }
