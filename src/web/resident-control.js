@@ -9,7 +9,7 @@ export const residentDir = process.platform === 'win32' ? join(process.env.LOCAL
 
 // Only the current user receives this capability, in their local profile. There is
 // no maintenance route on the HTTP listener, not even on the Tailnet.
-export async function serveControl(dir, status, restart) {
+export async function serveControl(dir, status, restart, desktop) {
   await mkdir(dir, {recursive:true,mode:0o700});
   const key = randomBytes(32).toString('hex');
   const address = '\\\\.\\pipe\\ordo-' + randomBytes(16).toString('hex');
@@ -22,9 +22,9 @@ export async function serveControl(dir, status, restart) {
       input += chunk;
       if (input.length > 88) return socket.destroy();
       if (!input.endsWith('\n')) return;
-      const match = /^([a-f0-9]{64}) (status|restart|stop|replace)\n$/.exec(input);
+      const match = /^([a-f0-9]{64}) (status|desktop|restart|stop|replace)\n$/.exec(input);
       if (!match || !timingSafeEqual(Buffer.from(match[1]),Buffer.from(key))) return socket.destroy();
-      const result = match[2] === 'status' ? status() : restart(match[2]);
+      const result = match[2] === 'status' ? status() : match[2] === 'desktop' ? desktop() : restart(match[2]);
       socket.end(JSON.stringify(result ?? status()) + '\n');
     });
   });

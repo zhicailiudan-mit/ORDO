@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises';
 import { createPresenter } from '../tui/presenter.js';
 import { driveTerminal } from '../tui/terminal.js';
 import { readWindowsClipboard, writeWindowsClipboard } from '../adapters/windows-clipboard.js';
+import { openDestination } from '../adapters/open-reference.js';
 import { openWeb } from './http.js';
 import { serveControl } from './resident-control.js';
 
@@ -22,12 +23,13 @@ export function restartBlocker(view, editing, webWork) {
   if (view.busy || view.reviewRunning) return '正在回复或结算';
   if (view.approval) return '等待审批';
   if (view.exam || view.examRequest) return '考核尚未结束';
+  if (view.unsettledSession) return '保留原会话，结束本次后更新';
   if (editing || view.modelMenu) return '桌面有草稿或未完成的选择';
   if (webWork) return '正在处理网页请求或有待发送照片';
   return '';
 }
 
-export async function runWeb(args, resident) {
+export async function runWeb(args, resident, {browser=false}={}) {
   if (args.length > 1 || args[0]?.startsWith('-')) throw Error('用法：ordo --web [模块 ID]');
   const workspace = resident?.workspace ?? fileURLToPath(new URL('../../workspace/',import.meta.url));
   const port = resident?.port ?? 43171, origin = resident ? resident.origin : await tailOrigin(port);
@@ -43,7 +45,7 @@ export async function runWeb(args, resident) {
       let queued = false;
       const status = () => {
         const v = presenter.snapshot();
-        return {pid:process.pid,module:v.home ? null : v.module,queued,
+        return {pid:process.pid,module:v.home ? null : v.module,queued,desktopLaunch:true,
           blocked:restartBlocker(v,editor.editing?.(),web.working()),url:origin || web.url};
       };
       const restart = command => {
@@ -68,11 +70,12 @@ export async function runWeb(args, resident) {
         if (v.blocked && !check) check = setInterval(attempt,250);
         return v;
       };
-      closeControl = await serveControl(resident.dir,status,restart);
+      closeControl = await serveControl(resident.dir,status,restart,()=>({url:web.desktopURL()}));
       await driveTerminal(web.desktop,{clipboard,copyText,replayable:true,resident:editor});
       return;
     }
-    console.log('ORDO 手机阅读\n本机：' + web.url + '\n本次配对码：' + web.code);
+    if (browser) await openDestination({url:web.desktopURL()}).catch(()=>{console.error('未能打开默认浏览器。请打开下面的本机地址并输入配对码。');});
+    console.log('ORDO 工作台\n本机：' + web.url + '\n本次配对码：' + web.code);
     console.log(origin ? '手机 Safari：' + origin : '本机未连接 Tailscale。两端登录同一私网后重开本命令。');
     console.log('私网首次连接：在另一个终端运行 tailscale serve --bg --https=43171 http://127.0.0.1:43171');
     if (process.stdin.isTTY && process.stdout.isTTY) {

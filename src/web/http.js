@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { bridge, invalid } from './bridge.js';
 import { openPhotos, photoLimit } from './photos.js';
 import { iphoneAccess } from './trusted-iphone.js';
+import { desktopPage, desktopRequest, desktopTickets } from './desktop-access.js';
 
 const types = { html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
   webmanifest:'application/manifest+json',svg:'image/svg+xml',png:'image/png' };
@@ -32,6 +33,14 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
   const photos = await openPhotos(workspace), view = bridge(presenter);
   const sessions = new Set(), recent = new Map(), peers = new Set();
   const code = String(randomInt(10000000,100000000));
+  const desktop = desktopTickets();
+  function grant(res,secure) {
+    if (sessions.size >= 32) sessions.delete(sessions.values().next().value);
+    const token = randomBytes(32).toString('hex');
+    sessions.add(token);
+    res.setHeader('Set-Cookie','ordo_phone='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(secure ? '; Secure' : ''));
+    return json(res,200,{ok:true});
+  }
   let attempts = 0, reset = 0, frame, local, activeUploads = 0;
   function frames() {
     const {draftReply,pendingUser,busy,canCancel,notice,waitingQuote,...stable} = view.snapshot();
@@ -74,6 +83,10 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     if (!origins.some(o=>new URL(o).host === host)) throw invalid(403,'地址未获准。');
     if (req.headers.origin && !origins.includes(req.headers.origin)) throw invalid(403,'来源未获准。');
     const url = (req.url || '/').split('?')[0];
+    if (url === '/desktop' && req.method === 'GET') {
+      if (!desktopRequest(req,local)) throw invalid(403,'需要从本机启动。');
+      res.writeHead(200,{'Content-Type':types.html}); res.end(desktopPage); return;
+    }
     if (req.method === 'GET' && !url.startsWith('/api/')) {
       const name = url === '/' ? 'index.html' : url.slice(1);
       if (!/^[\w-]+(?:\/[\w-]+)*\.(?:html|css|js|svg|png|webmanifest)$/u.test(name)) throw invalid(404,'找不到资源。');
@@ -83,21 +96,27 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       res.writeHead(200,{'Content-Type':types[name.split('.').at(-1)]}); res.end(bytes); return;
     }
     if (req.method === 'POST' && !origins.includes(req.headers.origin)) throw invalid(403,'需要同源请求。');
+    if (url === '/api/desktop-login' && req.method === 'POST') {
+      if (req.headers.origin !== local || !desktopRequest(req,local)) throw invalid(403,'需要从本机启动。');
+      const {ticket} = await payload(req);
+      if (!desktop.redeem(ticket)) throw invalid(401,'桌面入口已过期，请再次运行 ordo。');
+      return grant(res,false);
+    }
     if (url === '/api/pair' && req.method === 'POST') {
       if (Date.now() >= reset) { attempts = 0; reset = Date.now() + 60000; }
       if (attempts >= 8) throw invalid(429,'尝试过多，请一分钟后再试。');
       const input = await payload(req);
       if (input.code !== code) { attempts++; throw invalid(401,'配对码不正确。'); }
-      if (sessions.size >= 32) sessions.delete(sessions.values().next().value);
-      const token = randomBytes(32).toString('hex');
-      sessions.add(token);
-      res.setHeader('Set-Cookie','ordo_phone='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(req.headers.origin === origin ? '; Secure' : ''));
-      return json(res,200,{ok:true});
+      return grant(res,req.headers.origin === origin);
     }
     const paired = /(?:^|;\s*)ordo_phone=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
     const device = sessions.has(paired) ? undefined : await deviceTrust(req,origin);
     const token = device || (sessions.has(paired) && paired);
     if (!token) throw invalid(401,'请先在本机终端查看配对码。');
+    if (req.method === 'GET' && url === '/api/ledger') {
+      const params = new URL(req.url,local).searchParams;
+      return json(res,200,await view.ledger(params.get('module'),params.get('revision')));
+    }
     if (req.method === 'GET' && url === '/api/models') return json(res,200,await view.models());
     if (req.method === 'GET' && ['/api/state','/api/events'].includes(url)) {
       await view.ready();
@@ -144,7 +163,7 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
     local = 'http://127.0.0.1:' + server.address().port;
     const pairing = '本次配对码：' + code + '\n' + (origin ? '手机 Safari：' + origin : '仅在本机开放：' + local + '（尚未连接 Tailscale）');
-    return {url:local,code,desktop:view.desktop(pairing),close,
+    return {url:local,code,desktop:view.desktop(pairing),desktopURL:()=>desktop.issue(local),close,
       working: () => Boolean(working || photos.pending),drain: () => { draining = true; }};
   } catch (error) { await close(); throw error; }
 }

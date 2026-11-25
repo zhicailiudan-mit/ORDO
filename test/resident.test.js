@@ -9,10 +9,10 @@ import { promisify } from 'node:util';
 import { withWorkspace } from './workspace-fixture.js';
 import { restartBlocker } from '../src/web/cli.js';
 import { callHost } from '../src/web/resident-control.js';
-import { repo, startResident, replaceResident, restartResident } from '../src/web/resident.js';
+import { repo, startResident, replaceResident, restartResident, openResidentDesktop } from '../src/web/resident.js';
 
 test('维护等候回复、复盘、审批、考核、草稿和手机图片，但空闲的已挂载模块可更新',() => {
-  for (const key of ['busy','reviewRunning','approval','exam','examRequest','modelMenu'])
+  for (const key of ['busy','reviewRunning','approval','exam','examRequest','modelMenu','unsettledSession'])
     assert.ok(restartBlocker({[key]:true},false,false));
   assert.ok(restartBlocker({},true,false)); assert.ok(restartBlocker({},false,true));
   assert.equal(restartBlocker({module:'os'},false,false),'');
@@ -37,6 +37,13 @@ test('Windows Herdr：分离后保留桌面草稿，排队重启、完整替换�
     assert.equal(first.module,'os');
     assert.equal((await fetch(first.url+'/api/state')).status,401);
     assert.equal((await startResident(dir)).pid,first.pid);
+    let entry;
+    assert.equal(await openResidentDesktop('ops',dir,url=>{entry=new URL(url);}),true);
+    assert.equal(entry.origin,first.url); assert.equal(entry.pathname,'/desktop');
+    const localAuth=await fetch(first.url+'/api/desktop-login',{method:'POST',headers:{origin:first.url,'content-type':'application/json'},
+      body:JSON.stringify({ticket:entry.hash.slice(1)})});
+    assert.equal(localAuth.status,200);
+    assert.equal((await callHost(dir)).module,'os','opening another viewer must not replace the current module');
     const keys = (...keys) => exec(hc,['keys',address,...keys]);
     viewer = name+'-view';
     await exec(hc,['run','--bg','--rm','--no-parent','--name',viewer,'--',hc,'attach',address]);

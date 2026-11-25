@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { callHost, residentDir } from './resident-control.js';
+import { openDestination } from '../adapters/open-reference.js';
 
 const exec = promisify(execFile), self = fileURLToPath(import.meta.url);
 export const repo = resolve(dirname(self),'../..');
@@ -50,6 +51,20 @@ export async function attachIfEnabled(module, dir = residentDir) {
   const viewer = spawn(c.hc,['attach',s.address],{stdio:'inherit'});
   const code = await new Promise((ok,fail) => viewer.once('error',fail).once('exit',ok));
   if (code) throw Error('无法附连宿主；手机服务不受影响。');
+  return true;
+}
+export async function openResidentDesktop(module, dir = residentDir, open = url => openDestination({url})) {
+  try { await configuration(dir); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  const s = await startResident(dir,module);
+  if (!s.desktopLaunch) {
+    await open(s.url);
+    console.log('保留正在运行的旧会话。此浏览器若尚未配对，可运行 ordo --attach，在终端输入 /phone 查看配对码。');
+  } else {
+    const grant = await callHost(dir,'desktop');
+    if (!/^http:\/\/127\.0\.0\.1:\d{1,5}\/desktop#[a-f0-9]{64}$/u.test(grant.url)) throw Error('宿主未签发本机入口。');
+    await open(grant.url);
+    console.log('已打开 ORDO 工作台；关闭浏览器不会结束会话。');
+  }
   return true;
 }
 async function supervise(dir, resume) {
