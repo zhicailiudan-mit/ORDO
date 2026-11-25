@@ -16,6 +16,28 @@ async function pendingSkill(dir) {
     reason:'需要独立方法',expected:'下次按方法操作',evidence:[{role:'user',quote:'可否新增',turn:'fixture'}]}});
 }
 
+test('桌面启动只接受本机签发的一次性票据，不从网址、同网或其他来源授予登录',()=>withWorkspace(async workspace=>{
+  const origin='https://other.test:43171',p=await createPresenter(workspace,{refreshEvery:0});
+  const w=await openWeb(p,{workspace,port:0,origin,deviceTrust:async()=>undefined});
+  try {
+    const entry=new URL(w.desktopURL()),ticket=entry.hash.slice(1);
+    assert.equal(entry.search,''); assert.equal(entry.pathname,'/desktop');
+    const page=await fetch(entry); assert.equal(page.status,200);
+    assert.ok(!(await page.text()).includes(ticket));
+    const login=(value,headers={})=>fetch(w.url+'/api/desktop-login',{method:'POST',
+      headers:{origin:w.url,'content-type':'application/json',...headers},body:JSON.stringify({ticket:value})});
+    assert.equal((await fetch(w.url+'/api/ledger')).status,401);
+    assert.equal((await login(ticket,{origin})).status,403);
+    assert.equal((await login(ticket,{'x-forwarded-for':'100.64.0.1'})).status,403);
+    assert.equal((await login('not-a-ticket')).status,401);
+    const res=await login(ticket); assert.equal(res.status,200);
+    const cookie=res.headers.get('set-cookie'); assert.match(cookie,/HttpOnly; SameSite=Strict/);
+    assert.equal(res.headers.get('cache-control'),'no-store'); assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+    assert.equal((await fetch(w.url+'/api/state',{headers:{cookie:cookie.split(';')[0]}})).status,200);
+    assert.equal((await login(ticket)).status,401);
+  } finally {await w.close();await p.shutdown();}
+}));
+
 
 test('手机只结束所见的那次挂载：真实断点、纯导航及失败均沿用 Core',()=>withWorkspace(async workspace=>{
   let calls=0;
@@ -273,4 +295,78 @@ test('等待语录到点主动推送；手机重连不抽第二条，对话结�
     const s=await state();assert.equal(s.waitingQuote,null);
     assert.ok(s.entries.every(e=>!e.text.includes(quote.text)));
   } finally {release.resolve();ctrl.abort();await p.shutdown();await w.close();}
+}));
+
+test('真实轮次有独立投递回执、重挂后原样；考核不能回读历史或误用过期动作',()=>withWorkspace(async workspace=>{
+  const dir=join(workspace,'modules/os');
+  const journal=createJournal(dir);
+  const old=await journal.begin({text:'历史没有索引快照'});
+  await journal.finish(old,{text:'历史正文'});
+  await writeFile(join(dir,'skills/active-gate.md'),'闭卷测试协议');
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,
+    connect:async({loadSkill})=>({close(){},refreshContext(){},async send(q,chunk,settings){
+      if(settings?.outputSchema) return JSON.stringify({verdict:'GAP',topic:'调度',summary:'待核对让出条件',verified_points:[],gaps:['没有交代让出条件']});
+      if(q==='学一轮')await loadSkill('trace');
+      chunk('在本轮作答');return '在本轮作答';
+    }})});
+  const b=bridge(p), scope=()=>({module:'os',closeRevision:b.snapshot().closeRevision});
+  const send=text=>b.act({action:'send',...scope(),text});
+  try{
+    await b.ready();
+    assert.equal(b.snapshot().entries.at(-1).basis.indexed,null);
+    await send('学一轮');
+    const answer=b.snapshot().entries.at(-1);
+    assert.equal(b.snapshot().entries.at(-2).turnId,answer.turnId);
+    assert.ok(answer.turnId && answer.turnId!==old && answer.basis.skills[0].version);
+    assert.deepEqual(answer.basis.skills.map(s=>s.id),['trace']);
+    assert.deepEqual(answer.basis.indexed,['Skill · skills/active-gate.md','资料 · xv6']);
+    assert.equal(p.snapshot().unsettledSession,true);
+    await b.act({action:'list',...scope()});
+    await writeFile(join(dir,'skills/later.md'),'只在之后登记');
+    await b.act({action:'use',module:'os'});await b.ready();
+    assert.deepEqual(b.snapshot().entries.at(-1).basis,answer.basis);
+    assert.equal(b.snapshot().entries.at(-1).turnId,answer.turnId);
+    const oldScope=scope();
+    await send('/exam 1m 调度');
+    assert.equal(b.snapshot().examRequest,true);
+    assert.deepEqual(b.snapshot().entries,[]);
+    assert.equal(b.snapshot().brief,null);
+    assert.ok(b.snapshot().modules.every(m=>!m.status));
+    assert.throws(()=>b.act({action:'send',...oldScope,text:'旧草稿'}),e=>e.status===409);
+    await assert.rejects(b.ledger('os',scope().closeRevision),e=>e.status===409);
+    await send('只考调度因果');
+    assert.ok(b.snapshot().exam);
+    assert.ok(b.snapshot().entries.some(e=>e.role==='assistant'));
+    assert.ok(!JSON.stringify(b.snapshot()).includes('历史正文'));
+    assert.ok(b.snapshot().entries.every(e=>!e.basis));
+    await send('/exam end');
+    const approval=b.snapshot().approval;
+    await b.act({action:'approve',...scope(),approvalKey:approval.key});
+    assert.equal(b.snapshot().exam,null);
+    const ledger=await b.ledger('os',scope().closeRevision);
+    assert.deepEqual(ledger.evidence.map(e=>[e.kind,e.topic,e.source]),[['GAP','调度','memory.md']]);
+    assert.match(ledger.evidence[0].detail,/让出条件/);
+    await assert.rejects(b.ledger('ops',scope().closeRevision),e=>e.status===409);
+  }finally{b.dispose();await p.shutdown();}
+}));
+
+test('回看只显示本模块的已确认 EXAM 回执、标记盲区和真实方法差异',()=>withWorkspace(async workspace=>{
+  const dir=join(workspace,'modules/os');
+  const pass='# EXAM PASS · 虚拟内存\n\n- Date: 2026-01-12\n- Module: os · 操作系统\n- Elapsed: 3m / 30m\n- Verdict: PASS\n\n## Summary\n现场解释了映射\n\n## Verified Points\n- 能区分映射与驻留\n';
+  const file=name=>join(dir,'evidence',name);
+  await writeFile(file('2026-01-12-vm.md'),pass);
+  await writeFile(file('2026-01-12-wrong.md'),pass.replace('Module: os','Module: ops'));
+  await writeFile(file('2026-01-12-note.md'),'# 读书笔记\nPASS');
+  const book=await readEvolution(dir);
+  await commitEvolution(dir,book,{...book,history:[{file:'skills/trace.md',decision:'accepted',auto:true,reason:'需要状态协作',
+    before:'FULL_PRIVATE_BODY',after:'FULL_PRIVATE_BODY',remove:'罗列函数',insert:'梳理交接',observation:{status:'behavior_changed',turn:'b',quote:'先交接状态'},evidence:[{turn:'a'}]}]});
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0}),b=bridge(p);
+  try{
+    const l=await b.ledger('os',b.snapshot().closeRevision);
+    assert.deepEqual(l.evidence.map(e=>[e.kind,e.source]),[['PASS','evidence/2026-01-12-vm.md']]);
+    assert.equal(l.methods[0].before,'罗列函数');
+    assert.equal(l.methods[0].status,'自动修订 · 已观察到行为变化');
+    assert.deepEqual(l.methods[0].turnIds,['a','b']);
+    assert.ok(!JSON.stringify(l).includes('FULL_PRIVATE_BODY'));
+  }finally{b.dispose();await b.ready();await p.shutdown();}
 }));

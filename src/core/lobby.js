@@ -74,11 +74,13 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       home: !module,
       busy,
       reviewRunning: closing,
+      unsettledSession:Boolean(dialogue?.liveSession && dialogue.completedTurns.length),
       approval: Boolean(approvalKind),
       approvalKind,
       exam: examSnapshot(),
       examRequest,
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
+      lastJournalTurn:dialogue?.lastJournalTurn,
       conversation: body, reply, notice, reviewHint, activeInput, briefVersion, quotes,
       stopped,
     };
@@ -103,6 +105,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     const visible = {
       id: target.id, name: target.name, status: next.status, foreground: target.foreground,
       state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
+      goalDigest:next.goal?.digest,
     };
     return { ...next, visible: { ...visible, ...await describeModule?.(target, visible) } };
   }
@@ -291,6 +294,10 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       result = await current.speak(input, (text) => { reply = text; onChange(); }, attachments, {
         mode: exam ? 'EXAM' : module.id === 'ops' && openIncidents(incidents).length ? 'GATE' : 'EXPLORE',
         boundSkills: exam ? [exam.gate] : [], excerpt,
+        index: !exam && module.foreground?.provider !== 'agy' ? {
+          skills: mounted.loadedSkills.map(s => s.contextPath), resources: Object.keys(module.resources ?? {}),
+          context:[...(mounted.hasGoal?['goal.md · 目标摘要与标题索引']:[]),'state.md · 当前断点',...(mounted.hasMemory?['memory.md · 模块记忆']:[])],
+        } : undefined,
       });
       if (!result) return;
       body += result.text ? `\n\n${agentName()}: ${result.text}` : `\n\n${agentName()} 没有返回文本。`;

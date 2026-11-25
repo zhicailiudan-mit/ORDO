@@ -144,13 +144,15 @@ function verdictPrompt(exam, module, state, memory, transcript) {
   ].filter(Boolean).join('\n\n');
 }
 
-function appendMemory(previous, lines) {
+function appendMemory(previous, lines, topic, date) {
   const existing = new Set((previous ?? '').split(/\r?\n/).map((line) => line.trim().replace(/^[-*]\s+/, '')));
   const added = [...new Set(lines)].filter((line) => !existing.has(line)).map((line) => '- ' + line).join('\n');
   if (!added) return { added: '', after: previous };
   const crlf = /\r\n/.test(previous ?? '');
   const gap = /\n\r?\n$/.test(previous ?? '') ? '' : /\n$/.test(previous ?? '') ? '\n' : '\n\n';
-  const block = (previous ? gap : '') + added + '\n';
+  // Keep confirmed GAP bullets recognizable without classifying earlier free-form memories.
+  const block = (previous ? gap : '') + '<!-- ORDO:EXAM_GAP ' + date + ' ' + encodeURIComponent(topic) + ' -->\n'
+    + added + '\n<!-- /ORDO:EXAM_GAP -->\n';
   return { added, after: (previous || '') + (crlf ? block.replace(/\n/g, '\r\n') : block) };
 }
 
@@ -183,7 +185,7 @@ export async function proposeExamSettlement({ module, exam, session, transcript,
   }
   const gaps = (Array.isArray(parsed.gaps) ? parsed.gaps : []).map((item) => cleanLine(item, '认知盲区')).slice(0, 3);
   if (!gaps.length) throw new Error('GAP 裁决缺少具体认知盲区，请重试 /exam end。');
-  const { added, after } = appendMemory(memory, gaps);
+  const { added, after } = appendMemory(memory, gaps, topic, localDate(now));
   return { kind: 'exam', verdict, topic, summary, points: gaps, added, elapsedLabel, directory: module.directory, file: 'memory.md', before: memory, after };
 }
 

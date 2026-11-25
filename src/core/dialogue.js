@@ -16,7 +16,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   const signaled = new Set();
   let journal = createJournal(directory);
   const completedTurns = [];
-  let offered, currentUser, readsLeft = 0;
+  let offered, currentUser, readsLeft = 0, lastJournalTurn;
   async function readProfile(selection) {
     const turn = delivery;
     if (!currentUser || !turn || closed || readsLeft <= 0) throw Error('本轮未开放更多档案摘录。');
@@ -75,16 +75,18 @@ export function createDialogue({ workspace, directory, context, connect, foregro
 
   return {
     transcript,
+    get lastJournalTurn() { return lastJournalTurn; },
     signaled,
     getSession,
     get liveSession() { return session; },
     get sessionId() { return journal.session; },
     completedTurns, get lostTurns(){return lostTurns;},
     updateContext(next) { context = next; },
-    async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [], excerpt } = {}) {
+    async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [], excerpt, index } = {}) {
       if (foreground?.()?.provider === 'agy' && attachments.some(a => a.type !== 'image')) throw Error('私人模块只发送本轮输入或主动选择的图片，不向模型传文件路径。');
       const log = journal, at = new Date().toISOString();
-      const id = await log.begin({ text, mode, attachments });
+      lastJournalTurn = undefined;
+      const id = await log.begin({ text, mode, attachments, index });
       offered = undefined; currentUser = mode !== 'EXAM' && !excerpt && text;
       // Honour a literal opt-out even if the model mistakenly calls the tool.
       readsLeft = currentUser && !/(?:不要|不用|不必|别|不)(?:去|再|主动)?(?:查阅?|检索|读取?|翻看?|调取)(?:我的?|本人|个人)?(?:档案|资料)/u.test(text) ? 2 : 0;
@@ -127,6 +129,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         const delivered = [...skills.values()], note = completed && offered?.kind === 'method' ? offered.text : undefined;
         const seq = await log.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
           interrupted: !completed, skills:delivered, modelRun, note });
+        lastJournalTurn = { id, mode, attachments, skills:delivered, index };
         if (completed && mode !== 'EXAM') {
           completedTurns.push({id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note});
           if (offered && offered.kind !== 'method') {

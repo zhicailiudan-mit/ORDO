@@ -159,12 +159,13 @@ export async function createPresenter(workspace, { connect = openModuleSession,
     if (turn.prefix && view.text.startsWith(turn.prefix)) {
       const [tail, flags] = takeAlerts(view.text.slice(turn.prefix.length),
         openIncidents(view.incidentRecords).filter(({ id }) => !turn.openIds.has(id)));
-      entries.push({ type: 'user', text: turn.message });
+      const receipt = view.lastJournalTurn, examAt = view.exam?.startedAt;
+      entries.push({ type: 'user', text: turn.message, turnId:receipt?.id, examAt });
       if (tail.startsWith(agentStart(view))) {
         const body = tail.slice(agentStart(view).length);
         const extra = turn.reply && body.startsWith(turn.reply) ? body.slice(turn.reply.length) : '';
         const suffix = turn.failed || /^\n\n系统：卫生提醒未记账/u.test(extra) ? extra : '';
-        entries.push({ type: 'agent', text: suffix ? turn.reply : body, elapsed: turn.elapsed, modelSettings: turn.modelSettings });
+        entries.push({ type: 'agent', text: suffix ? turn.reply : body, elapsed: turn.elapsed, modelSettings: turn.modelSettings, receipt, turnId:receipt?.id, examAt });
         if (suffix.trim()) entries.push({ type: 'notice', text: suffix.trim() });
       } else if (tail.trim()) entries.push({ type: 'notice', text: tail.trim() });
       entries.push(...flags);
@@ -236,8 +237,8 @@ export async function createPresenter(workspace, { connect = openModuleSession,
   return {
     snapshot() {
       const view = read();
-      const live = pending?.prefix ? [{ type: 'user', text: pending.message },
-        ...(pending.reply ? [{ type: 'agent', text: pending.reply, elapsed: pending.elapsed, modelSettings: pending.modelSettings }] : [])] : [];
+      const live = pending?.prefix ? [{ type: 'user', text: pending.message, examAt:view.exam?.startedAt },
+        ...(pending.reply ? [{ type: 'agent', text: pending.reply, elapsed: pending.elapsed, modelSettings: pending.modelSettings, examAt:view.exam?.startedAt }] : [])] : [];
       const examNotice = view.exam?.timedOut && view.notice && !view.approval ? view.notice : '';
       return { ...view, incidents: openIncidents(view.incidentRecords), focus, cockpit: view.mounted,
         quickStart: Boolean(view.mounted && !asked && !view.approval && !view.exam && !view.examRequest),

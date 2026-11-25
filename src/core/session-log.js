@@ -7,10 +7,10 @@ export function createJournal(directory) {
   const pending = new Map();
   return {
     session,
-    async begin({ text, mode = 'EXPLORE', attachments = [] }) {
+    async begin({ text, mode = 'EXPLORE', attachments = [], index }) {
       const id = randomUUID();
       const refs = attachments.map(({ type, ref, path }) => ({ type, ref, path }));
-      const start = await appendEvent(directory, { kind: 'input', id, session, mode, text, attachments: refs });
+      const start = await appendEvent(directory, { kind: 'input', id, session, mode, text, attachments: refs, index });
       pending.set(id, start);
       return id;
     },
@@ -45,7 +45,7 @@ async function turn(file, event, seq, end) {
   }
   return {
     id, session: input.session, mode: input.mode, at: input.at, user: input.text,
-    assistant: kind === 'input' ? '' : event.text, attachments: input.attachments ?? [],
+    assistant: kind === 'input' ? '' : event.text, attachments: input.attachments ?? [], ...(input.index && {index:input.index}),
     skills: event.skills ?? [], ...(event.note && {note:event.note}), ...(event.modelRun && { modelRun: event.modelRun }), status: kind === 'input' ? 'unfinished' : kind, seq,
   };
 }
