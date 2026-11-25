@@ -21,10 +21,10 @@ export function turnBasis(turn) {
 
 function gaps(memory) {
   const rows=[];
-  const block=/^<!-- ORDO:EXAM_GAP (\d{4}-\d\d-\d\d) (\S+) -->\n((?:- [^\n]+\n){1,3})<!-- \/ORDO:EXAM_GAP -->$/gmu;
+  const block=/^<!-- ORDO:EXAM_GAP (\d{4}-\d\d-\d\d) (\S+)(?: requested=(\S+))? -->\n((?:- [^\n]+\n){1,3})<!-- \/ORDO:EXAM_GAP -->$/gmu;
   for (const m of (memory ?? '').replaceAll('\r\n','\n').matchAll(block)) {
-    let topic; try {topic=decodeURIComponent(m[2]);} catch {continue;}
-    rows.push({kind:'GAP',at:m[1],topic:clip(topic),detail:clip(m[3].trim(),600),source:'memory.md'});
+    let topic,requestedTopic; try {topic=decodeURIComponent(m[2]);requestedTopic=m[3]&&decodeURIComponent(m[3]);} catch {continue;}
+    rows.push({kind:'GAP',at:m[1],topic:clip(topic),...(requestedTopic && {requestedTopic:clip(requestedTopic,480)}),detail:clip(m[4].trim(),600),source:'memory.md'});
   }
   return rows.reverse();
 }
@@ -45,8 +45,8 @@ async function examPasses(directory,moduleId) {
       const actual=await fd.stat();
       if(actual.dev!==entry.dev||actual.ino!==entry.ino||actual.size>64000)continue;
       const body=(await fd.readFile('utf8')).replaceAll('\r\n','\n');
-      const m=/^# EXAM PASS · ([^\n]+)\n\n- Date: (\d{4}-\d\d-\d\d)\n- Module: ([^\n]+?) · [^\n]+\n- Elapsed: [^\n]+\n- Verdict: PASS\n\n## Summary\n([^\n]+)\n\n## Verified Points\n(- [^\n]+(?:\n- [^\n]+)*)\n?$/u.exec(body);
-      if(m && m[3]===moduleId && name.startsWith(m[2]+'-'))receipts.push({kind:'PASS',at:m[2],topic:clip(m[1]),detail:clip(m[4]+'\n'+m[5],900),source:'evidence/'+name});
+      const m=/^# EXAM PASS · ([^\n]+)\n\n- Date: (\d{4}-\d\d-\d\d)\n- Module: ([^\n]+?) · [^\n]+\n- Elapsed: [^\n]+\n- Verdict: PASS\n(?:- Requested topic: ([^\n]+)\n)?\n## Summary\n([^\n]+)\n\n## Verified Points\n(- [^\n]+(?:\n- [^\n]+)*)\n?$/u.exec(body);
+      if(m && m[3]===moduleId && name.startsWith(m[2]+'-'))receipts.push({kind:'PASS',at:m[2],topic:clip(m[1]),...(m[4] && {requestedTopic:clip(m[4],480)}),detail:clip(m[5]+'\n'+m[6],900),source:'evidence/'+name});
     }finally{await fd.close();}
   }
   return receipts;

@@ -117,7 +117,10 @@ export function buildGoalMap(source,{checkpoint='',status='',evidence=[]}={}) {
     current.nodeId=lookup(target,true) ?? (positioned ? lookup(phase.exec(target)?.[1],true) : null);
     if(current.nodeId)break;
   }
-  const receipts=evidence.slice(0,20).map(({kind,topic,detail,at,source})=>({kind,topic,detail,at,source,nodeId:lookup(topic)}));
+  const receipts=evidence.slice(0,20).map(({kind,topic,requestedTopic,detail,at,source})=>{
+    const selected=lookup(requestedTopic),nodeId=selected ?? lookup(topic);
+    return {kind,topic,requestedTopic,detail,at,source,nodeId,link:selected?'selected':nodeId?'topic':null};
+  });
   return {title:bound.text(first?.text || '学习目标',240),source:'goal.md',mode:phases.length?'phases':'outline',
     purpose,stages,guidance,current,evidence:receipts,truncated};
 }

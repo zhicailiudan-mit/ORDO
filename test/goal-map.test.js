@@ -4,6 +4,9 @@ import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildGoalMap, readGoalMap } from '../src/core/goal-map.js';
+import { proposeExamSettlement, saveExamSettlement, examSettlementPreview } from '../src/core/exam.js';
+import { moduleLedger } from '../src/core/workbench.js';
+import { withWorkspace } from './workspace-fixture.js';
 
 const charter=[
   '# 工程主线','**最终目标：** 独立维护一个服务。','# 阶段路线','阶段之间允许交叉。',
@@ -70,3 +73,24 @@ test('只读取当前模块的普通 goal.md；无文件、外部硬链接、超
     await assert.rejects(readGoalMap(dir),/512 KiB/);
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test('从节点选题后，PASS 与 GAP 按原选题归位，同时保留判定实际覆盖的范围',()=>withWorkspace(async workspace=>{
+  const module={id:'os',name:'操作系统',directory:join(workspace,'modules/os')};
+  const n=buildGoalMap(charter).stages[1].topics[0];
+  const exam={topic:n.examTopic,startedAt:Date.now(),durationLabel:'30m'};
+  const actual='只考到一项更小的行为';
+  for(const verdict of ['PASS','GAP']) {
+    const session={send:async()=>JSON.stringify({verdict,topic:actual,summary:'独立完成对比。',
+      verified_points:['能解释一次取样。'],gaps:['需要解释两次取样的差异。']})};
+    const proposal=await proposeExamSettlement({module,exam,session,transcript:[]});
+    assert.ok(examSettlementPreview(proposal).includes('原选主题：'+n.examTopic));
+    await saveExamSettlement(proposal);
+  }
+  const {evidence}=await moduleLedger(module);
+  const m=buildGoalMap(charter,{evidence});
+  assert.deepEqual(m.evidence.map(r=>r.kind).sort(),['GAP','PASS']);
+  for(const r of m.evidence){
+    assert.equal(r.nodeId,n.id);assert.equal(r.link,'selected');
+    assert.equal(r.topic,actual);assert.equal(r.requestedTopic,n.examTopic);
+  }
+},'ordo-goal-receipts-'));

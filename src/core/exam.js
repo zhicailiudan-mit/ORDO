@@ -144,14 +144,15 @@ function verdictPrompt(exam, module, state, memory, transcript) {
   ].filter(Boolean).join('\n\n');
 }
 
-function appendMemory(previous, lines, topic, date) {
+function appendMemory(previous, lines, topic, date, requestedTopic) {
   const existing = new Set((previous ?? '').split(/\r?\n/).map((line) => line.trim().replace(/^[-*]\s+/, '')));
   const added = [...new Set(lines)].filter((line) => !existing.has(line)).map((line) => '- ' + line).join('\n');
   if (!added) return { added: '', after: previous };
   const crlf = /\r\n/.test(previous ?? '');
   const gap = /\n\r?\n$/.test(previous ?? '') ? '' : /\n$/.test(previous ?? '') ? '\n' : '\n\n';
   // Keep confirmed GAP bullets recognizable without classifying earlier free-form memories.
-  const block = (previous ? gap : '') + '<!-- ORDO:EXAM_GAP ' + date + ' ' + encodeURIComponent(topic) + ' -->\n'
+  const requested = requestedTopic ? ' requested=' + encodeURIComponent(requestedTopic) : '';
+  const block = (previous ? gap : '') + '<!-- ORDO:EXAM_GAP ' + date + ' ' + encodeURIComponent(topic) + requested + ' -->\n'
     + added + '\n<!-- /ORDO:EXAM_GAP -->\n';
   return { added, after: (previous || '') + (crlf ? block.replace(/\n/g, '\r\n') : block) };
 }
@@ -168,6 +169,8 @@ export async function proposeExamSettlement({ module, exam, session, transcript,
   const verdict = parsed?.verdict;
   if (verdict !== 'PASS' && verdict !== 'GAP') throw new Error('考核裁决缺少有效 verdict（PASS / GAP）。');
   const topic = cleanLine(parsed.topic || exam.topic || module.name, '考核主题');
+  // A route selects an intended scope; the verdict can legitimately name a narrower task.
+  const requestedTopic = typeof exam.topic === 'string' && !/[\x00-\x1f\x7f-\x9f]/u.test(exam.topic) ? exam.topic.trim() : '';
   const summary = cleanLine(parsed.summary, '裁决结论');
   const elapsedLabel = formatDurationLabel(Date.now() - exam.startedAt);
   if (verdict === 'PASS') {
@@ -178,15 +181,16 @@ export async function proposeExamSettlement({ module, exam, session, transcript,
     const after = [
       `# EXAM PASS · ${topic}`, '',
       `- Date: ${localDate(now)}`, `- Module: ${module.id} · ${module.name}`,
-      `- Elapsed: ${elapsedLabel} / ${exam.durationLabel}`, '- Verdict: PASS', '',
+      `- Elapsed: ${elapsedLabel} / ${exam.durationLabel}`, '- Verdict: PASS',
+      ...(requestedTopic ? ['- Requested topic: '+requestedTopic] : []), '',
       '## Summary', summary, '', '## Verified Points', ...points.map((point) => `- ${point}`), '',
     ].join('\n');
-    return { kind: 'exam', verdict, topic, summary, points, elapsedLabel, directory: module.directory, file, before: null, after };
+    return { kind: 'exam', verdict, topic, requestedTopic, summary, points, elapsedLabel, directory: module.directory, file, before: null, after };
   }
   const gaps = (Array.isArray(parsed.gaps) ? parsed.gaps : []).map((item) => cleanLine(item, '认知盲区')).slice(0, 3);
   if (!gaps.length) throw new Error('GAP 裁决缺少具体认知盲区，请重试 /exam end。');
-  const { added, after } = appendMemory(memory, gaps, topic, localDate(now));
-  return { kind: 'exam', verdict, topic, summary, points: gaps, added, elapsedLabel, directory: module.directory, file: 'memory.md', before: memory, after };
+  const { added, after } = appendMemory(memory, gaps, topic, localDate(now), requestedTopic);
+  return { kind: 'exam', verdict, topic, requestedTopic, summary, points: gaps, added, elapsedLabel, directory: module.directory, file: 'memory.md', before: memory, after };
 }
 
 export function examSettlementPreview(settlement) {
@@ -197,6 +201,7 @@ export function examSettlementPreview(settlement) {
     : `── memory.md · ${added ? '追加盲区至记忆（下次进模块显示在雷区）' : '记忆中已存在相同条目'} ──`;
   return [
     header,
+    ...(settlement.requestedTopic && settlement.requestedTopic!==topic ? ['原选主题：'+settlement.requestedTopic] : []),
     `主题：${topic}  ·  耗时 ${elapsedLabel}`,
     `结论：${summary}`,
     '',
