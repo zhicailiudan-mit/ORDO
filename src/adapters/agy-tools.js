@@ -12,13 +12,14 @@ const tools = [
   ['ordo_read_profile','查本模块档案中与交谈相关的少量有效记录；按主题，可加关键词或本主题记录 ID。只读，无须用户另行确认。',
     {topic:{type:'string',enum:['身体','心情','学业','生活']},query:{type:'string',maxLength:120},id:{type:'string',pattern:'^p-[a-f0-9]{8,12}$'}},['topic']],
 ];
-export async function agyTools({loadSkill,recordNote,readProfile}) {
+export async function agyTools({loadSkill,recordNote,readProfile,observe}) {
   const handlers={ordo_load_skill:loadSkill,ordo_note:recordNote,ordo_read_profile:readProfile};
   const key=randomBytes(32).toString('hex');
   const enabled=tools.filter(([name])=>typeof handlers[name]==='function');
   const names=enabled.map(([name])=>name);
   if(!enabled.length) return {names,servers:[],close:()=>{}};
   const server=createServer(async(req,res)=>{
+    let report, label;
     try {
       if(req.method!=='POST'||req.url!=='/'||req.headers.authorization!=='Bearer '+key) {res.writeHead(403).end();return;}
       let size=0;const parts=[];
@@ -26,6 +27,7 @@ export async function agyTools({loadSkill,recordNote,readProfile}) {
       const {name,arguments:args}=JSON.parse(Buffer.concat(parts).toString());
       const entry=enabled.find(([id])=>id===name);
       if(!entry||!args||typeof args!=='object') throw Error();
+      label=name;report=observe?.();
       delete args.toolSummary; // ACP may supply this one display-only field.
       if(!entry[3].every(k=>typeof args[k]==='string'&&args[k].trim())||
         Object.keys(args).some(k=>{
@@ -33,9 +35,14 @@ export async function agyTools({loadSkill,recordNote,readProfile}) {
           const field=entry[2][k];
           return args[k].length>(field.maxLength??360)||field.enum&&!field.enum.includes(args[k])||field.pattern&&!new RegExp(field.pattern,'u').test(args[k]);
         })) throw Error();
-      const text=await handlers[name](name==='ordo_load_skill'?args.id:args);
-      res.end(JSON.stringify({content:[{type:'text',text:String(text??'已记录候选。')}]}));
-    }catch {res.writeHead(400).end(JSON.stringify({isError:true,content:[{type:'text',text:'此模块、工具参数或当前回合不允许该操作。'}]}));}
+      const text=String(await handlers[name](name==='ordo_load_skill'?args.id:args)??'已记录候选。');
+      res.end(JSON.stringify({content:[{type:'text',text}]}));
+      report?.({kind:'tool',label,text});
+    }catch {
+      const text='此模块、工具参数或当前回合不允许该操作。';
+      res.writeHead(400).end(JSON.stringify({isError:true,content:[{type:'text',text}]}));
+      report?.({kind:'tool',label,text});
+    }
   });
   try {
     await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));

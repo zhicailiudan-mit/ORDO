@@ -2,6 +2,7 @@ import { filterHygieneReply } from './hygiene.js';
 import { turnInterrupted } from '../adapters/codex-session.js';
 import { createJournal } from './session-log.js';
 import { readSkillByName, skillVersion } from './skills.js';
+import { createTurnInputs } from './turn-inputs.js';
 
 function attachmentPrompt(text, attachments) {
   const files = attachments.filter(({ type }) => type !== 'image');
@@ -13,6 +14,7 @@ function attachmentPrompt(text, attachments) {
 
 export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile, retrieveProfile }) {
   const transcript = [];
+  const inputs = createTurnInputs();
   const signaled = new Set();
   let journal = createJournal(directory);
   const completedTurns = [];
@@ -76,6 +78,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   return {
     transcript,
     get lastJournalTurn() { return lastJournalTurn; },
+    readTurnInput:inputs.read,
     signaled,
     getSession,
     get liveSession() { return session; },
@@ -104,7 +107,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
             stream += chunk;
             onReply(filterHygieneReply(stream, true).text);
           }
-        }, images.length ? { images } : undefined);
+        }, { ...(images.length && {images}), ...(mode !== 'EXAM' && {onInput:inputs.start(id)}) });
         if (closed) return null;
         visible = filterHygieneReply(stream || final || '').text;
         completed = Boolean(visible.trim());
@@ -125,6 +128,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         }
         throw error;
       } finally {
+        if (!completed) inputs.forget(id); // A failed dispatch is not an acknowledged exchange.
         delivery = undefined;
         const delivered = [...skills.values()], note = completed && offered?.kind === 'method' ? offered.text : undefined;
         const seq = await log.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
@@ -142,6 +146,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     },
     async close() {
       closed = true;
+      inputs.clear();
       transcript.length = 0;
       signaled.clear();
       const previous = session;

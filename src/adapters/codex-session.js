@@ -39,7 +39,7 @@ function interruption(message = '已中止本轮，当前模块保留。') {
 }
 
 export async function openCodexSession({ directory, context, loadSkill, recordNote, onModelRun }, connect = openCodexRpc) {
-  let threadId, active, settings;
+  let threadId, active, settings, contextState = 'initial';
 
   function tryInterrupt(run) {
     if (!run.cancelled || !run.turnId || run.interruptSent) return;
@@ -99,12 +99,19 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
   async function tool(call) {
     if (!active || active.cancelled || call?.threadId !== threadId || !call.turnId ||
         active.turnId !== call.turnId || active.settling || call.namespace != null) throw new Error('本轮不开放方法工具。');
-    if (call.tool === 'ordo_note' && recordNote) return {success:true,contentItems:[{type:'inputText',text:await recordNote(call.arguments)}]};
-    if (call.tool !== 'ordo_load_skill' ||
-        !loadSkill || typeof call.arguments?.id !== 'string' || Object.keys(call.arguments).length !== 1) {
-      throw new Error('本轮没有此 Skill 调用。');
+    const run = active;
+    let text;
+    try {
+      if (call.tool === 'ordo_note' && recordNote) text = await recordNote(call.arguments);
+      else if (call.tool === 'ordo_load_skill' && loadSkill && typeof call.arguments?.id === 'string' &&
+        Object.keys(call.arguments).length === 1) text = await loadSkill(call.arguments.id);
+      else throw new Error('本轮没有此 Skill 调用。');
+    } catch (error) {
+      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill'].includes(call.tool))
+        run.onInput?.({kind:'tool',label:call.tool,text:error.message});
+      throw error;
     }
-    const text = await loadSkill(call.arguments.id);
+    if (run === active && !run.cancelled) run.onInput?.({kind:'tool',label:call.tool,text});
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
   const useSkill=Boolean(loadSkill);
@@ -130,21 +137,32 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
   return {
     get settings() { return settings; },
     async models() { return { settings, models: await modelCatalog(rpc) }; },
-    refreshContext(context) {
-      return rpc.request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer',
-        content: [{ type: 'input_text', text: 'ORDO 工作区已更新。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + context }],
+    async refreshContext(next) {
+      const updated = 'ORDO 工作区已更新。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + next;
+      const res = await rpc.request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer',
+        content: [{ type: 'input_text', text:updated }],
       }] });
+      context = updated; contextState = 'updated';
+      return res;
     },
-    async send(text, onDelta = () => {}, { outputSchema, model, effort, settling = false, images = [], onProgress = () => {} } = {}) {
+    async send(text, onDelta = () => {}, { outputSchema, model, effort, settling = false, images = [], onProgress = () => {}, onInput } = {}) {
       if (active) throw new Error('Codex 仍在处理上一条消息。');
       const completion = Promise.withResolvers();
-      const run = active = { settling, onDelta, report: onProgress, items: new Set(), tools: new Map(), ...completion };
+      const run = active = { settling, onDelta, onInput, report: onProgress, items: new Set(), tools: new Map(), ...completion };
       try {
-        await Promise.all([rpc.request('turn/start', {
-          threadId, input: [{ type: 'text', text, text_elements: [] },
-            ...images.map((path) => ({ type: 'localImage', path }))], outputSchema, model, effort,
+        const input = [{type:'text',text,text_elements:[]}, ...images.map(path=>({type:'localImage',path}))];
+        const start = rpc.request('turn/start', {
+          threadId, input, outputSchema, model, effort,
           ...(settling && {sandboxPolicy:{type:'readOnly',networkAccess:false}}),
-        }).then(({ turn }) => {
+        });
+        if (onInput) {
+          onInput({kind:'context',provider:'codex',state:contextState,text:context,
+            tools:useSkill ? ['ordo_load_skill',...(recordNote?['ordo_note']:[])] : []});
+          for (const [i,p] of input.entries()) onInput(p.type === 'text' ? {kind:'message',label:'用户输入',text:p.text}
+            : {kind:'image',label:'随问图片 '+i,text:'localImage（图片内容不在此复制）'});
+        }
+        contextState='inherited';
+        await Promise.all([start.then(({ turn }) => {
           run.turnId ??= turn?.id;
           settings = { model: model ?? settings.model, effort: effort ?? settings.effort };
           tryInterrupt(run);

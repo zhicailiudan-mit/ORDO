@@ -8,6 +8,7 @@ import { openAgySession } from '../src/adapters/agy-session.js';
 import { createJournal } from '../src/core/session-log.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { bridge } from '../src/web/bridge.js';
+import { createTurnInputs } from '../src/core/turn-inputs.js';
 
 const fixed={provider:'agy',model:'gemini-4-hydrogen-high',effort:'high'};
 const nil=JSON.stringify({state:null,memories:[],proposal:null,observations:[]});
@@ -20,14 +21,14 @@ async function mcp(server,method,params) {
   child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method,params})+'\n');
   assert.equal(await done,0);return JSON.parse(data).result;
 }
-function endpoint(serve,{unlisted=false}={}) {
+function endpoint(serve,{unlisted=false,image=false}={}) {
   const requests=[];let server,closed=false,model='old',effort='low',sid='original';
   const opts=()=>[{id:'model',currentValue:model,options:[{value:'gemini-4-hydrogen'}]},
     {id:'thought_level',currentValue:effort,options:[{value:'high'}]}];
   return {requests,get closed(){return closed;},make:async(event,permission)=>({
     cwd:'isolated',async request(method,p){
       requests.push([method,p]);
-      if(method==='initialize')return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server'},agentCapabilities:{sessionCapabilities:{close:{}}}};
+      if(method==='initialize')return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server'},agentCapabilities:{sessionCapabilities:{close:{}},promptCapabilities:{image}}};
       if(method==='session/new'){assert.equal(p.cwd,'isolated');server=p.mcpServers[0];return {sessionId:sid,configOptions:opts(),models:{availableModels:unlisted?[]:[{modelId:fixed.model}]}};}
       assert.equal(p.sessionId,sid);
       if(method==='session/set_config_option'){if(p.configId==='model')model=p.value;else effort=p.value;return {configOptions:opts()};}
@@ -41,6 +42,31 @@ function endpoint(serve,{unlisted=false}={}) {
     notify(method){requests.push([method]);},close(){closed=true;},
   })};
 }
+test('本人私域输入仅回给本轮查看：实际 ACP 文本和档案工具回传，无图片数据、MCP 口令或思考',()=>withWorkspace(async workspace=>{
+  const photo=join(workspace,'private-file.png'), word='本地本人话题摘录，仅限这一轮', shelf=createTurnInputs();
+  const bytes=Buffer.from('synthetic image private bytes');await writeFile(photo,bytes);
+  const fake=endpoint(async({server,send})=>{
+    const result=await mcp(server,'tools/call',{name:'ordo_read_profile',arguments:{topic:'身体'}});
+    assert.equal(result.content[0].text,word);send('思考不算输入','agent_thought_chunk');send('回复不算输入');
+    return {stopReason:'end_turn'};
+  },{image:true});
+  const session=await openAgySession({foreground:fixed,context:'只谈当前话题。',readProfile:async()=>word},fake.make);
+  try{
+    await session.send('我这次的问题',undefined,{images:[photo],onInput:shelf.start('one')});
+    const row=shelf.read('one'), sent=fake.requests.find(([m])=>m==='session/prompt')[1].prompt;
+    assert.equal(row.provider,'agy');assert.equal(row.context.state,'initial');assert.equal(row.context.text,sent[0].text);
+    assert.deepEqual(row.events.map(e=>e.kind),['message','image','tool']);
+    assert.equal(row.events[0].text,sent[1].text);assert.equal(row.events[2].text,word);
+    assert.ok(row.events[1].text.includes('image/png'));
+    const setup=fake.requests.find(([m])=>m==='session/new')[1], secret=setup.mcpServers[0].env.find(e=>e.name==='ORDO_ACP_AUTH').value;
+    for(const hidden of [bytes.toString('base64'),photo,secret,'思考不算输入','回复不算输入'])assert.ok(!JSON.stringify(row).includes(hidden));
+    await session.send('继续',undefined,{onInput:shelf.start('two')});assert.equal(shelf.read('two').context.state,'inherited');
+    assert.equal(fake.requests.filter(([m])=>m==='session/prompt')[1][1].prompt.length,1);
+    session.refreshContext('更新后的约定。');await session.send('再说一句',undefined,{onInput:shelf.start('three')});
+    assert.equal(shelf.read('three').context.state,'updated');
+    assert.equal(shelf.read('three').context.text,fake.requests.filter(([m])=>m==='session/prompt')[2][1].prompt[0].text);
+  }finally{await session.close();}
+}));
 test('agy 使用真实模块 thread 结构和 stdio 工具，不串思考/其他 session；收尾结构不公开且失败不重试',async()=>{
   let n=0;const notes=[],runs=[];
   const fake=endpoint(async({p,server,send,allow})=>{

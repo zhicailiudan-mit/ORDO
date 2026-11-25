@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,84 @@ import test from 'node:test';
 import { openCodexRpc } from '../src/adapters/codex-rpc.js';
 import { openCodexSession } from '../src/adapters/codex-session.js';
 import { reviewSchema } from '../src/core/evolution-evidence.js';
+import { createDialogue } from '../src/core/dialogue.js';
+import { createTurnInputs } from '../src/core/turn-inputs.js';
+import { withWorkspace } from './workspace-fixture.js';
+
+test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、随问文件与工具返回分开；不存入 WAL',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'), initial='本次初始会话原文', update='文件已热更新的原文';
+  const wire=[];
+  const connect=o=>openCodexSession(o,async(dir,notify,fail,tool)=>({
+    close(){},async request(method,p){
+      wire.push([method,p]);
+      if(method==='thread/start')return {thread:{id:'t',path:null}};
+      if(method==='turn/start'){
+        const evt={threadId:'t',turn:{id:'a'}};
+        queueMicrotask(async()=>{
+          notify('turn/started',evt);
+          assert.equal((await tool({threadId:'t',turnId:'a',tool:'ordo_load_skill',arguments:{id:'verified'}})).success,true);
+          notify('item/completed',{threadId:'t',turnId:'a',item:{id:'msg',type:'agentMessage',text:'模型回复，不是输入'}});
+          notify('turn/completed',{threadId:'t',turn:{id:'a',status:'completed'}});
+        });
+        return {turn:{id:'a'}};
+      }
+      return {};
+    },
+  }));
+  await writeFile(join(directory,'skills/verified.md'),'由工具送入的具体正文。');
+  const dialogue=createDialogue({workspace,directory,context:initial,connect});
+  const speak=async (text,files=[],opts)=>{await dialogue.speak(text,()=>{},files,opts);return dialogue.lastJournalTurn.id;};
+  const image={type:'image',ref:'图片 #1',path:'DO_NOT_ECHO_IMAGE_PATH.png'};
+  try{
+    const first=await speak('请读附页',[image,{type:'doc',ref:'pdf #1',path:'人工提供的资料.pdf'}]);
+    const r=dialogue.readTurnInput(first);
+    assert.equal(r.context.text,wire.find(([m])=>m==='thread/start')[1].developerInstructions);
+    assert.equal(r.context.state,'initial');
+    assert.deepEqual(r.events.map(e=>e.kind),['message','image','tool']);
+    assert.equal(r.events[0].text,wire.find(([m])=>m==='turn/start')[1].input[0].text);
+    assert.match(r.events[0].text,/人工提供的资料\.pdf/);
+    assert.match(r.events[2].text,/verified.*\n由工具送入的具体正文。/);
+    assert.doesNotMatch(JSON.stringify(r),/DO_NOT_ECHO_IMAGE_PATH|模型回复，不是输入/);
+    dialogue.updateContext(update);
+    const next=dialogue.readTurnInput(await speak('问题二'));
+    assert.equal(next.context.state,'updated');
+    assert.equal(next.context.text,wire.find(([m])=>m==='thread/inject_items')[1].items[0].content[0].text);
+    const third=dialogue.readTurnInput(await speak('问题三'));
+    assert.equal(third.context.state,'inherited');assert.equal(third.context.text,next.context.text);
+    assert.equal(dialogue.readTurnInput(first).context.text,initial);
+    assert.equal(dialogue.readTurnInput(await speak('考核',[],{mode:'EXAM'})),null);
+    assert.doesNotMatch(await readFile(join(directory,'sessions/active.jsonl'),'utf8'),/本次初始会话原文|文件已热更新的原文|由工具送入的具体正文/);
+    await dialogue.close();assert.equal(dialogue.readTurnInput(first),null);
+  }finally{await dialogue.close();}
+}));
+
+test('内存原文容量有界，超限与无实录可区分',()=>{
+  const shelf=createTurnInputs();
+  for(let i=0;i<31;i++){
+    const observe=shelf.start(String(i));
+    observe({kind:'context',provider:'codex',state:'inherited',text:'x'.repeat(132000),tools:[]});
+    observe({kind:'message',label:'用户输入',text:'y'.repeat(132000)});
+    observe({kind:'tool',label:'ordo_note',text:'超限'});
+  }
+  assert.equal(shelf.read('0'),null);const r=shelf.read('1');
+  assert.ok(r.context.truncated && r.events[0].truncated && r.events[0].totalChars===132000);
+  assert.equal(r.omitted,1);assert.ok(r.events[0].text.length<132000);
+  shelf.clear();assert.equal(shelf.read('30'),null);
+});
+
+test('发送失败没有已送达的假回执',()=>withWorkspace(async workspace=>{
+  const dialogue=createDialogue({workspace,directory:join(workspace,'modules/os'),context:'上下文',connect:async()=>({
+    async send(text,delta,{onInput}) {
+      onInput({kind:'context',provider:'codex',state:'initial',text:'上下文'});
+      onInput({kind:'message',label:'用户输入',text});
+      throw Error('连接中断，供应方没有确认');
+    },close(){},
+  })});
+  try{
+    await assert.rejects(dialogue.speak('这次没有收到',()=>{}),/没有确认/);
+    assert.equal(dialogue.readTurnInput(dialogue.lastJournalTurn.id),null);
+  }finally{await dialogue.close();}
+}));
 
 test('动态工具只服务于实际普通会话中的当轮、无命名空间的 Skill 调用', async () => {
   let callback, notify;
@@ -85,10 +163,17 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
       } };
     };
     let run;
-    const normal = await openCodexSession({ directory: dir, context: 'fixture', loadSkill: async () => '方法正文版本-A', recordNote:()=> '候选',
+    const inputs=createTurnInputs(), initial='仅送本机协议夹具的 ORDO 约定';
+    const normal = await openCodexSession({ directory: dir, context:initial, loadSkill: async () => '方法正文版本-A', recordNote:()=> '候选',
       onModelRun(r) { run = r; } }, connect);
     sessions.push(normal);
-    assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high'}), '本机回执');
+    assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high',onInput:inputs.start('verified')}), '本机回执');
+    const capture=inputs.read('verified');
+    assert.equal(capture.context.text,initial);
+    assert.ok(JSON.stringify(requests[0]).includes(capture.context.text));
+    assert.ok(JSON.stringify(requests[0].input).includes(capture.events[0].text));
+    assert.equal(capture.events[1].label,'ordo_load_skill');
+    assert.ok(JSON.stringify(requests[1].input).includes(capture.events[1].text));
     assert.equal(run.requestedModel, requests[0].model); assert.equal(run.requestedEffort, 'high');
     assert.ok(JSON.stringify(requests[1].input).includes('方法正文版本-A'));
     assert.ok(requests[0].tools.some(t=>t.name==='ordo_note'));

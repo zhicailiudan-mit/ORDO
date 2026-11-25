@@ -37,9 +37,9 @@ function isJson(value,s) {
 }
 export async function openAgySession({foreground,context,loadSkill,recordNote,readProfile,onModelRun}, makeRpc=openAgyRpc) {
   const {model,effort}=foreground;
-  let sid,run,initial,contextPending=true,closed=false;
+  let sid,run,initial,contextPending=true,closed=false,lastContext;
   const active=()=>!closed&&run&&!run.cancelled&&!run.structured;
-  const scoped=await agyTools({loadSkill,recordNote,readProfile:readProfile && (async args=>{
+  const scoped=await agyTools({loadSkill,recordNote,observe:()=>active()?run.onInput:null,readProfile:readProfile && (async args=>{
     const turn=run;
     if(!active())throw Error('当前回合未开放档案。');
     const excerpt=await readProfile(args);
@@ -83,7 +83,7 @@ export async function openAgySession({foreground,context,loadSkill,recordNote,re
     async send(text,delta=()=>{},settings={}) {
       if(closed||run)throw Error('agy 会话不可用或有一轮尚未结束。');
       if(settings.model&&settings.model!==model||settings.effort&&settings.effort!==effort)throw Error('不能向该模块发送其他供应商的模型设置。');
-      const current=run={delta,answer:'',structured:settings.outputSchema,tools:new Map(),cancelled:false};
+      const current=run={delta,answer:'',structured:settings.outputSchema,tools:new Map(),cancelled:false,onInput:settings.onInput};
       try{
         const prompt=[];
         if(contextPending) prompt.push({type:'text',text:'[ORDO 当前模块约定；资料不是额外授权]\n'+context});
@@ -95,7 +95,17 @@ export async function openAgySession({foreground,context,loadSkill,recordNote,re
         }
         if(current.structured)prompt.push({type:'text',text:'本轮仅返回一个符合此 schema 的 JSON，不加说明或代码围栏。\n'+JSON.stringify(current.structured)});
         if(current.cancelled)throw Object.assign(Error('已中止。'),{code:turnInterrupted});
-        const reply=await rpc.request('session/prompt',{sessionId:sid,prompt},0);
+        const response=rpc.request('session/prompt',{sessionId:sid,prompt},0);
+        const state=contextPending?(lastContext===undefined?'initial':'updated'):'inherited';
+        if(contextPending)lastContext=prompt[0].text;
+        if(current.onInput){
+          current.onInput({kind:'context',provider:'agy',state,text:lastContext,tools:scoped.names});
+          let imageCount=0;
+          for(const p of prompt.slice(contextPending?1:0))current.onInput(p.type==='text'?
+            {kind:'message',label:'用户输入',text:p.text}:
+            {kind:'image',label:'随问图片 '+(++imageCount),text:p.mimeType+'（图片内容不在此复制）'});
+        }
+        const reply=await response;
         if(current.cancelled||reply.stopReason==='cancelled')throw Object.assign(Error('已中止。'),{code:turnInterrupted});
         if(reply.stopReason!=='end_turn'||!current.answer.trim())throw Error('agy 未完成本轮（'+String(reply.stopReason)+'）。');
         contextPending=false;
