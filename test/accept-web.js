@@ -8,7 +8,7 @@ import { turnInterrupted } from '../src/adapters/codex-session.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
-import { verifyWorkbench } from './accept-workbench.js';
+import { verifyWorkbench, verifyDirectoryLayout } from './accept-workbench.js';
 import { verifyEvolutionWeb } from './accept-evolution-web.js';
 
 if (!globalThis.taskSpace) {
@@ -75,6 +75,7 @@ if (!globalThis.taskSpace) {
       await activate('#attachment-remove');await page.fill('#message-input','/close');
       await activate('#send-btn');await shows('details.receipt-card','ORDO_M1_CONTEXT_OK');
       assert.equal(web.desktop.snapshot().home,true);
+      await verifyDirectoryLayout(page);
       await web.desktop.submit('/use os');await shows('#scope-label','os');
       assert.equal(await page.evaluate(()=>document.querySelector('#message-input').value),'');
       await activate('#back-btn');await shows('details.receipt-card','ORDO_M1_CONTEXT_OK');

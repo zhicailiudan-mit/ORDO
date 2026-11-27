@@ -217,10 +217,10 @@ export function renderLobby(container, { state, busy, onSelectModule }) {
 
   const head = document.createElement('div');
   head.className = 'section-head';
-  const left = document.createElement('span');
-  left.textContent = 'MODULES';
+  const left = document.createElement('h1');
+  left.textContent = '工作模块';
   const count = document.createElement('span');
-  count.textContent = String(modules.length).padStart(2, '0');
+  count.textContent = String(modules.length).padStart(2, '0') + ' 个模块';
   head.append(left, count);
   container.appendChild(head);
 
@@ -256,13 +256,13 @@ export function renderLobby(container, { state, busy, onSelectModule }) {
     chev.className = 'module-chevron';
     chev.setAttribute('aria-hidden', 'true');
     chev.textContent = '›';
-    row.append(num, id, name, chev);
+    row.append(num, id);
 
     const status = document.createElement('div');
     status.className = 'module-status';
     status.textContent = String(mod.status || '').replace(/^STATUS\s*:\s*/iu, '').trim() || '暂无断点摘要';
 
-    card.append(row, status);
+    card.append(row, name, status, chev);
     card.addEventListener('click', () => onSelectModule(mod.id));
     list.appendChild(card);
   });

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ordo-shell-';
-const SHELL_CACHE = `${CACHE_PREFIX}v9`;
+const SHELL_CACHE = `${CACHE_PREFIX}v10`;
 const SHELL_ASSETS = new Set([
   '/',
   '/index.html',

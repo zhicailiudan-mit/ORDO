@@ -63,8 +63,8 @@
   display: block;
   width: 100%;
   min-height: 32px;
-  padding: 6px max(14px, env(safe-area-inset-right, 0px), calc(50% - 410px + 14px))
-    6px max(24px, calc(env(safe-area-inset-left, 0px) + 10px), calc(50% - 410px + 24px));
+  padding: 6px max(14px, env(safe-area-inset-right, 0px), calc(50% - var(--frame) / 2 + 14px))
+    6px max(24px, calc(env(safe-area-inset-left, 0px) + 10px), calc(50% - var(--frame) / 2 + 24px));
   border: 0;
   border-top: 1px solid var(--rule);
   background: var(--surface);
@@ -84,7 +84,7 @@
 .change-strip::before {
   content: "";
   position: absolute;
-  left: max(14px, env(safe-area-inset-left, 0px), calc(50% - 410px + 14px));
+  left: max(14px, env(safe-area-inset-left, 0px), calc(50% - var(--frame) / 2 + 14px));
   top: 50%;
   width: 2px;
   height: 12px;
@@ -1063,9 +1063,11 @@ details.method-record > .input-part:last-child {
 }
 
 @media (min-width: 920px) {
-  #route-view.container {
-    max-width: 980px;
-  }
+  .direct-actions > button, .change-strip { font-size: var(--ui-size); min-height: 34px; }
+  .route-header h1 { font-size: clamp(1.6rem, 1.05rem + 1.25vw, 3rem); }
+  .route-reader > p, .route-lead { font-size: var(--reading-size); }
+  .route-hub, button.route-node > span, button.route-phase > span,
+  .route-actions > button { font-size: clamp(.95rem, .85rem + .34vw, 1.25rem); }
 
   .route-layout {
     grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);

@@ -7,6 +7,30 @@ import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
 
+export async function verifyDirectoryLayout(page) {
+  // The old 820px column passed overflow checks even when it used a third of a desktop.
+  for (const [width,height] of [[2560,1440],[1440,900],[680,860],[390,844]]) {
+    const metrics={width,height,mobile:width===390,deviceScaleFactor:1};
+    await page.cdp('Emulation.setDeviceMetricsOverride',metrics);
+    // Ego may use a non-default desktop zoom. Exercise CSS viewport widths without changing user preferences.
+    const scale=width/await page.evaluate(()=>innerWidth);
+    if (Math.abs(scale-1)>.01) await page.cdp('Emulation.setDeviceMetricsOverride',
+      {...metrics,width:Math.round(width*scale),height:Math.round(height*scale)});
+    const layout=await page.evaluate(()=>{
+      const card=document.querySelector('.module-card'), name=card.querySelector('.module-name'),
+        status=card.querySelector('.module-status'), n=name.getBoundingClientRect(), s=status.getBoundingClientRect();
+      return {width:card.offsetWidth, screen:innerWidth, stacked:s.top>=n.bottom-1, beside:s.left>=n.right,
+        size:parseFloat(getComputedStyle(status).fontSize), overflow:card.scrollWidth>card.clientWidth+1,
+        heading:document.querySelector('#content h1')?.textContent};
+    });
+    assert.equal(layout.heading,'工作模块');
+    assert.ok(Math.abs(layout.screen-width)<=2);
+    assert.ok(layout.width>=width*.76 && !layout.overflow,'目录应利用窗口宽度且不截断');
+    assert.ok(width>=1000 ? layout.beside && layout.size>=18 : layout.stacked && layout.size>=16,
+      '大屏并排显示断点，小窗在模块名称下换行：'+JSON.stringify(layout));
+  }
+}
+
 export function verifyWorkbench(page, {preview,inputPreview}={}) {
   return withWorkspace(async workspace=>{
     const dir=join(workspace,'modules/os'), journal=createJournal(dir);
