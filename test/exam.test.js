@@ -12,6 +12,9 @@ import { plain, widthOf } from '../src/tui/layout.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { driveTerminal, terminalFrame } from '../src/tui/terminal.js';
 import { withWorkspace } from './workspace-fixture.js';
+import { turnInterrupted } from '../src/adapters/codex-session.js';
+
+const currentAbility = { ability: '能预测新进程是否共享地址空间', criterion: '在新情境中独立说明对象变化并解释共享条件', boundary: '不考汇编、位域数值与无关错误分支' };
 
 const activeGateBody = `---
 name: active-gate
@@ -41,6 +44,19 @@ const examGoal = `# OS 目标
 <!-- ORDO:GOAL_DIGEST_END -->
 `;
 
+test('新学习模块通过清单与同一协议带读，不需要 Core 增加模块名分支',()=>withWorkspace(async workspace=>{
+  const dir=join(workspace,'modules/papers'); await mkdir(join(dir,'skills'),{recursive:true});
+  await writeFile(join(dir,'module.yaml'),'name: 论文研读\n');await writeFile(join(dir,'state.md'),'STATUS: 读设计\n');
+  await writeFile(join(dir,'skills/design-reading.md'),'# 设计研读\n比较取舍。');
+  let loaded=false;
+  const p=await createPresenter(workspace,{initialModule:'papers',refreshEvery:0,connect:async o=>{
+    assert.match(o.context,/本模块清单有匹配的方法/);assert.match(o.context,/skills\/design-reading.md/);
+    return {close(){},async send(){await o.loadSkill('design-reading');loaded=true;o.reportLearningTarget({target:currentAbility});return '按本次材料讨论取舍。';}};
+  }});
+  try{await p.submit('比较设计');assert.ok(loaded);assert.deepEqual(p.snapshot().learningTarget,currentAbility);}
+  finally{await p.shutdown();}
+},'ordo-learning-'));
+
 async function seedGlobalSkills(workspace) {
   await mkdir(join(workspace, 'global', 'skills', 'active-gate'), { recursive: true });
   await mkdir(join(workspace, 'global', 'skills', 'critical-audit'), { recursive: true });
@@ -48,6 +64,107 @@ async function seedGlobalSkills(workspace) {
   await writeFile(join(workspace, 'global', 'skills', 'critical-audit', 'SKILL.md'), criticalAuditBody);
   await writeFile(join(workspace, 'modules', 'os', 'goal.md'), examGoal);
 }
+
+test('日常带读真实装配，普通追问不重复报目标；同目标新情境独立作答后才可确认裁决', () => withWorkspace(async workspace => {
+  await seedGlobalSkills(workspace);
+  const dir = join(workspace, 'modules/os'), originals = await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8')));
+  const requests = [], contexts = []; let report, count = 0, verdictInput;
+  const p = await createPresenter(workspace, {initialModule:'os', refreshEvery:0, connect:async o=>{
+    report = o.reportLearningTarget; contexts.push(o.context);
+    return {close(){},refreshContext(c){contexts.push(c);},async send(text,delta,opts){
+      requests.push(text);
+      if(opts?.outputSchema){verdictInput=text; return JSON.stringify({verdict:'PASS',topic:'共享条件',summary:'本场独立解释了对象变化与边界。',verified_points:['现场预测并说明共享条件'],gaps:[]});}
+      if(++count===1){await o.loadSkill('trace');report({target:currentAbility}); return '本次看共享条件，独立说明对象变化即可停。原答案不能搬入题面。';}
+      if(count===2)return '你已作出的判断沿用，不重复测验。';
+      if(text.startsWith('进入 EXAM'))await assert.rejects(async()=>report({target:currentAbility}),/不开放/);
+      return '给定新的分支条件，请独立预测。';
+    }};
+  }});
+  try {
+    assert.equal(p.snapshot().learningTarget,null);
+    assert.match(contexts.join(''),/^$/); // Mounting alone is not a model request.
+    await p.submit('读这一条进程创建路径');
+    assert.match(contexts[0],/本模块清单有匹配的方法[\s\S]*本人的具体能力[\s\S]*不每轮测验/);
+    assert.equal(p.snapshot().entries.at(-1).receipt.skills[0].path,'skills/trace.md');
+    assert.deepEqual(p.snapshot().learningTarget,currentAbility);
+    await p.submit('所以这里共享对象？'); // no repeated tool call
+    assert.deepEqual(p.snapshot().learningTarget,currentAbility);
+    await writeFile(join(workspace,'global/quotes.md'),'- 无关等待语录 | 测试\n');
+    await p.submit('/brief'); assert.deepEqual(p.snapshot().learningTarget,currentAbility);
+    assert.deepEqual(await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8'))), originals);
+    assert.deepEqual((await readdir(join(dir,'evidence'))),['example.txt']);
+    await p.submit('/exam 45m',{learningTarget:{...currentAbility}});
+    assert.equal(p.snapshot().mode,'EXAM'); assert.equal(p.snapshot().learningTarget,null);
+    const opening=requests.at(-1);
+    for(const text of Object.values(currentAbility))assert.ok(opening.includes(text));
+    assert.match(opening,/同范围的新情境/); assert.doesNotMatch(opening,/原答案不能搬入题面|你已作出的判断/);
+    await p.submit('/exam end');
+    assert.equal(p.snapshot().approval,false); assert.match(p.snapshot().text,/没有独立作答/);
+    await p.submit('新情境仍由共享条件决定；先区分结构体与底层对象。');
+    await p.submit('/exam end');
+    assert.match(verdictInput,/只依据本场独立作答/);
+    assert.ok(verdictInput.includes(currentAbility.criterion)); assert.ok(verdictInput.includes(currentAbility.boundary));
+    assert.equal(p.snapshot().approvalKind,'exam');
+    assert.deepEqual(await readdir(join(dir,'evidence')),['example.txt']);
+    await p.submit('y'); assert.equal(p.snapshot().mode,'EXPLORE');
+    assert.equal((await readdir(join(dir,'evidence'))).length,2);
+    assert.equal(p.snapshot().learningTarget,null);
+  } finally { await p.shutdown(); }
+},'ordo-learning-'));
+
+test('目标仅由成功的原模块轮次发布；暂停、换题、中断、材料更新与重挂均不误用旧目标', () => withWorkspace(async workspace=>{
+  await seedGlobalSkills(workspace);
+  let report, kind='set';
+  const enter=Promise.withResolvers(), release=Promise.withResolvers();
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
+    report=o.reportLearningTarget;
+    return {close(){},refreshContext(){},async send(){
+      if(kind==='set')report({target:currentAbility});
+      if(kind==='clear')report({target:null});
+      if(kind==='interrupt'){report({target:{...currentAbility,ability:'能推演新的页表条件'}});enter.resolve();await release.promise;throw Object.assign(Error('中断'),{code:turnInterrupted});}
+      return '普通讲解或自然练习，不是考核。';
+    }};
+  }});
+  try{
+    await assert.rejects(async()=>report({target:currentAbility}));
+    await p.submit('带读'); assert.deepEqual(p.snapshot().learningTarget,currentAbility);
+    await assert.rejects(async()=>report({target:null}),/不开放/);
+    kind='clear'; await p.submit('暂停，换题'); assert.equal(p.snapshot().learningTarget,null);
+    kind='set'; await p.submit('新主题');
+    kind='interrupt'; const pending=p.submit('先看另一个机制'); await enter.promise;
+    assert.equal(p.snapshot().learningTarget,null); release.resolve(); await pending;
+    assert.equal(p.snapshot().learningTarget,null);
+    kind='set'; await p.submit('恢复');
+    await writeFile(join(workspace,'modules/os/goal.md'),examGoal+'\n本场材料有变化。\n');
+    await p.submit('/brief'); assert.equal(p.snapshot().learningTarget,null);
+    await p.submit('继续'); await p.submit('/list'); await p.submit('/use os');
+    assert.equal(p.snapshot().learningTarget,null);
+    await p.submit('继续'); await p.submit('/use ops');
+    assert.equal(p.snapshot().learningTarget,null);
+  } finally { release.resolve(); await p.shutdown(); }
+},'ordo-learning-'));
+
+test('当前能力目标不能绕过无 goal 的范围确认；原有显式主题不混入该能力目标', () => withWorkspace(async workspace=>{
+  await seedGlobalSkills(workspace); await unlink(join(workspace,'modules/os/goal.md'));
+  let calls=0;const contexts=[];
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
+    contexts.push(o.context);
+    return {close(){},refreshContext(c){contexts.push(c);},async send(){calls++;if(calls===1)o.reportLearningTarget({target:currentAbility});return '本轮答复';}};
+  }});
+  try{
+    await p.submit('深读');
+    await p.submit('/exam 30m',{learningTarget:currentAbility});
+    assert.equal(calls,1);assert.ok(p.snapshot().examRequest);assert.equal(p.snapshot().exam,undefined);
+    assert.equal(p.snapshot().learningTarget,null);
+    await p.submit('仅核对能力目标，不考汇编与数值。');
+    assert.equal(calls,2);assert.equal(p.snapshot().mode,'EXAM');
+    assert.ok(contexts.at(-1).includes(currentAbility.criterion));
+    await p.submit('/exam abort');
+    await p.submit('/exam 30m 手填其他主题');await p.submit('考设计不考实现细节');
+    assert.match(contexts.at(-1),/考核主题：手填其他主题/);
+    assert.doesNotMatch(contexts.at(-1),/本场冻结的能力目标/);
+  } finally {await p.shutdown();}
+},'ordo-learning-'));
 
 test('双层 Skill 自动合并且同名模块优先；普通上下文只列清单不塞正文', () => withWorkspace(async (workspace) => {
   await seedGlobalSkills(workspace);

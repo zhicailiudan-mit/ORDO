@@ -3,6 +3,7 @@ import { turnInterrupted } from '../adapters/codex-session.js';
 import { createJournal } from './session-log.js';
 import { readSkillByName, skillVersion } from './skills.js';
 import { createTurnInputs } from './turn-inputs.js';
+import { learningTarget as validateTarget } from './learning-target.js';
 
 function attachmentPrompt(text, attachments) {
   const files = attachments.filter(({ type }) => type !== 'image');
@@ -12,13 +13,20 @@ function attachmentPrompt(text, attachments) {
     '\n\n' + text;
 }
 
-export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile, retrieveProfile }) {
+export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile, retrieveProfile, learning = false }) {
   const transcript = [];
   const inputs = createTurnInputs();
   const signaled = new Set();
   let journal = createJournal(directory);
   const completedTurns = [];
   let offered, currentUser, readsLeft = 0, lastJournalTurn;
+  let target = null, targetDraft = null;
+  function reportLearningTarget(args) {
+    if (!learning || closed || !delivery || !currentUser) throw Error('本轮不开放学习目标工具。');
+    if (!args || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'target')) throw Error('请报告 target 或 null。');
+    targetDraft = args.target === null ? null : validateTarget(args.target);
+    return '已收到本轮目标，回复成功完成后更新；这不是掌握或考核证明。';
+  }
   async function readProfile(selection) {
     const turn = delivery;
     if (!currentUser || !turn || closed || readsLeft <= 0) throw Error('本轮未开放更多档案摘录。');
@@ -58,6 +66,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       return session;
     }
     const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote,
+      ...(learning && {reportLearningTarget}),
       ...(retrieveProfile && {readProfile}), onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) {
       await opened.close();
@@ -78,6 +87,8 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   return {
     transcript,
     get lastJournalTurn() { return lastJournalTurn; },
+    get learningTarget() { return target && {...target}; },
+    clearLearningTarget() { target = targetDraft = null; },
     readTurnInput:inputs.read,
     signaled,
     getSession,
@@ -86,6 +97,8 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     completedTurns, get lostTurns(){return lostTurns;},
     updateContext(next) { context = next; },
     async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [], excerpt, index } = {}) {
+      targetDraft = mode !== 'EXAM' ? target : null;
+      target = null;
       if (foreground?.()?.provider === 'agy' && attachments.some(a => a.type !== 'image')) throw Error('私人模块只发送本轮输入或主动选择的图片，不向模型传文件路径。');
       const log = journal, at = new Date().toISOString();
       lastJournalTurn = undefined;
@@ -135,6 +148,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
           interrupted: !completed, skills:delivered, modelRun, note });
         lastJournalTurn = { id, mode, completed, attachments, skills:delivered, index };
         if (completed && mode !== 'EXAM') {
+          target = targetDraft;
           completedTurns.push({id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note});
           if (offered && offered.kind !== 'method') {
             try { result.notice=await proposeProfile(offered); }
@@ -147,6 +161,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     async close() {
       closed = true;
       inputs.clear();
+      target = targetDraft = null;
       transcript.length = 0;
       signaled.clear();
       const previous = session;

@@ -104,6 +104,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
             if (event.model && event.model !== turn.modelSettings?.model) turn.modelSettings = { model: event.model };
             notify();
           } });
+          if (turn.cancelled) throw Object.assign(new Error('已中止本轮。'), {code:turnInterrupted});
           turn.phase = 'checking';
           turn.activity = undefined;
           turn.elapsed = performance.now() - turn.at;
@@ -186,7 +187,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
     notify();
   }
 
-  function submit(input, { first = false, quick, display, attachments, folded = false } = {}) {
+  function submit(input, { first = false, quick, display, attachments, folded = false, learningTarget } = {}) {
     if (picker.menu || disposed) return;
     const view = read();
     if (pending) {
@@ -213,7 +214,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
       ? 'mounting' : undefined;
     const turn = {
       input, requestId:randomUUID(), home: view.home, openIds: new Set(openIncidents(view.incidentRecords).map(({ id }) => id)),
-      phase, at: performance.now(), display: display ?? (examStart ? examOpeningDisplay(examParsed)
+      phase, at: performance.now(), display: display ?? (examStart ? examOpeningDisplay({...examParsed,learningTarget})
         : view.examRequest && !trimmed.startsWith('/') ? '确认考核范围：' + input : undefined),
     };
     pending = turn;
@@ -229,7 +230,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
         input = openingPrompt(latest.mounted, activeIncidents, quick);
         turn.display = openingDisplay(latest.mounted, activeIncidents, quick);
       }
-      return core.submit(input, { attachments, asMessage: first || opening || folded });
+      return core.submit(input, { attachments, asMessage: first || opening || folded, learningTarget });
     }
     turn.done = dispatch().then(() => settle(turn));
     return turn.done;

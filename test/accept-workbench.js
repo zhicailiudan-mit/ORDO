@@ -6,6 +6,9 @@ import { createJournal } from '../src/core/session-log.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
+import { verifyLearningTargetExam } from './accept-exam-target.js';
+
+export { verifyLearningTargetExam };
 
 export async function verifyDirectoryLayout(page) {
   // The old 820px column passed overflow checks even when it used a third of a desktop.
@@ -125,7 +128,7 @@ export function verifyWorkbench(page, {preview,inputPreview}={}) {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       await click('#show-stream');await page.fill('#message-input','这份草稿留在学习会话');
       await page.setInputFiles('#image-input',[fileURLToPath(new URL('../src/web/public/icon-180.png',import.meta.url))]);
-      await click('#exam-btn');await page.fill('#exam-body input','状态迁移');await click('#exam-body > button:last-child');
+      await click('#exam-btn');await click('#exam-body [data-exam-action="custom"]');await page.fill('#exam-body input','状态迁移');await click('#exam-body [data-exam-action="start"]');
       await text('#exam-strip','状态迁移');
       assert.deepEqual(await page.evaluate(()=>[document.querySelector('#message-input').value,document.querySelector('#attachment-bar').hidden,document.querySelector('#pick-image-btn').hidden]),['',true,true]);
       assert.equal(await page.evaluate(()=>!document.querySelector('.basis-toggle') && document.querySelector('#view-tabs').hidden && document.querySelector('#latest-change').hidden),true);
@@ -137,5 +140,5 @@ export function verifyWorkbench(page, {preview,inputPreview}={}) {
       const view=await page.evaluate(()=>document.body.innerText.slice(0,1000)).catch(()=>'');
       throw Error(error.message+'，当前页面：'+view,{cause:error});
     } finally {await web.close();await p.shutdown();}
-  },'ordo-glyph-accept-');
+  },'ordo-glyph-accept-').then(()=>verifyLearningTargetExam(page));
 }

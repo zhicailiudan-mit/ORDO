@@ -37,7 +37,7 @@ const draft = {
 function model(proposal) {
   return {
     async send(input, onDelta, options) {
-      if (!options) { onDelta?.('收到本轮记录。'); return; }
+      if (!options?.outputSchema) { onDelta?.('收到本轮记录。'); return; }
       assert.equal(options.outputSchema.properties.skills.type, 'array');
       return JSON.stringify(proposal);
     },
@@ -278,7 +278,7 @@ test('Other 可补充多行要求；失败保留之前草案，仅 y 写入最�
   const lobby = await openLobby(workspace, { connect: async () => ({
     ...model(draft),
     async send(input, delta, options) {
-      if (!options) { delta?.('正在学习调度。'); return '正在学习调度。'; }
+      if (!options?.outputSchema) { delta?.('正在学习调度。'); return '正在学习调度。'; }
       if (!attempt++) return JSON.stringify(draft);
       assert.ok(input.includes(JSON.stringify(draft)));
       assert.ok(input.includes(JSON.stringify(correction)));

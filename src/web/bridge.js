@@ -4,6 +4,7 @@ import { moduleLedger, turnBasis } from '../core/workbench.js';
 import { readGoalMap } from '../core/goal-map.js';
 import { readModule } from '../core/modules.js';
 import { parseExamArgs } from '../core/exam.js';
+import { sameLearningTarget } from '../core/learning-target.js';
 
 export const invalid = (status, message) => Object.assign(new Error(message), { status });
 const selection = settings => settings?.model ? {model:settings.model,effort:settings.effort ?? null} : null;
@@ -70,6 +71,7 @@ export function bridge(presenter) {
     return { module: selected, closeRevision:revision, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
       exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !v.routingChanged && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked && !v.routingChanged),ledger:Boolean(mod && !locked && !privateModule && !v.routingChanged),
         input:Boolean(mod && !locked && !v.routingChanged),goalMap:Boolean(mod && v.mounted?.hasGoal && !locked && !privateModule && !v.routingChanged)},
+      learningTarget:mod && mod.id!=='ops' && !locked && !privateModule && !v.routingChanged ? v.learningTarget ?? null : null,
       latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null,
       receiptChange:receipt ? v.changeReceipt?.method ?? null : null,
       receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
@@ -136,6 +138,10 @@ export function bridge(presenter) {
   function act(request, image) {
     const s = snapshot();
     const {action, text = '', module: id} = request;
+    const hasTarget = Object.hasOwn(request, 'learningTarget');
+    if (hasTarget && (action !== 'send' || image || !/^\/exam(?:\s|$)/u.test(text) ||
+        request.closeRevision !== s.closeRevision || !sameLearningTarget(request.learningTarget, s.learningTarget)))
+      throw invalid(409,'学习范围已变化，请重新预览当前目标。');
     if (action === 'cancel') {
       if (!s.canCancel || id!==s.module || request.closeRevision!==s.closeRevision || request.cancelKey!==s.cancelKey)
         throw invalid(409,'要中止的回复已变化，请刷新后重新确认。');
@@ -180,8 +186,9 @@ export function bridge(presenter) {
         if(request.closeRevision!==s.closeRevision || !s.capabilities.exam)throw invalid(409,'此模块或当前视图不支持此项考核操作。');
         const args=parseExamArgs(cmd.slice(5));
         if(args.error)throw invalid(400,args.error);
+        if(hasTarget && (args.action!=='start' || args.topic))throw invalid(400,'当前目标自测只需 /exam [时长]；更换范围请使用原主题入口。');
         if(args.action==='start' && locked || args.action==='end' && !s.exam || args.action==='abort' && !locked)throw invalid(409,'考核状态已变化。');
-        return presenter.submit(cmd);
+        return presenter.submit(cmd, hasTarget ? {learningTarget:request.learningTarget} : undefined);
       }
       if(locked && image)throw invalid(400,'闭卷时请用文字作答。');
       if (!image && (/^\/evolve(?: (?:on|off|retry|undo))?$/u.test(cmd) || /^\/profile(?:\s|$)/u.test(cmd) || cmd === '/brief')) return presenter.submit(cmd);

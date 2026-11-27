@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFile, readFile, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
@@ -9,6 +9,53 @@ import { openWeb } from '../src/web/http.js';
 import { createJournal } from '../src/core/session-log.js';
 import { bridge } from '../src/web/bridge.js';
 import { readEvolution, commitEvolution } from '../src/core/evolution-store.js';
+
+test('目标自测带三字段快照：不改变模块范围键，拒绝过时/伪造目标，独立考场不送旧讲解',()=>withWorkspace(async workspace=>{
+  const ability={ability:'能判断锁交接时的执行者',criterion:'独立预测新情形中的持有者并解释依据',boundary:'不考汇编细节'};
+  await mkdir(join(workspace,'global/skills/active-gate'),{recursive:true});
+  await writeFile(join(workspace,'global/skills/active-gate/SKILL.md'),'只按本场独立作答裁决。');
+  await writeFile(join(workspace,'modules/os/goal.md'),'# 目标\n## 标准与禁考\n考锁交接，不考汇编。');
+  let action='set'; const sent=[];
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>({
+    close(){},refreshContext(){},async send(text){
+      sent.push(text);
+      if(action==='set')o.reportLearningTarget({target:ability});
+      if(action==='clear')o.reportLearningTarget({target:null});
+      if(text.startsWith('进入 EXAM'))return '在新调度情境中，请独立作答。';
+      return '旧讲解答案：本段已经详细讲完。';
+    },
+  })});
+  const phone=bridge(p); const status=n=>e=>e.status===n;
+  const exam=(s,target)=>({action:'send',text:'/exam 30m',module:s.module,closeRevision:s.closeRevision,learningTarget:target});
+  try{
+    const initial=phone.snapshot();assert.equal(initial.learningTarget,null);
+    assert.throws(()=>phone.act(exam(initial,ability)),status(409));
+    await p.submit('源码带读');const active=phone.snapshot();assert.deepEqual(active.learningTarget,ability);
+    assert.equal(active.closeRevision,initial.closeRevision);
+    for(const target of [null,{}, {...ability,boundary:'其他边界'}, {...ability,criterion:''}, {...ability,answer:'原答案'}, {...ability,ability:' '+ability.ability}])
+      assert.throws(()=>phone.act(exam(active,target)),status(409));
+    action='clear'; await p.submit('先停一下');
+    assert.equal(phone.snapshot().closeRevision,active.closeRevision);
+    assert.throws(()=>phone.act(exam(active,ability)),status(409));
+    action='set';await p.submit('回到原题');action='keep';await p.submit('这里是相同线程？');
+    const followup=phone.snapshot();assert.deepEqual(followup.learningTarget,ability);
+    assert.throws(()=>phone.act({...exam(followup,ability),text:'/exam 30m 其他主题'}),status(400));
+    assert.throws(()=>phone.act(exam(followup,ability),'photo.png'),status(409));
+    await phone.act(exam(followup,{...ability}));const locked=phone.snapshot();
+    assert.ok(locked.exam);assert.equal(locked.learningTarget,null);
+    assert.notEqual(locked.closeRevision,followup.closeRevision);
+    assert.ok(Object.values(ability).every(x=>sent.at(-1).includes(x)));
+    assert.doesNotMatch(sent.at(-1),/旧讲解答案/);
+    assert.ok(locked.entries.every(e=>!e.text.includes('旧讲解答案')));
+    await p.submit('/exam abort');
+    assert.equal(phone.snapshot().learningTarget,null);
+    await phone.act({action:'send',text:'/exam 20m 旧主题',module:'os',closeRevision:phone.snapshot().closeRevision});
+    assert.equal(phone.snapshot().exam.topic,'旧主题');
+    await p.submit('/exam abort');await p.submit('/use ops');
+    assert.equal(phone.snapshot().learningTarget,null);
+    assert.throws(()=>phone.act(exam(followup,ability)),status(409));
+  }finally{phone.dispose();await p.shutdown();}
+}));
 
 async function pendingSkill(dir) {
   const book=await readEvolution(dir);

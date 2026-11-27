@@ -1,6 +1,7 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readArchiveFile } from './archive-files.js';
+import { targetExamContext } from './learning-target.js';
 
 export const DEFAULT_EXAM_MS = 30 * 60_000;
 const MIN_EXAM_MS = 10_000;
@@ -69,10 +70,10 @@ export function parseExamArgs(raw) {
   return { action: 'start', durationMs: DEFAULT_EXAM_MS, durationLabel: '30m', topic: text };
 }
 
-export function buildExamContext(activeGateContent, { module, topic, durationLabel, goal, scope }) {
+export function buildExamContext(activeGateContent, { module, topic, durationLabel, goal, scope, learningTarget }) {
   return [
     `[EXAM 闭卷考核模式已激活 · ${module.id} · 时长 ${durationLabel}]`,
-    topic ? `考核主题：${topic}` : '考核主题：以当前模块 state.md 的最新进度与断点为考核对象。',
+    learningTarget ? targetExamContext(learningTarget) : topic ? `考核主题：${topic}` : '考核主题：以当前模块 state.md 的最新进度与断点为考核对象。',
     '你现在处于严格闭卷考核状态，必须全程遵守下方 active-gate 协议。禁止直接代答、禁止客套迎合、禁止自行写盘；当用户结束考核时，Core 会单独向你请求结构化裁决（PASS 或 GAP）。',
     goal ? '出题和裁决均须先按 goal.md 行号索引局部读取考核蓝图与禁考项、当前阶段标准；禁止凭摘要脑补细则。若纲领没有明确侧重、禁考边界或及格线，开考前用一句话确认缺项。'
       : scope ? `模块没有 goal.md；用户确认的本场侧重与禁考边界：${scope}` : '',
@@ -80,13 +81,15 @@ export function buildExamContext(activeGateContent, { module, topic, durationLab
   ].filter(Boolean).join('\n\n');
 }
 
-export function examOpeningPrompt({ topic }) {
+export function examOpeningPrompt({ topic, learningTarget }) {
+  if (learningTarget) return '进入 EXAM 闭卷考核。按本场冻结的能力、通过标准和不考范围，换一个同范围的新情境让本人独立作答；不要复述原答案或给提示。' + '\n' + targetExamContext(learningTarget);
   return topic
     ? `进入 EXAM 闭卷考核，主题：${topic}。请按 active-gate 协议直接开考，不要寒暄，先抛出明确要求或第一题。`
     : '进入 EXAM 闭卷考核。请依据当前模块 state.md 的最新断点确定核心考察点，按 active-gate 协议直接开考，不要寒暄。';
 }
 
-export function examOpeningDisplay({ durationLabel, topic }) {
+export function examOpeningDisplay({ durationLabel, topic, learningTarget }) {
+  topic = learningTarget?.ability ?? topic;
   return `开始闭卷考核（${durationLabel}${topic ? ' · ' + topic : ' · 按当前断点'}）`;
 }
 
@@ -132,6 +135,7 @@ function verdictPrompt(exam, module, state, memory, transcript) {
       ? '- verdict：按最新 goal.md 索引重新读取考核蓝图、禁考项和当前阶段标准，依据本场适用的及格线和现场独立作答给出 PASS/GAP，结论指出对应标准与证据。不因未答禁考细节判 GAP；缺少及格证据不得判 PASS。若纲领在考核中改动或没写及格线，只采用本场开考时适用或已与用户确认的标尺，不事后换题或补设要求。'
       : '- verdict：按本场确认的侧重与禁考边界；仅当用户独立讲通核心因果链、关键前提与主要边界且无致命漏洞时判 PASS。未作答、明显断层或依赖提示仍未闭环时判 GAP。',
     exam.scope && `[本场确认的边界] ${exam.scope}`,
+    targetExamContext(exam.learningTarget),
     '- topic：简短明确的考核主题（单行）。',
     '- summary：2 句话以内的客观结论（单行，禁止客套夸奖）。',
     '- verified_points：若 PASS，给 3~5 条验证通过的关键点（单行）；若 GAP 可为空数组。',
@@ -158,6 +162,8 @@ function appendMemory(previous, lines, topic, date, requestedTopic) {
 }
 
 export async function proposeExamSettlement({ module, exam, session, transcript, now = new Date() }) {
+  if (exam.learningTarget && !transcript.slice(1).some(t => t.role === 'user' && !t.interrupted && t.text?.trim()))
+    throw Error('本场还没有独立作答，不能裁决；请先作答或 /exam abort 取消。');
   const [state, memory] = await Promise.all([
     readArchiveFile(module.directory, 'state.md'),
     readArchiveFile(module.directory, 'memory.md'),

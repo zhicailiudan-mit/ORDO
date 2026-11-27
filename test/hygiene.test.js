@@ -177,7 +177,7 @@ test('/close 全会话深审；拒绝无审批和预览后冲突，y 同批保�
   const revised = testHygiene + '\n更新于挂载后。\n';
   const lobby = await openLobby(workspace, { connect: async () => ({
     async send(input, delta, options) {
-      if (!options) {
+      if (!options?.outputSchema) {
         const reply = input === '第一轮的用户原话' ? '早期回复。\n' + flag(liveDescription) : '后续回复。';
         delta(reply);
         return reply;

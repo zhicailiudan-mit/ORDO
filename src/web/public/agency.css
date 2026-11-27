@@ -58,6 +58,12 @@
   font-weight: 600;
 }
 
+.direct-actions > #exam-btn[data-has-target="true"] {
+  border-color: var(--rule-strong);
+  box-shadow: inset 2px 0 0 var(--brass);
+  color: var(--ink);
+}
+
 .change-strip {
   position: relative;
   display: block;
@@ -1009,22 +1015,138 @@ details.method-record > .input-part:last-child {
 }
 
 /* --------------------------------------------------------------------------
-   Closed-Book Exam Dialog Body (#exam-body)
+   Closed-Book Exam Dialog Body (#exam-body) & Learning Target Preview
    -------------------------------------------------------------------------- */
 
 #exam-body.sheet-body {
-  gap: 10px;
+  gap: 12px;
   padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
 }
 
-#exam-body > p {
+#exam-body > p,
+.exam-form > p {
   margin: 0;
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--prose);
 }
 
-#exam-body > label {
+#exam-body > .panel-error,
+.exam-form > .panel-error {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--dirty-dim);
+  border-left: 2px solid var(--dirty);
+  border-radius: 0 4px 4px 0;
+  background: var(--dirty-bg);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dirty);
+}
+
+.exam-target {
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 5px 5px 0;
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.exam-target[data-stale="true"] {
+  border-left-color: var(--dirty);
+  opacity: 0.78;
+}
+
+.exam-target.is-fallback {
+  border-left-color: var(--rule-strong);
+}
+
+.exam-target.is-fallback .exam-target-row.is-ability > dt {
+  color: var(--muted);
+}
+
+.exam-target-row.is-unscoped > dd {
+  font-size: 13px;
+  line-height: 1.56;
+  color: var(--muted);
+}
+
+.exam-target-row {
+  padding: 10px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.exam-target-row + .exam-target-row {
+  border-top: 1px solid var(--rule);
+}
+
+.exam-target-row.is-boundary {
+  background: var(--inset);
+}
+
+.exam-target-row > dt {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--label-size);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.exam-target-row.is-ability > dt {
+  color: var(--brass);
+}
+
+.exam-target-row > dd {
+  margin: 0;
+  font-size: var(--reading-size);
+  line-height: 1.58;
+  color: var(--prose);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.exam-target-row.is-ability > dd {
+  font-size: calc(var(--reading-size) * 1.08);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.exam-note {
+  font-size: 12px;
+  line-height: 1.52;
+  color: var(--muted);
+}
+
+.exam-active-topic {
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 5px 5px 0;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.54;
+  color: var(--ink);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.exam-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+#exam-body label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1034,16 +1156,45 @@ details.method-record > .input-part:last-child {
 
 #exam-body .text-field {
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: max(1rem, var(--ui-size));
   letter-spacing: normal;
   min-height: 40px;
   padding: 8px 10px;
 }
 
-#exam-body > .btn {
+.exam-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exam-actions > .btn {
   width: 100%;
-  justify-content: flex-start;
-  text-align: left;
+  min-height: 42px;
+}
+
+.exam-actions-sub {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.exam-actions-sub > .btn {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+@media (min-width: 720px) {
+  dialog#exam-dialog {
+    max-width: clamp(36rem, 41vw, 44rem);
+  }
+  #exam-title { font-size: 1.35rem; }
+  #exam-dialog :is(.sheet-head, .sheet-body) { padding-inline: 1.5rem; }
+  .exam-target-row { padding: .85rem 1rem; }
+  #exam-body > p, .exam-form > p, .exam-target-row.is-unscoped > dd,
+  .exam-actions-sub > .btn { font-size: var(--ui-size); }
 }
 
 /* --------------------------------------------------------------------------

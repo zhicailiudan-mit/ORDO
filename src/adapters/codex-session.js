@@ -1,5 +1,6 @@
 import { codexSandbox } from './codex.js';
 import { openCodexRpc } from './codex-rpc.js';
+import { learningTargetTool } from '../core/learning-target.js';
 
 const toolLabels = {
   webSearch: '联网检索', commandExecution: '运行命令', fileChange: '处理文件',
@@ -38,7 +39,7 @@ function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
 
-export async function openCodexSession({ directory, context, loadSkill, recordNote, onModelRun }, connect = openCodexRpc) {
+export async function openCodexSession({ directory, context, loadSkill, recordNote, reportLearningTarget, onModelRun }, connect = openCodexRpc) {
   let threadId, active, settings, contextState = 'initial';
 
   function tryInterrupt(run) {
@@ -103,18 +104,19 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
     let text;
     try {
       if (call.tool === 'ordo_note' && recordNote) text = await recordNote(call.arguments);
+      else if (call.tool === 'ordo_learning_target' && reportLearningTarget) text = await reportLearningTarget(call.arguments);
       else if (call.tool === 'ordo_load_skill' && loadSkill && typeof call.arguments?.id === 'string' &&
         Object.keys(call.arguments).length === 1) text = await loadSkill(call.arguments.id);
       else throw new Error('本轮没有此 Skill 调用。');
     } catch (error) {
-      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill'].includes(call.tool))
+      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill','ordo_learning_target'].includes(call.tool))
         run.onInput?.({kind:'tool',label:call.tool,text:error.message});
       throw error;
     }
     if (run === active && !run.cancelled) run.onInput?.({kind:'tool',label:call.tool,text});
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
-  const useSkill=Boolean(loadSkill);
+  const useSkill=Boolean(loadSkill), targetTools = reportLearningTarget ? [learningTargetTool] : [];
   const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined);
   try {
     const opened = await rpc.request('thread/start', {
@@ -123,7 +125,7 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
       ...(useSkill && { dynamicTools: [{ type: 'function', name: 'ordo_load_skill', deferLoading: false,
         description: '按当前模块清单的 id 取得本轮使用的 Skill 正文和版本。', inputSchema: {
           type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false,
-        } }, ...(recordNote ? [{type:'function',name:'ordo_note',deferLoading:false,description:'仅在必要时留下本轮本人逐字短句。非写入，仅供收尾；本人档案另需同意。',
+        } }, ...targetTools, ...(recordNote ? [{type:'function',name:'ordo_note',deferLoading:false,description:'仅在必要时留下本轮本人逐字短句。非写入，仅供收尾；本人档案另需同意。',
             inputSchema:{type:'object',properties:{kind:{enum:['method','profile'],type:'string'},text:{type:'string'},topic:{type:'string'},corrects:{type:'string'}},required:['kind','text'],additionalProperties:false}}] : [])] }),
     });
     if (!opened.thread?.id || opened.thread.path != null) throw new Error('Codex 未创建临时会话。');
@@ -157,7 +159,7 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
         });
         if (onInput) {
           onInput({kind:'context',provider:'codex',state:contextState,text:context,
-            tools:useSkill ? ['ordo_load_skill',...(recordNote?['ordo_note']:[])] : []});
+            tools:useSkill ? ['ordo_load_skill',...targetTools.map(t=>t.name),...(recordNote?['ordo_note']:[])] : []});
           for (const [i,p] of input.entries()) onInput(p.type === 'text' ? {kind:'message',label:'用户输入',text:p.text}
             : {kind:'image',label:'随问图片 '+i,text:'localImage（图片内容不在此复制）'});
         }

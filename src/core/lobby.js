@@ -17,6 +17,7 @@ import { moduleReview } from './module-review.js';
 import { formatRecovery, recoveryTurns, withModuleLock } from './session-log.js';
 import { findModule, routeInput } from './router.js';
 import { readSkillByName, skillVersion } from './skills.js';
+import { learningMaterialStamp, sameLearningTarget } from './learning-target.js';
 
 export async function openLobby(workspace, { connect = openModuleSession, openFile, describeModule, initialModule } = {}) {
   let modules;
@@ -26,7 +27,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
   let baseContext = '';
   let review, profile, changeReceipt, closing = false, recovered = '', reviewHint = '';
   const desks = new Map();
-  let exam, examRequest;
+  let exam, examRequest, learningStamp;
   let body = '';
   let notice = '';
   let reply = '';
@@ -80,6 +81,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       approvalKind,
       exam: examSnapshot(),
       examRequest,
+      learningTarget: !exam && !examRequest && !routingChanged && !editWarning ? dialogue?.learningTarget ?? null : null,
       mounted, workspaceUpdate, editWarning, revising, modules, incidentRecords: incidents,
       lastJournalTurn:dialogue?.lastJournalTurn,
       latestChange:module && !exam && !examRequest && !routingChanged && module.foreground?.provider!=='agy' ? latestMethod(review?.book) : null,
@@ -110,7 +112,8 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
       goalDigest:next.goal?.digest,
     };
-    return { ...next, visible: { ...visible, ...await describeModule?.(target, visible) } };
+    return { ...next, learningStamp: await learningMaterialStamp(target.directory, next.skills),
+      visible: { ...visible, ...await describeModule?.(target, visible) } };
   }
 
   async function mount(target) {
@@ -131,12 +134,14 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     }
     reviewHint = review.brief();
     mounted = { ...next.visible, recent: history.at(-1) };
+    learningStamp = next.learningStamp;
     baseContext = [next.context, recovered].filter(Boolean).join('\n\n');
     quotes = nextQuotes;
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
     const desk=profile;
     dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, connect,
+      learning: target.id !== 'ops' && target.foreground?.provider !== 'agy',
       foreground: () => module.foreground, proposeProfile:desk?.propose,
       retrieveProfile:target.foreground?.provider==='agy' && desk?.retrieve });
     body = moduleWelcome(module, next);
@@ -159,7 +164,10 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     if (next) {
       module = current;
       mounted = { ...next.visible, recent:mounted?.recent };
-      baseContext = [next.context, recovered].filter(Boolean).join('\n\n');
+      const context = [next.context, recovered].filter(Boolean).join('\n\n');
+      if (next.learningStamp !== learningStamp) dialogue.clearLearningTarget();
+      learningStamp = next.learningStamp;
+      baseContext = context;
       dialogue.updateContext(exam ? baseContext + '\n\n' + exam.overlay : baseContext);
     } else body = overview(modules, incidents);
     workspaceUpdate = { modules, incidents, focus };
@@ -168,6 +176,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
 
   async function refreshIfChanged() {
     try { await reloadWorkspace(); } catch (error) {
+      dialogue?.clearLearningTarget();
       editWarning = `未刷新工作区：${error.message}`;
     }
   }
@@ -177,6 +186,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     clearExam();
     routingChanged = false;
     baseContext = '';
+    learningStamp = undefined;
     recovered = reviewHint = '';
     profile = undefined;
     review = undefined;
@@ -356,6 +366,9 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     }
     await refreshIfChanged();
     if (stopped || editWarning) return;
+    if (routingChanged) throw Error('模块配置已变化，请重新进入后开考。');
+    if (action.learningTarget && !sameLearningTarget(action.learningTarget, dialogue.learningTarget))
+      throw Error('学习范围已变化，请重新预览当前目标。');
     const gate = await readSkillByName(workspace, module.directory, 'active-gate');
     if (!gate) throw new Error('未找到 active-gate Skill，请确认 workspace/global/skills/active-gate/SKILL.md 存在。');
     if (!mounted.hasGoal && !action.scope) {
@@ -365,12 +378,13 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     }
     examRequest = undefined;
     const overlay = buildExamContext(gate.content, { module, topic: action.topic, durationLabel: action.durationLabel,
-      goal: mounted.hasGoal, scope: action.scope });
+      goal: mounted.hasGoal, scope: action.scope, learningTarget: action.learningTarget });
     const started = {
       startedAt: Date.now(),
       durationMs: action.durationMs,
       durationLabel: action.durationLabel,
-      topic: action.topic,
+      topic: action.learningTarget?.ability ?? action.topic,
+      learningTarget: action.learningTarget,
       goalRequired: mounted.hasGoal,
       gate: { id: gate.skill.id, path: gate.skill.contextPath, version: skillVersion(gate.content) },
       scope: action.scope,
@@ -389,12 +403,13 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     timer.unref?.();
     started.timer = timer;
     exam = started;
+    dialogue.clearLearningTarget();
     dialogue.updateContext(baseContext + '\n\n' + overlay);
     onChange();
     await speak(examOpeningPrompt(started));
   }
 
-  async function act(input, attachments, asMessage) {
+  async function act(input, attachments, asMessage, learningTarget) {
     const localClose = !asMessage && input.trim() === '/close';
     if ((draft || exam?.settlement || ((review?.approval || profile?.approval) && !localClose)) && input.trim() !== '/quit') return decide(input);
     const action = asMessage && module ? { type: 'message', text: input } : routeInput(input, modules, module, { inExam: Boolean(exam) });
@@ -417,6 +432,11 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       }
       case 'exam':
         if (module.foreground?.provider==='agy') {notice='私人交流模块不进行 EXAM 考核。'; return;}
+        if (learningTarget !== undefined) {
+          if (action.action !== 'start' || action.topic || attachments?.length || !sameLearningTarget(learningTarget, dialogue.learningTarget))
+            throw Error('学习范围已变化，请重新预览当前目标。');
+          action.learningTarget = dialogue.learningTarget;
+        }
         await handleExam(action);
         return;
       case 'profile': {
@@ -540,10 +560,10 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     return inFlight;
   }
 
-  function submit(input, { attachments, asMessage } = {}) {
+  function submit(input, { attachments, asMessage, learningTarget } = {}) {
     if (stopped || !input.trim()) return;
-    if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachments, asMessage })) : undefined;
-    return run(() => act(input, attachments, asMessage));
+    if (inFlight) return reloading ? inFlight.then(() => submit(input, { attachments, asMessage, learningTarget })) : undefined;
+    return run(() => act(input, attachments, asMessage, learningTarget));
   }
 
   await refresh();

@@ -84,7 +84,13 @@ const workbench = createWorkbench({getState:()=>state, auth:enterAuthRequired,
     input.value+=(input.value?'\n':'')+text;
     input.dispatchEvent(new Event('input'));input.focus({preventScroll:true});
   },
-  submit:text=>runAction({action:'send',id:uid(),module:state.module,closeRevision:state.closeRevision,text},{snapBottom:true}),
+  submit:(text,opts={},hooks={})=>runAction({
+    action:'send', id:uid(),
+    module:opts.module ?? state.module,
+    closeRevision:opts.closeRevision ?? state.closeRevision,
+    text,
+    ...(Object.hasOwn(opts,'learningTarget') ? {learningTarget:opts.learningTarget} : {}),
+  },{snapBottom:true, onError:hooks.onError}),
   render:()=>renderAll(), follow:()=>{stickToBottom=distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();}});
 els.content.addEventListener('ordo-details',e=>{
   stickToBottom=!e.detail && distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();
@@ -243,6 +249,7 @@ function syncTopbar() {
     closeDisabledReason: closeGate().reason,
   });
   modelPicker.syncGate();
+  workbench.syncGate();
 }
 
 const modelPicker = createModelPicker({
@@ -576,7 +583,7 @@ async function submitPairCode(code) {
   }
 }
 
-async function runAction(payload, { snapBottom = false, trackDecision = false, trackExit = null } = {}) {
+async function runAction(payload, { snapBottom = false, trackDecision = false, trackExit = null, onError = null } = {}) {
   if (actionBusy) return false;
   let id = payload.id;
   if (trackDecision) {
@@ -636,9 +643,11 @@ async function runAction(payload, { snapBottom = false, trackDecision = false, t
     if (error instanceof AuthError) {
       enterAuthRequired(error.message);
     } else {
-      localError = error.message || (trackExit ? '操作失败，草稿已保留。' : '请求失败。');
-      updateBanner();
-      if (status === 409) void refreshStateNow();
+      if (status === 409) await refreshStateNow();
+      if (onError?.(error) !== true) {
+        localError = error.message || (trackExit ? '操作失败，草稿已保留。' : '请求失败。');
+        updateBanner();
+      }
     }
     return false;
   } finally {

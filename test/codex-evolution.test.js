@@ -12,6 +12,38 @@ import { createDialogue } from '../src/core/dialogue.js';
 import { createTurnInputs } from '../src/core/turn-inputs.js';
 import { withWorkspace } from './workspace-fixture.js';
 
+test('能力目标走原会话真实动态工具，校验当轮与结构，成功答复后发布；考核/收尾/迟到调用不得改目标',()=>withWorkspace(async workspace=>{
+  const target={ability:'能预测对象生命周期',criterion:'在新情境中独立指出创建与释放条件',boundary:'不考无关辅助分支'};
+  let tool, notify, turn=0, wire, answer, starts;
+  const d=createDialogue({workspace,directory:join(workspace,'modules/os'),context:'测试带读上下文',learning:true,
+    connect:o=>openCodexSession(o,async(_dir,event,_fail,call)=>{
+      tool=call;notify=event;
+      return {close(){},async request(method,p){
+        if(method==='thread/start'){wire=p;return {thread:{id:'thread',path:null}};}
+        if(method==='turn/start'){++turn;starts.resolve();return {turn:{id:String(turn)}};}
+        return {};
+      }};
+    }),
+  });
+  const call=()=>({threadId:'thread',turnId:String(turn),tool:'ordo_learning_target',arguments:{target}});
+  const started=async (text,options)=>{starts=Promise.withResolvers();answer=d.speak(text,()=>{},[],options);await starts.promise;notify('turn/started',{threadId:'thread',turn:{id:String(turn)}});};
+  const finish=async()=>{notify('item/completed',{threadId:'thread',turnId:String(turn),item:{id:'msg'+turn,type:'agentMessage',text:'按实际资料带读。'}});notify('turn/completed',{threadId:'thread',turn:{id:String(turn),status:'completed'}});await answer;};
+  try{
+    await started('深读');
+    assert.ok(wire.dynamicTools.some(t=>t.name==='ordo_learning_target'));
+    assert.equal((await tool(call())).success,true);assert.equal(d.learningTarget,null);
+    for(const patch of [{threadId:'foreign'}, {turnId:'stale'}, {namespace:'other'}, {arguments:{target:{...target,criterion:'only English'}}}, {arguments:{target,extra:true}}])
+      await assert.rejects(tool({...call(),...patch}));
+    await finish();assert.deepEqual(d.learningTarget,target);await assert.rejects(tool(call()));
+    await started('自然追问');await finish();assert.deepEqual(d.learningTarget,target);
+    await started('进入 EXAM',{mode:'EXAM'});
+    await assert.rejects(tool(call()),/不开放/);await finish();assert.equal(d.learningTarget,null);
+    const session=await d.getSession();starts=Promise.withResolvers();answer=session.send('收尾',undefined,{settling:true});await starts.promise;
+    notify('turn/started',{threadId:'thread',turn:{id:String(turn)}});
+    await assert.rejects(tool(call()));await finish();
+  }finally{await d.close();}
+}));
+
 test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、随问文件与工具返回分开；不存入 WAL',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'), initial='本次初始会话原文', update='文件已热更新的原文';
   const wire=[];
