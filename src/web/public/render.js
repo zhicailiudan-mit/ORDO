@@ -1,4 +1,4 @@
-import { drawBrief } from './turn-details.js';
+import { drawBrief, drawLearningFocus } from './turn-details.js';
 import { inputPanel } from './input-panel.js';
 import { drawCloseChanges } from './change-record.js';
 import { renderMarkdown } from './markdown.js';
@@ -26,7 +26,7 @@ export function renderTopbar(els, { state, authRequired, connStatus, modelDisabl
   const canClose = inModule && hasCloseSupport(state);
 
   els.app.classList.toggle('is-dirty', Boolean(hygiene?.dirty));
-  els.app.classList.toggle('is-exam', mode === 'EXAM');
+  els.app.classList.toggle('is-exam', mode === 'EXAM' || Boolean(state?.examRequest));
   els.backBtn.hidden = authRequired || !inModule;
   els.backBtn.classList.toggle('is-close', canClose);
   els.backBtn.disabled = Boolean(closeDisabledReason);
@@ -333,6 +333,7 @@ export class ConversationRenderer {
   constructor() {
     this.moduleId = null;
     this.streamEl = null;
+    this.focusEl = null;
     this.committed = [];
     this.liveWrap = null;
     this.draftSlot = null;
@@ -344,6 +345,7 @@ export class ConversationRenderer {
   reset() {
     this.moduleId = null;
     this.streamEl = null;
+    this.focusEl = null;
     this.committed = [];
     this.liveWrap = null;
     this.draftSlot = null;
@@ -365,7 +367,8 @@ export class ConversationRenderer {
       this.waitSlot.className = 'stream';
       this.liveWrap.append(this.draftSlot, this.waitSlot);
       this.brief=document.createElement('header');this.brief.className='session-intro';
-      container.append(this.brief,this.streamEl, this.liveWrap);
+      this.focusEl=document.createElement('details');this.focusEl.className='learning-focus';this.focusEl.hidden=true;
+      container.append(this.brief,this.streamEl,this.focusEl,this.liveWrap);
       this.moduleId = state.module;
       this.mountRevision=state.closeRevision;
       this.committed = [];
@@ -374,6 +377,7 @@ export class ConversationRenderer {
     }
 
     drawBrief(this.brief,state);
+    drawLearningFocus(this.focusEl,state);
     const entries = Array.isArray(state.entries) ? state.entries : [];
     const keyOf=e=>JSON.stringify([e.role,e.text,e.turnId,e.basis]);
     let common = 0;

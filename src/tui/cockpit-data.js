@@ -90,7 +90,7 @@ const sentence = (text) => /[。！？.!?]$/u.test(text) ? text : text + '。';
 
 export function openingPrompt(board, incidents, key) {
   if (key === '1') return board.skills.length
-    ? '请先读取并按本模块的 ' + JSON.stringify('skills/' + board.skills[0]) + ' Skill 开始；需要我决定时先问我。'
+    ? '请先用 ordo_load_skill 加载并按本模块的 ' + JSON.stringify('skills/' + board.skills[0]) + ' 方法开始；需要我决定时先问我。'
     : '请帮我梳理本模块的学习起点，给出一个现在可以着手的问题。';
   const first = board.id === 'ops' && incidents[0];
   if (first) return '继续处理第一条未结债务：' + first.id + ' · ' + sentence(first.description.trim()) +

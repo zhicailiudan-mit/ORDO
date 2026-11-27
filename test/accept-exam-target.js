@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createJournal } from '../src/core/session-log.js';
@@ -7,50 +7,59 @@ import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
 
-const TARGET_A = {
-  ability: '能独立判断锁交接时哪个执行实体正在修改子进程状态',
-  criterion: '换一个调度切换场景，能指认持锁者、状态变更顺序并说明原因',
-  boundary: '不考汇编上下文切换细节与多核内存屏障实现',
+const WRITING_TARGET_A = {
+  ability: '能把一段含糊结论改写成先给主张、再用两条事实支撑的短段落',
+  criterion: '拿一段真实草稿改写后，读者能在十秒内复述核心主张与依据',
+  boundary: '先不抠修辞润色与全文篇幅结构',
 };
-const TARGET_B = {
-  ability: '能说明父进程在子进程置为可运行后的返回路径',
-  criterion: '独立追踪释放锁后的返回流程并指出父子执行流分叉点',
-  boundary: '不考内核栈帧布局与寄存器保存细节',
+const WRITING_TARGET_B = {
+  ability: '能把长段落拆成因果递进的两句短断言',
+  criterion: '删掉连接词后每句仍独立成立且前后顺序不可互换',
+  boundary: '先不改标题层级与引用格式',
 };
 
 async function verifyPwaShellAssets(baseUrl) {
-  const sw = await fetch(baseUrl + '/sw.js');
-  assert.equal(sw.status, 200);
-  assert.ok((await sw.text()).includes("'/exam-sheet.js'"), '自测预览须随 PWA 外壳一起缓存');
-  assert.equal((await fetch(baseUrl + '/exam-sheet.js')).status, 200);
+  const pubDir = fileURLToPath(new URL('../src/web/public/', import.meta.url));
+  const sw = await readFile(join(pubDir, 'sw.js'), 'utf8');
+  const listed = new Set([...sw.matchAll(/'(\/[^']*)'/gu)].map(m => m[1]));
+  const files = (await readdir(pubDir, { withFileTypes: true })).filter(f => f.isFile()).map(f => f.name);
+  for (const name of files) {
+    if (name === 'sw.js' || name === 'desktop-login.js') continue;
+    assert.ok(listed.has('/' + name), 'PWA SHELL_ASSETS 缺少静态资源：/' + name);
+    assert.equal((await fetch(baseUrl + '/' + name)).status, 200, '静态资源无法读取：/' + name);
+  }
 }
 
-export function verifyLearningTargetExam(page, { desktopPreview, mobilePreview, checkpointDesktopPreview, checkpointMobilePreview } = {}) {
+export function verifyLearningTargetExam(page, { splitFocusShot, mobileFocusShot, splitRouteShot } = {}) {
   return withWorkspace(async workspace => {
-    const dir = join(workspace, 'modules/os'), journal = createJournal(dir);
+    const dir = join(workspace, 'modules/writing'), journal = createJournal(dir);
+    await mkdir(join(dir, 'skills'), { recursive: true });
+    await writeFile(join(dir, 'module.yaml'), 'name: 技术写作\n');
+    await writeFile(join(dir, 'state.md'), 'STATUS: 练习清晰表达结论\n接下来用一篇真实短评练习先亮结论再给证据。\n');
+    await writeFile(join(dir, 'skills/active-gate.md'), '闭卷自测不展示旧学习内容，只按本场独立作答裁决。');
     const goalPath = join(dir, 'goal.md');
-    const goalText = ['# 内核学习路线', '**最终目标：** 独立说明进程创建与调度。', '## Phase 1：Objects', '### 进程对象',
-      '**阶段目标：**', '分清执行实体。', '**主要学习任务：**', '1. 进程身份', '2. 内存归属',
-      '**高层验收标准：**', '- 闭卷解释锁交接。'].join('\n');
-    await writeFile(join(dir, 'state.md'), 'STATUS: 阅读进程创建\n接下来厘清锁交接与状态迁移。\n');
-    await writeFile(join(dir, 'skills/active-gate.md'), '闭卷考核不展示旧学习内容，只按本场作答裁决。');
-    await writeFile(goalPath, goalText);
-    const oldExplain = '旧讲解正文：父进程释放锁前已将子进程状态设为可运行。';
-    await journal.finish(await journal.begin({ text: '旧学习轮次：页表怎么映射？' }), { text: '旧历史答案：按级查页表。' });
+    await writeFile(goalPath, ['# 写作训练路线', '**最终目标：** 能把复杂判断写得短而可核对。', '## Phase 1：段落主张',
+      '**阶段目标：** 每段先说清一个可检验结论。', '**主要学习任务：**', '1. 结论前置', '2. 证据收敛',
+      '**高层验收标准：**', '- 独立把散乱笔记改写成一段结论加证据。'].join('\n'));
+    const oldExplain = '旧讲解正文：把结论放到段首，把背景挪到支撑句里。';
+    await journal.finish(await journal.begin({ text: '闲聊一下，今天先看看上次写到哪。' }), { text: '旧历史回复：上次停在段落结构。' });
 
     let mode = 'none', sends = 0;
     const prompts = [];
     const p = await createPresenter(workspace, {
-      initialModule: 'os', refreshEvery: 0,
+      initialModule: 'writing', refreshEvery: 0,
       connect: async o => ({
         close() {}, refreshContext() {},
         async send(text, delta) {
           sends++; prompts.push(text);
-          const exam = text.startsWith('进入 EXAM');
-          if (!exam && mode === 'targetA') o.reportLearningTarget({ target: TARGET_A });
-          if (!exam && mode === 'targetB') o.reportLearningTarget({ target: TARGET_B });
-          if (!exam && mode === 'clear') o.reportLearningTarget({ target: null });
-          const reply = exam ? '新情境考题：若两个核心同时尝试唤醒同一子进程，谁先持有锁？' : oldExplain;
+          const examTurn = text.startsWith('进入 EXAM');
+          if (!examTurn) {
+            if (mode === 'targetA') o.reportLearningTarget({ target: WRITING_TARGET_A });
+            else if (mode === 'targetB') o.reportLearningTarget({ target: WRITING_TARGET_B });
+            else if (mode === 'clear') o.reportLearningTarget({ target: null });
+          }
+          const reply = examTurn ? '新情境自测：请把这段散乱会议纪要独立改写成结论前置的一段话。'
+            : mode === 'clear' ? '好的，先聊到这里，放松一下。' : oldExplain;
           delta?.(reply); return reply;
         },
       }),
@@ -58,6 +67,7 @@ export function verifyLearningTargetExam(page, { desktopPreview, mobilePreview, 
     const web = await openWeb(p, { workspace, port: 0, deviceTrust: async () => null });
     const click = async sel => {
       await page.waitForSelector(sel, { state: 'visible' });
+      await page.waitForFunction(s => { const b = document.querySelector(s); return Boolean(b && !b.disabled); }, sel, { timeout: 6000 });
       const ok = await page.evaluate(s => {
         const b = document.querySelector(s); b.scrollIntoView({ block: 'nearest' });
         const r = b.getBoundingClientRect();
@@ -76,8 +86,7 @@ export function verifyLearningTargetExam(page, { desktopPreview, mobilePreview, 
         const res = await orig(input, init);
         const url = typeof input === 'string' ? input : input?.url || '';
         if (url.endsWith('/api/action') && init?.body) {
-          let parsed = null;
-          try { parsed = JSON.parse(init.body); } catch {}
+          let parsed = null; try { parsed = JSON.parse(init.body); } catch {}
           window.__actions.push({ status: res.status, body: parsed });
         }
         return res;
@@ -89,202 +98,193 @@ export function verifyLearningTargetExam(page, { desktopPreview, mobilePreview, 
       const out = await page.cdp('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 }, fromSurface: true });
       await writeFile(path, Buffer.from(out.data, 'base64'));
     };
-    const checkViewportFit = async () => {
-      const fit = await page.evaluate(() => {
-        const d = document.querySelector('#exam-dialog'), r = d.getBoundingClientRect();
-        return { overflowX: document.documentElement.scrollWidth > innerWidth,
-          fits: r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 };
-      });
-      assert.deepEqual(fit, { overflowX: false, fits: true }, '预览弹窗超出视口：' + JSON.stringify(fit));
+    const setViewport = async (width, height, mobile) => {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, mobile, deviceScaleFactor: 1 });
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: mobile });
     };
     try {
       await verifyPwaShellAssets(web.url);
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, mobile: false, deviceScaleFactor: 1 });
-      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+      // 分屏视口（680x860）启动非 OS 模块
+      await setViewport(680, 860, false);
       await page.goto(web.desktopURL());
-      await shows('#content', '旧历史答案');
+      await shows('#content', '旧历史回复');
       await installActionSpy();
 
-      // 1. 无目标旧会话：直接呈现「按当前断点自测」预览（看得出还没有单独通过标准），不先弹白框、不伪造标准、不计时/调模型/丢草稿
-      assert.equal(await page.evaluate(() => document.querySelector('#exam-btn').dataset.hasTarget ?? null), null);
-      await page.fill('#message-input', '保留在旧会话的草稿');
+      // 1. 无目标闲聊：无空卡、无强制任务、闭卷按钮为安静次要工具（不高亮）
+      assert.deepEqual(await page.evaluate(() => {
+        const f = document.querySelector('details.learning-focus'), b = document.querySelector('#exam-btn');
+        return { focusHidden: f.hidden, focusEmpty: f.innerHTML === '', hasTargetAttr: b.dataset.hasTarget ?? null,
+          isExam: document.querySelector('#app').classList.contains('is-exam'),
+          border: getComputedStyle(b).borderTopColor };
+      }), { focusHidden: true, focusEmpty: true, hasTargetAttr: null, isExam: false, border: 'rgba(0, 0, 0, 0)' });
+
+      // 2. 目标地图（非 OS 模块）：区分「先看全貌」与「从这点动手学」两条意图，保留原文指针与既有草稿，闭卷仅为页脚次要链接
+      await page.fill('#message-input', '先记一句已有想法');
+      await click('#show-route');
+      await shows('#route-view', '写作训练路线');
+      await click('.route-node:nth-of-type(2)');
+      await shows('.route-reader', '结论前置');
+      const routeButtons = await page.evaluate(() => ({
+        actions: [...document.querySelectorAll('.route-actions button')].map(b => [b.textContent, b.classList.contains('btn-primary')]),
+        examInActions: Boolean(document.querySelector('.route-actions .route-exam-link')),
+        examInFoot: document.querySelector('.route-foot .route-exam-link')?.textContent ?? null,
+      }));
+      assert.deepEqual(routeButtons, {
+        actions: [['从这点动手学 ↗', true], ['先看全貌 ↗', false]],
+        examInActions: false, examInFoot: '闭卷自测这点',
+      });
+      await shot(splitRouteShot, 680, 860);
+      // 2a. 阶段/全景入口「先看全貌」：只问角色、关系与可略过处，不布置动手动作，且不覆盖已有草稿
+      await page.evaluate(() => [...document.querySelectorAll('.route-actions button')].find(b => b.textContent === '先看全貌 ↗')?.click());
+      await page.waitForFunction(() => document.querySelector('#route-view').hidden);
+      const overviewDraft = await page.evaluate(() => document.querySelector('#message-input').value);
+      assert.ok(overviewDraft.startsWith('先记一句已有想法\n'), '应保留既有草稿而非覆盖');
+      assert.match(overviewDraft, /「段落主张」（goal\.md:\d+）.*角色.*关系.*略过/u);
+      assert.doesNotMatch(overviewDraft, /自己能动手做什么|怎样看结果/u);
+      assert.equal(sends, 0, '看全貌只准备普通草稿，不调模型或开考');
+      // 2b. 节点动手入口「从这点动手学」：带节点原文指针并明确动手做什么与怎样看结果，不硬编码 OS
+      await page.fill('#message-input', '');
+      await click('#show-route');
+      await click('.route-node:nth-of-type(2)');
+      await click('.route-actions .btn-primary');
+      await page.waitForFunction(() => document.querySelector('#route-view').hidden);
+      const routeDraft = await page.evaluate(() => document.querySelector('#message-input').value);
+      assert.match(routeDraft, /「结论前置」（goal\.md:\d+）/u);
+      assert.match(routeDraft, /动手做什么.*怎样看结果.*放一放/u);
+      assert.doesNotMatch(routeDraft, /机制|内核|源码/u);
+      assert.equal(sends, 0, '路线点选只生成普通草稿，不直接调模型或开考');
+
+      // 3. 有目标非考试路径：发普通消息后直接在对话流呈现「接下来自己能做什么 / 怎样看结果 / 哪些先放一放」，无需打开闭卷弹窗
+      mode = 'targetA';
+      await click('#send-btn');
+      await shows('#content', oldExplain);
+      for (const piece of ['当前一步', '接下来自己能做什么', '怎样看结果', '哪些先放一放',
+        WRITING_TARGET_A.ability, WRITING_TARGET_A.criterion, WRITING_TARGET_A.boundary])
+        await shows('details.learning-focus', piece);
+      assert.deepEqual(await page.evaluate(() => ({
+        dialogOpen: document.querySelector('#exam-dialog').open,
+        focusOpen: document.querySelector('details.learning-focus').open,
+        examHighlighted: document.querySelector('#app').classList.contains('is-exam') || Boolean(document.querySelector('#exam-btn').dataset.hasTarget),
+        overflowX: document.documentElement.scrollWidth > innerWidth,
+      })), { dialogOpen: false, focusOpen: true, examHighlighted: false, overflowX: false });
+      await page.fill('#message-input', '先保留在正常对话里的草稿');
       await page.setInputFiles('#image-input', [fileURLToPath(new URL('../src/web/public/icon-180.png', import.meta.url))]);
-      await click('#exam-btn');
-      for (const piece of ['按当前断点自测', '接下来厘清锁交接与状态迁移', '还没有单独的通过标准', '开始自测', '换个范围', '继续学'])
-        await shows('#exam-body', piece);
-      assert.equal(await page.evaluate(() => Boolean(document.querySelector('#exam-body input'))), false);
-      assert.equal(await page.evaluate(() => /要能独立做什么|通过看什么|不考什么/u.test(document.querySelector('#exam-body').innerText)), false);
-      await checkViewportFit();
-      await shot(checkpointDesktopPreview, 1280, 860);
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
-      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
-      await checkViewportFit();
-      await shot(checkpointMobilePreview, 390, 844);
-      await click('#exam-body [data-exam-action="cancel"]');
-      await page.waitForFunction(() => !document.querySelector('#exam-dialog').open && document.querySelector('#exam-body').innerHTML === '');
-      assert.equal(sends, 0);
-      assert.deepEqual(await page.evaluate(() => [
-        document.querySelector('#exam-strip').hidden, document.querySelector('#exam-clock').textContent,
-        document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden,
-      ]), [true, '', '保留在旧会话的草稿', false]);
+      await shot(splitFocusShot, 680, 860);
 
-      // 无目标直接从断点预览开考：发 /exam 30m，不附带 learningTarget
-      await click('#exam-btn');
-      await click('#exam-body [data-exam-action="start"]');
-      await shows('#exam-strip', '闭卷 · 当前断点');
-      const cpReq = await lastAction();
-      assert.equal(cpReq.status, 202);
-      assert.equal(cpReq.body.text, '/exam 30m');
-      assert.equal(Object.hasOwn(cpReq.body, 'learningTarget'), false);
-      await p.submit('/exam abort');
-      await page.waitForFunction(() => document.querySelector('#exam-strip').hidden);
-      assert.deepEqual(await page.evaluate(() => [document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden]), ['保留在旧会话的草稿', false]);
+      // 切到手机视口（390x844）：正常对话内目标可读、可折叠展开、无横向溢出、草稿与图片保留
+      await setViewport(390, 844, true);
+      await page.evaluate(() => document.querySelector('details.learning-focus').scrollIntoView({ block: 'end' }));
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await shot(mobileFocusShot, 390, 844);
+      await click('summary.learning-focus-head');
+      assert.equal(await page.evaluate(() => document.querySelector('details.learning-focus').open), false);
+      await click('summary.learning-focus-head');
+      assert.equal(await page.evaluate(() => document.querySelector('details.learning-focus').open), true);
 
-      // 2. 含有目标：桌面/手机清晰呈现三字段与三动作，退出不计时、不调用模型、不丢草稿
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, mobile: false, deviceScaleFactor: 1 });
-      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
-      mode = 'targetA'; await p.submit('带我读懂锁交接和状态迁移');
-      await page.waitForFunction(() => document.querySelector('#exam-btn')?.dataset.hasTarget === 'true');
-      const sendsAfterLearn = sends;
-      await click('#exam-btn');
-      for (const piece of ['要能独立做什么', '通过看什么', '不考什么', TARGET_A.ability, TARGET_A.criterion, TARGET_A.boundary, '开始自测', '换个范围', '继续学'])
-        await shows('#exam-body', piece);
-      await checkViewportFit();
-      await shot(desktopPreview, 1280, 860);
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
-      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
-      await checkViewportFit();
-      await shot(mobilePreview, 390, 844);
-      await click('#exam-body [data-exam-action="cancel"]');
-      await page.waitForFunction(() => !document.querySelector('#exam-dialog').open && document.querySelector('#exam-body').innerHTML === '');
-      assert.equal(sends, sendsAfterLearn);
-      assert.deepEqual(await page.evaluate(() => [
-        document.querySelector('#exam-strip').hidden, document.querySelector('#exam-clock').textContent,
-        document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden,
-      ]), [true, '', '保留在旧会话的草稿', false]);
+      // 无目标闲聊/暂停清除目标：正常对话继续，不走考试，清除后不留空卡
+      mode = 'clear'; await p.submit('先歇会儿，随便聊聊');
+      await shows('#content', '放松一下');
+      assert.deepEqual(await page.evaluate(() => {
+        const f = document.querySelector('details.learning-focus');
+        return { hidden: f.hidden, empty: f.innerHTML === '', draft: document.querySelector('#message-input').value,
+          imgHidden: document.querySelector('#attachment-bar').hidden };
+      }), { hidden: true, empty: true, draft: '先保留在正常对话里的草稿', imgHidden: false });
 
-      // 3. 过期快照：目标更新后不静默改题；点开始自测带原快照并由服务端报 409，不进入考场
+      // 4. 可选闭卷自测：过期 409 不静默改题、换个范围不带旧目标、确认目标开考、考中隔离且计时/取消/结案好找
+      mode = 'targetA'; await p.submit('回来继续练结论前置');
+      await shows('details.learning-focus', WRITING_TARGET_A.ability);
       await click('#exam-btn');
-      await shows('#exam-body', TARGET_A.ability);
-      mode = 'targetB'; await p.submit('把焦点收窄到父进程返回路径');
-      await shows('#content', '把焦点收窄到父进程返回路径');
+      await shows('#exam-body', WRITING_TARGET_A.ability);
+      mode = 'targetB'; await p.submit('把范围收窄到两句因果断言');
+      await shows('#content', '把范围收窄到两句因果断言');
       const sendsBeforeStale = sends;
-      assert.equal(await page.evaluate(s => document.querySelector('#exam-body').innerText.includes(s), TARGET_A.ability), true);
-      assert.equal(await page.evaluate(s => document.querySelector('#exam-body').innerText.includes(s), TARGET_B.ability), false);
+      assert.equal(await page.evaluate(s => document.querySelector('#exam-body').innerText.includes(s), WRITING_TARGET_A.ability), true);
       await click('#exam-body [data-exam-action="start"]');
       await shows('#exam-body .panel-error', '学习范围已变化');
       const staleReq = await lastAction();
       assert.equal(staleReq.status, 409);
-      assert.equal(staleReq.body.action, 'send');
       assert.equal(staleReq.body.text, '/exam 30m');
-      assert.equal(staleReq.body.module, 'os');
-      assert.ok(staleReq.body.closeRevision);
-      assert.deepEqual(staleReq.body.learningTarget, TARGET_A);
+      assert.deepEqual(staleReq.body.learningTarget, WRITING_TARGET_A);
       assert.equal(sends, sendsBeforeStale);
-      assert.equal(await page.evaluate(() => document.querySelector('#exam-strip').hidden && document.querySelector('#message-input').value === '保留在旧会话的草稿'), true);
       await click('#exam-body [data-exam-action="reload"]');
-      await shows('#exam-body', TARGET_B.ability);
-
-      // 4. 换个范围：才展开自定义输入，不套用旧标准也不附加无关目标
+      await shows('#exam-body', WRITING_TARGET_B.ability);
       await click('#exam-body [data-exam-action="custom"]');
-      await page.waitForSelector('#exam-body input', { state: 'visible' });
-      assert.equal(await page.evaluate(() => Boolean(document.querySelector('.exam-target'))), false);
-      await click('#exam-body [data-exam-action="back"]');
-      await shows('#exam-body', TARGET_B.ability);
-      await click('#exam-body [data-exam-action="custom"]');
-      await page.fill('#exam-body input', '内存归属');
+      await page.fill('#exam-body input', '证据收敛');
       await click('#exam-body [data-exam-action="start"]');
-      await shows('#exam-strip', '内存归属');
-      const customReq = await lastAction();
-      assert.equal(customReq.status, 202);
-      assert.equal(customReq.body.text, '/exam 30m 内存归属');
-      assert.equal(Object.hasOwn(customReq.body, 'learningTarget'), false);
-      assert.ok(!prompts.at(-1).includes(TARGET_B.criterion));
+      await shows('#exam-strip', '证据收敛');
+      assert.equal(Object.hasOwn((await lastAction()).body, 'learningTarget'), false);
       await p.submit('/exam abort');
       await page.waitForFunction(() => document.querySelector('#exam-strip').hidden);
-      assert.deepEqual(await page.evaluate(() => [document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden]), ['保留在旧会话的草稿', false]);
 
-      // 5. 路线明确选点：直接以所选路线节点预览（看得出无单独通过标准），不附带无关目标，支持直接开始或换个范围
-      mode = 'targetA'; await p.submit('再看一遍锁交接');
-      await page.waitForFunction(() => document.querySelector('#exam-btn')?.dataset.hasTarget === 'true');
+      // 路线次要入口「闭卷自测这点」仍可用，不混入无关 learningTarget
+      mode = 'targetA'; await p.submit('再设一次当前目标');
+      await shows('details.learning-focus', WRITING_TARGET_A.ability);
       await click('#show-route');
-      await shows('#route-view', '进程对象');
       await click('.route-node:nth-of-type(2)');
-      await click('.route-reader details.route-guidance > summary');
-      await page.evaluate(() => [...document.querySelectorAll('.route-reader button')].find(b => b.textContent === '用这点自测')?.click());
-      for (const piece of ['所选路线节点', '进程对象 / 进程身份', '未单独设定通过标准', '开始自测', '换个范围'])
-        await shows('#exam-body', piece);
-      assert.equal(await page.evaluate(() => Boolean(document.querySelector('#exam-body input'))), false);
-      assert.equal(await page.evaluate(s => document.querySelector('#exam-body').innerText.includes(s), TARGET_A.ability), false);
+      await click('.route-foot .route-exam-link');
+      await shows('#exam-body', '所选路线节点');
+      await shows('#exam-body', '段落主张 / 结论前置');
       await click('#exam-body [data-exam-action="start"]');
-      await shows('#exam-strip', '进程身份');
-      const routeReq = await lastAction();
-      assert.equal(routeReq.status, 202);
-      assert.equal(routeReq.body.text, '/exam 30m 进程对象 / 进程身份');
-      assert.equal(Object.hasOwn(routeReq.body, 'learningTarget'), false);
+      await shows('#exam-strip', '结论前置');
+      assert.equal(Object.hasOwn((await lastAction()).body, 'learningTarget'), false);
       await p.submit('/exam abort');
       await page.waitForFunction(() => document.querySelector('#exam-strip').hidden);
 
-      // 6. 确认目标开考：带原快照，考试中不得显示旧目标与学习内容
-      mode = 'targetA'; await p.submit('重新锁定当前目标');
-      await page.waitForFunction(() => document.querySelector('#exam-btn')?.dataset.hasTarget === 'true');
+      // 确认目标开考：考中隐藏 .learning-focus 与旧内容，顶栏高亮「本场自测」与倒计时，可找到结案/放弃，退出后恢复草稿与图片
+      mode = 'targetA'; await p.submit('确认后自愿开考');
+      await shows('details.learning-focus', WRITING_TARGET_A.ability);
       await click('#exam-btn');
-      await shows('#exam-body', TARGET_A.criterion);
       await click('#exam-body [data-exam-action="start"]');
-      await shows('#exam-strip', TARGET_A.ability);
-      await shows('#content', '新情境考题');
-      const startReq = await lastAction();
-      assert.equal(startReq.status, 202);
-      assert.equal(startReq.body.action, 'send');
-      assert.equal(startReq.body.text, '/exam 30m');
-      assert.equal(startReq.body.module, 'os');
-      assert.deepEqual(startReq.body.learningTarget, TARGET_A);
-      assert.ok(Object.values(TARGET_A).every(v => prompts.at(-1).includes(v)));
-      assert.ok(!prompts.at(-1).includes(oldExplain));
-      const examDom = await page.evaluate(() => ({
-        text: document.body.innerText, dialogOpen: document.querySelector('#exam-dialog').open,
-        dialogHtml: document.querySelector('#exam-body').innerHTML,
+      await shows('#exam-strip', WRITING_TARGET_A.ability);
+      await shows('#content', '新情境自测');
+      const examState = await page.evaluate(() => ({
+        text: document.body.innerText, focusHidden: document.querySelector('details.learning-focus').hidden,
+        focusEmpty: document.querySelector('details.learning-focus').innerHTML === '',
+        isExam: document.querySelector('#app').classList.contains('is-exam'),
+        btnText: document.querySelector('#exam-btn').textContent,
         clock: document.querySelector('#exam-clock').textContent,
-        hasTarget: document.querySelector('#exam-btn').dataset.hasTarget ?? null,
         draft: document.querySelector('#message-input').value,
-        hiddenControls: [document.querySelector('#view-tabs').hidden, document.querySelector('#pick-image-btn').hidden, document.querySelector('#attachment-bar').hidden],
       }));
-      assert.equal(examDom.dialogOpen, false);
-      assert.equal(examDom.dialogHtml, '');
-      assert.match(examDom.clock, /^剩余 \d{2}:\d{2}$/u);
-      assert.equal(examDom.hasTarget, null);
-      assert.equal(examDom.draft, '');
-      assert.deepEqual(examDom.hiddenControls, [true, true, true]);
-      for (const forbidden of [oldExplain, '旧历史答案', TARGET_A.criterion, TARGET_A.boundary, '要能独立做什么', '通过看什么', '不考什么'])
-        assert.ok(!examDom.text.includes(forbidden), '考试中不应出现旧内容：' + forbidden);
+      assert.equal(examState.focusHidden, true);
+      assert.equal(examState.focusEmpty, true);
+      assert.equal(examState.isExam, true);
+      assert.equal(examState.btnText, '本场自测');
+      assert.match(examState.clock, /^剩余 \d{2}:\d{2}$/u);
+      assert.equal(examState.draft, '');
+      for (const forbidden of [oldExplain, '旧历史回复', WRITING_TARGET_A.criterion, WRITING_TARGET_A.boundary, '接下来自己能做什么', '怎样看结果', '哪些先放一放'])
+        assert.ok(!examState.text.includes(forbidden), '开考期间不应显示旧目标或学习内容：' + forbidden);
       await click('#exam-btn');
       await shows('#exam-body', '结束并评定');
-      assert.equal(await page.evaluate(() => /通过看什么|不考什么/u.test(document.querySelector('#exam-body').innerText)), false);
+      await shows('#exam-body', '放弃本场自测');
       await click('#exam-close');
       await p.submit('/exam abort');
       await page.waitForFunction(() => document.querySelector('#exam-strip').hidden);
-      assert.deepEqual(await page.evaluate(() => [document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden]), ['保留在旧会话的草稿', false]);
+      assert.deepEqual(await page.evaluate(() => [document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden]), ['先保留在正常对话里的草稿', false]);
 
-      // 7. 等待考核范围（无 goal.md）：不显示旧目标和学习内容，可取消待定自测
+      // 5. 无 goal.md 旧会话也能自愿开考（按钮入口 + 保留 /exam 旧路径），待定范围不展示旧学习内容，取消入口好找
       await unlink(goalPath);
-      mode = 'targetA'; await p.submit('无纲领场景下建立目标');
-      await page.waitForFunction(() => document.querySelector('#exam-btn')?.dataset.hasTarget === 'true');
+      mode = 'none'; await p.submit('移除目标后的普通提问');
+      await shows('#content', '移除目标后的普通提问');
+      assert.equal(await page.evaluate(() => document.querySelector('#show-route').hidden), true);
       await click('#exam-btn');
+      await shows('#exam-body', '按当前断点自测');
+      await shows('#exam-body', '确认本场范围后计时');
       await click('#exam-body [data-exam-action="start"]');
       await shows('#exam-strip', '待补本场考核范围');
-      const reqDom = await page.evaluate(() => ({
-        text: document.body.innerText, clock: document.querySelector('#exam-clock').textContent,
-        dialogHtml: document.querySelector('#exam-body').innerHTML,
-      }));
-      assert.equal(reqDom.clock, '');
-      assert.equal(reqDom.dialogHtml, '');
-      for (const forbidden of [oldExplain, '旧历史答案', TARGET_A.ability, TARGET_A.criterion, TARGET_A.boundary, '要能独立做什么', '通过看什么', '不考什么'])
-        assert.ok(!reqDom.text.includes(forbidden), '待定范围时不应出现旧内容：' + forbidden);
+      assert.equal(await page.evaluate(() => document.querySelector('#app').classList.contains('is-exam') && document.querySelector('details.learning-focus').hidden), true);
       await click('#exam-btn');
       await shows('#exam-body', '取消待定自测');
       await click('#exam-body [data-exam-action="abort"]');
       await page.waitForFunction(() => document.querySelector('#exam-strip').hidden);
-      assert.deepEqual(await page.evaluate(() => [document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden]), ['保留在旧会话的草稿', false]);
+      // 保留输入框直接 /exam 旧路径（不污染原草稿，先移除图片后测试命令）
+      await click('#attachment-remove');
+      await page.fill('#message-input', '/exam 15m 会议纪要改写');
+      await click('#send-btn');
+      await shows('#exam-strip', '待补本场考核范围');
+      assert.equal((await lastAction()).body.text, '/exam 15m 会议纪要改写');
+      assert.equal(Object.hasOwn((await lastAction()).body, 'learningTarget'), false);
+      await p.submit('/exam abort');
+      await page.waitForFunction(() => document.querySelector('#exam-strip').hidden);
     } catch (error) {
       const view = await page.evaluate(() => document.body.innerText.slice(0, 1000)).catch(() => '');
       throw Error(error.message + '，当前页面：' + view, { cause: error });

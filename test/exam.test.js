@@ -14,6 +14,47 @@ import { driveTerminal, terminalFrame } from '../src/tui/terminal.js';
 import { withWorkspace } from './workspace-fixture.js';
 import { turnInterrupted } from '../src/adapters/codex-session.js';
 
+const learningIntents = [
+  ['实作', '我自己写的串口输出已出现，只想定位下一步，不要代写。', {ability:'本人给最小内核加一条可观察的输出',criterion:'运行后能看到新输出，已有启动现象直接引用',boundary:'先不研究多核与文件系统'}],
+  ['排障', '页分配出现重叠，从这个现象一起查，不是考我。', {ability:'本人用一个小实验定位页分配重叠',criterion:'对照两次分配地址和释放后的现象',boundary:'先不深读通用分配器'}],
+  ['论文', '我已写了一段自己的理解，帮我看这个取舍。', {ability:'本人修正笔记中对方法取舍的理解',criterion:'已有笔记能对应原文假设和反例，不重写整篇',boundary:'先不复现训练与性能实验'}],
+  ['备考', '按我的备考目标做这道题，不要再让我讲一遍概念。', {ability:'本人做一道范围内的练习题',criterion:'按本题条件核对答案和关键步骤',boundary:'不扩展题外理论'}],
+  ['浏览', '只看整体地图，今天不做任务。', null],
+];
+
+for (const [intent, question, target] of learningIntents) test(`${intent}走普通学习：按目的观察已有产出，不强制目标/提交/闭卷或制造掌握`,()=>withWorkspace(async workspace=>{
+  const dir=join(workspace,'modules/os'), before=await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8')));
+  const observed='STATUS: 本人报告串口输出已出现，待定位下一步\n下一步：沿当前产物选择一个可观察的小步。\n';
+  let calls=0, closing=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
+    assert.match(o.context,/先用已有地图定位[\s\S]*地图允许留白/);
+    assert.match(o.context,/怎样从产物或现象看出结果[\s\S]*论文可写自己的理解，备考可做题/);
+    assert.match(o.context,/已经有的代码[\s\S]*直接引用[\s\S]*不要求额外提交/);
+    assert.match(o.context,/闭卷仅在本人显式要求时[\s\S]*实作.*偷换成背诵/);
+    return {close(){},refreshContext(){},async send(text,delta,options){
+      calls++;
+      if(options?.outputSchema){
+        closing++;assert.match(text,/引用本场确实已有的产物位置[\s\S]*普通产出不升级为掌握[\s\S]*自然结束/);
+        const t=JSON.parse(text.slice(text.lastIndexOf('\n')+1)).turns[0];
+        return JSON.stringify({state:intent==='实作'?{text:observed,evidence:[{turn:t.id,role:'user',quote:question}]}:null,memories:[],proposal:null,observations:[]});
+      }
+      assert.equal(text,question);if(target)o.reportLearningTarget({target});
+      return intent==='浏览'?'这是允许留白的整体地图，先看到这里。':'沿用你已有的成果，按当前目的观察，今天可以到这里。';
+    }};
+  }});
+  try{
+    await p.submit(question);
+    assert.equal(calls,1,p.snapshot().text);assert.equal(p.snapshot().mode,'EXPLORE');assert.equal(p.snapshot().exam,undefined);
+    assert.equal(p.snapshot().approval,false);assert.deepEqual(p.snapshot().learningTarget,target);
+    assert.deepEqual(await readdir(join(dir,'evidence')),['example.txt']);
+    await p.submit('/close');assert.ok(p.snapshot().home);assert.equal(closing,1);
+    const after=await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8')));
+    assert.deepEqual(after,intent==='实作'?[observed.replace(/\n/g,'\r\n'),before[1]]:before);
+    if(intent==='实作')assert.doesNotMatch(after[0],/PASS|已掌握|待考|欠账/);
+    assert.deepEqual(await readdir(join(dir,'evidence')),['example.txt']);
+  }finally{await p.shutdown();}
+},'ordo-action-'));
+
 const currentAbility = { ability: '能预测新进程是否共享地址空间', criterion: '在新情境中独立说明对象变化并解释共享条件', boundary: '不考汇编、位域数值与无关错误分支' };
 
 const activeGateBody = `---
@@ -64,6 +105,44 @@ async function seedGlobalSkills(workspace) {
   await writeFile(join(workspace, 'global', 'skills', 'critical-audit', 'SKILL.md'), criticalAuditBody);
   await writeFile(join(workspace, 'modules', 'os', 'goal.md'), examGoal);
 }
+
+for(const fromTarget of [true,false])test(`显式闭卷不偷换实作标准：${fromTarget?'目标快照':'历史主题入口'}不适用时结束为未裁决，不发实作PASS或GAP`,()=>withWorkspace(async workspace=>{
+  await seedGlobalSkills(workspace);
+  const target=learningIntents[0][2],dir=join(workspace,'modules/os');
+  const before=await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8')));
+  const context=[],sent=[];let opened=0, invalidPoints=fromTarget;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
+    opened++;context.push(o.context);
+    return {close(){},refreshContext(c){context.push(c);},async send(text,delta,options){
+      sent.push(text);
+      if(options?.outputSchema){
+        assert.ok(options.outputSchema.properties.verdict.enum.includes('UNASSESSED'));
+        assert.match(text,/不能闭卷验证的实作[\s\S]*verdict 必须 UNASSESSED/);
+        if(fromTarget)assert.ok(text.includes(target.criterion));
+        return JSON.stringify({verdict:'UNASSESSED',topic:'串口输出实作',summary:'本场口头回答不能证明内核运行后出现新输出；原实作标准未被验证。',verified_points:invalidPoints?['不应混入通过点']:[],gaps:[]});
+      }
+      if(text==='普通动手'){o.reportLearningTarget({target});return '沿用已有内核产物，由本人添加新输出。';}
+      return '这个目标需要实际运行观察，不能用背诵替代。';
+    }};
+  }});
+  try{
+    await p.submit('普通动手');
+    await p.submit(fromTarget?'/exam 30m':'/exam 30m 运行后出现新输出',fromTarget?{learningTarget:target}:undefined);
+    assert.equal(p.snapshot().mode,'EXAM');assert.match(context.at(-1),/不能改成背诵[\s\S]*给实作发 PASS/);
+    await p.submit('我可以口头讲输出流程，但这不证明已运行。');await p.submit('/exam end');
+    if(invalidPoints){
+      assert.equal(p.snapshot().mode,'EXAM');assert.equal(p.snapshot().approval,false);
+      assert.match(p.snapshot().text,/未裁决不能同时登记通过点或盲区/);
+      assert.deepEqual(await readdir(join(dir,'evidence')),['example.txt']);
+      invalidPoints=false;await p.submit('/exam end');
+    }
+    assert.equal(p.snapshot().mode,'EXPLORE');assert.equal(p.snapshot().approval,false);assert.equal(opened,1);
+    assert.match(p.snapshot().text,/本场未裁决，未写入考核回执或盲区/);
+    assert.deepEqual(await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8'))),before);
+    assert.deepEqual(await readdir(join(dir,'evidence')),['example.txt']);
+    assert.equal(p.snapshot().exam,undefined);
+  }finally{await p.shutdown();}
+},'ordo-exam-scope-'));
 
 test('日常带读真实装配，普通追问不重复报目标；同目标新情境独立作答后才可确认裁决', () => withWorkspace(async workspace => {
   await seedGlobalSkills(workspace);

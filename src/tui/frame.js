@@ -177,7 +177,8 @@ function footerHints(view, overflowing, quickOnScreen) {
     ['/quit 退出', '/quit'], ...(overflowing && !view.archiveReceipt ? ['滚轮翻阅'] : [])];
   if (view.exam) return [['Enter 作答', 'Enter'], ['Ctrl+O 换行', 'Ctrl+O'], ['/exam end 结案落盘', '/exam end'], ['/exam abort 取消', '/exam abort']];
   if (view.examRequest) return [['Enter 确认考核范围', 'Enter'], ['/exam abort 取消', '/exam abort']];
-  const activity = view.module === 'ops' ? ['/incident list 台账', '/incident list'] : ['/exam 考核', '/exam'];
+  const activity = view.module === 'ops' ? ['/incident list 台账', '/incident list'] :
+    view.mounted?.hasGoal && view.mounted?.foreground?.provider !== 'agy' ? ['/open goal 目标地图', '/open goal'] : ['/brief 当前定位', '/brief'];
   if (view.quickStart && quickOnScreen) return [['/brief 简报', '/brief'], ['/evolve 复盘', '/evolve'], activity, ['/use 切换', '/use'], ['/list 大厅', '/list'], ['Alt+V 贴图', 'Alt+V']];
   if (view.quickStart) {
     const skill = view.cockpit?.skills[0];

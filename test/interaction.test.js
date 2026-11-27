@@ -12,6 +12,23 @@ import { driveTerminal, terminalFrame } from '../src/tui/terminal.js';
 import { plain, widthOf } from '../src/tui/layout.js';
 import { linkAt } from '../src/tui/reference-links.js';
 import { withWorkspace } from './workspace-fixture.js';
+import { openingPrompt } from '../src/tui/cockpit-data.js';
+
+test('TUI普通学习默认给目标地图而不是考试，考场内仍保留结案和取消入口',()=>{
+  const view={module:'study',mounted:{hasGoal:true},entries:[],quickStart:false};
+  const screen=terminalFrame(view,[],0,0,220,24).lines.map(plain).join('\n');
+  assert.match(screen,/\/open goal/);assert.doesNotMatch(screen,/\/exam 考核/);
+  const exam=terminalFrame({...view,exam:{startedAt:Date.now(),durationMs:60000,durationLabel:'1m'}},[],0,0,220,24).lines.map(plain).join('\n');
+  assert.match(exam,/\/exam end/);assert.match(exam,/\/exam abort/);
+});
+
+test('TUI已选方法开局不向ops或私域注入学习任务和考试要求',()=>{
+  for(const board of [{id:'ops',skills:['repair.md']},{id:'private',skills:['listen.md'],foreground:{provider:'agy'}},{id:'study',skills:['read.md']}]){
+    const prompt=openingPrompt(board,[],'1');
+    assert.match(prompt,/ordo_load_skill/);assert.ok(prompt.includes(board.skills[0]));
+    assert.doesNotMatch(prompt,/小事|提交|目标地图|考试|闭卷/);
+  }
+});
 
 test('引用通过资源名寻址，Zed 参数保留行列，本地 PDF、网页各保留其定位信息', () => withWorkspace(async (workspace) => {
   const root = join(workspace, 'Linux 资料');

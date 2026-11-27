@@ -34,7 +34,7 @@ export async function verifyDirectoryLayout(page) {
   }
 }
 
-export function verifyWorkbench(page, {preview,inputPreview}={}) {
+export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobileFocusShot,splitRouteShot}={}) {
   return withWorkspace(async workspace=>{
     const dir=join(workspace,'modules/os'), journal=createJournal(dir);
     await writeFile(join(dir,'state.md'),'STATUS: 阅读进程创建\n接下来联系实际调度解释父、子进程。\n');
@@ -102,12 +102,12 @@ export function verifyWorkbench(page, {preview,inputPreview}={}) {
       await action('本场先放一放');await text('.route-reader','本场暂放');
       await click('.route-phase:last-child');await text('.route-reader','生命周期');
       await action('我现在看这里');await text('.route-reader','我在这里');
-      await action('沿主线继续 ↗');await page.waitForFunction(()=>document.querySelector('#route-view').hidden);
+      await action('先看全貌 ↗');await page.waitForFunction(()=>document.querySelector('#route-view').hidden);
       assert.match(await page.evaluate(()=>document.querySelector('#message-input').value),/kernel\/proc.c:73[\s\S]*「生命周期」（goal\.md:\d+）[\s\S]*进程身份/u);
       assert.equal(sends,0,'选路线、标记暂放只准备草稿');
       await click('#send-btn');await text('#content','这轮答复已结束。');
       const newest='.entry-assistant:last-of-type .basis-toggle';await click(newest);
-      await text('.entry-assistant:last-of-type .input-record','用户输入');await text('.entry-assistant:last-of-type .input-record','主线继续');
+      await text('.entry-assistant:last-of-type .input-record','用户输入');await text('.entry-assistant:last-of-type .input-record','全貌');
       await text('.entry-assistant:last-of-type .input-record','先对照状态');
       await text('.entry-assistant:last-of-type .input-context','测试规则');
       if(inputPreview){
@@ -140,5 +140,5 @@ export function verifyWorkbench(page, {preview,inputPreview}={}) {
       const view=await page.evaluate(()=>document.body.innerText.slice(0,1000)).catch(()=>'');
       throw Error(error.message+'，当前页面：'+view,{cause:error});
     } finally {await web.close();await p.shutdown();}
-  },'ordo-glyph-accept-').then(()=>verifyLearningTargetExam(page));
+  },'ordo-glyph-accept-').then(()=>verifyLearningTargetExam(page,{splitFocusShot,mobileFocusShot,splitRouteShot}));
 }

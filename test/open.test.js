@@ -71,7 +71,9 @@ test('/open goal 仅显式首次建骨架；窄栏与同会话热更新使用新
     await presenter.submit('当前情况');
     await presenter.submit('/open goal');
     assert.deepEqual(opened[0], ['--', path]);
-    assert.match(await readFile(path, 'utf8'), /第一性原理[\s\S]*考核蓝图与禁考项[\s\S]*ORDO:GOAL_DIGEST_START[\s\S]*ORDO:GOAL_DIGEST_END/);
+    const skeleton=await readFile(path,'utf8');
+    assert.match(skeleton, /第一性原理[\s\S]*目标地图[\s\S]*真实行动与观察办法[\s\S]*仅显式闭卷：考核蓝图与禁考项[\s\S]*ORDO:GOAL_DIGEST_START[\s\S]*ORDO:GOAL_DIGEST_END/);
+    assert.match(skeleton,/允许留白[\s\S]*不统一要求复述或提交报告[\s\S]*不把实作偷换成背诵验收/);
     const saved = '# 我的纲领\n## 根治标准\n不注入：详细标准\n<!-- ORDO:GOAL_DIGEST_START -->\n新摘要\n<!-- ORDO:GOAL_DIGEST_END -->\n';
     await writeFile(path, saved);
     await presenter.submit('/open goal');

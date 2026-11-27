@@ -51,17 +51,23 @@
   cursor: default;
 }
 
+.app-shell:not(.is-exam) .direct-actions > #exam-btn {
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.app-shell:not(.is-exam) .direct-actions > #exam-btn:hover:not(:disabled),
+.app-shell:not(.is-exam) .direct-actions > #exam-btn:focus-visible {
+  border-color: var(--rule);
+  color: var(--prose);
+  background: var(--surface);
+}
+
 .app-shell.is-exam .direct-actions > #exam-btn {
   border-color: var(--brass);
   background: var(--brass-bg);
   color: var(--brass);
   font-weight: 600;
-}
-
-.direct-actions > #exam-btn[data-has-target="true"] {
-  border-color: var(--rule-strong);
-  box-shadow: inset 2px 0 0 var(--brass);
-  color: var(--ink);
 }
 
 .change-strip {
@@ -555,10 +561,13 @@ button.route-node[aria-pressed="true"] > span {
 
 /* Route Reader Actions (.route-actions) */
 
-.route-locator { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.route-locator { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.route-foot { padding-top: 2px; }
 .route-link { align-self: flex-start; min-height: 32px; padding: 3px 0; border: 0; background: transparent; color: var(--muted); font: 12px/1.5 var(--font-sans); cursor: pointer; }
 .route-link:hover, .route-link:focus-visible { color: var(--ink); text-decoration: underline; }
-.route-guidance > .route-link { margin-inline: 12px; color: var(--brass); }
+.route-exam-link { color: var(--dim); }
+.route-exam-link:hover, .route-exam-link:focus-visible { color: var(--prose); }
+.route-guidance > .route-link { margin-inline: 12px; color: var(--muted); }
 .route-back { display: none; }
 @media (max-width: 649px) { .route-back { display: inline; } }
 
@@ -1012,6 +1021,131 @@ details.method-record > .input-part:last-child {
 .input-part.change-after > pre,
 .ledger-record .input-part.change-after > pre {
   color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   In-Stream Current Learning Step (details.learning-focus)
+   Calm editorial reminder in the normal conversation path; hidden when null/exam.
+   -------------------------------------------------------------------------- */
+
+details.learning-focus {
+  max-width: var(--reading-line);
+  margin: 16px 0 4px;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 5px 5px 0;
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+summary.learning-focus-head {
+  list-style: none;
+  min-height: 36px;
+  padding: 7px 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+
+summary.learning-focus-head::-webkit-details-marker {
+  display: none;
+}
+
+summary.learning-focus-head::before {
+  content: "▸";
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--brass);
+  flex-shrink: 0;
+}
+
+details.learning-focus[open] > summary.learning-focus-head::before {
+  content: "▾";
+}
+
+details.learning-focus[open] > summary.learning-focus-head {
+  border-bottom: 1px solid var(--rule);
+}
+
+.learning-focus-tag {
+  font-family: var(--font-mono);
+  font-size: var(--label-size);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--brass);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.learning-focus-brief {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--prose);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+details.learning-focus[open] .learning-focus-brief {
+  display: none;
+}
+
+.learning-focus-list {
+  margin: 0;
+  min-width: 0;
+}
+
+.learning-focus-row {
+  padding: 9px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.learning-focus-row + .learning-focus-row {
+  border-top: 1px solid var(--rule);
+}
+
+.learning-focus-row.is-boundary {
+  background: var(--inset);
+}
+
+.learning-focus-row > dt {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--label-size);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.learning-focus-row.is-ability > dt {
+  color: var(--brass);
+}
+
+.learning-focus-row > dd {
+  margin: 0;
+  font-size: var(--reading-size);
+  line-height: 1.58;
+  color: var(--prose);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.learning-focus-row.is-ability > dd {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.learning-focus-row.is-boundary > dd {
+  color: var(--muted);
 }
 
 /* --------------------------------------------------------------------------

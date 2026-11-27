@@ -2,7 +2,7 @@ import {drawMethods,changeHeadline} from './change-record.js';
 import {drawRoute} from './learning-route.js';
 import {fetchGoal,fetchLedger} from './api.js';
 import {button,el,locked} from './detail-ui.js';
-import {createExamSheet,hasLearningTarget} from './exam-sheet.js';
+import {createExamSheet} from './exam-sheet.js';
 
 export function createWorkbench({getState,submit,putDraft,render,gate,auth,follow}) {
   const $=id=>document.getElementById(id), main=$('main'), content=$('content');
@@ -79,10 +79,19 @@ export function createWorkbench({getState,submit,putDraft,render,gate,auth,follo
     change.hidden=!latest || !!view;if(latest){const label=latest.status==='待征询'?'有一项方法建议':'最近的方法变化';change.textContent=label+' · '+changeHeadline(latest)+'  ›';}
     if(view==='methods' && nav.hidden && s?.module){nav.hidden=false;route.hidden=!caps?.goalMap;}
     profile.hidden=!s?.module || !caps?.profile || exam;profile.disabled=!!gate();
-    const readyTarget=!exam && hasLearningTarget(s?.learningTarget);
     test.hidden=!s?.module||!caps?.exam;test.disabled=!!gate();test.textContent=exam?'本场自测':'闭卷自测';
-    if(readyTarget)test.dataset.hasTarget='true';else delete test.dataset.hasTarget;
+    test.setAttribute('aria-label',exam?'本场自测：结束评定或放弃':'闭卷自测（可选）');
+    delete test.dataset.hasTarget;
     views.route.hidden=view!=='route';views.methods.hidden=view!=='methods';content.hidden=!!view;return !!view;
   };
-  return {sync,syncGate:()=>examSheet.syncGate(),get reviewing(){return !!view;}};
+  function syncGate(){
+    const s=getState(), blocked=!!gate(), caps=s?.capabilities;
+    if(s?.module && caps){
+      test.disabled=blocked;
+      profile.disabled=blocked;
+      if(!caps.ledger && caps.profile) methods.disabled=blocked;
+    }
+    examSheet.syncGate();
+  }
+  return {sync,syncGate,get reviewing(){return !!view;}};
 }

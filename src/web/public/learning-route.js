@@ -52,8 +52,9 @@ export function drawRoute(root,map,choices,{draft,exam}){
     discussed.has(n.id)?'提问引用过':'',evidence.some(e=>e.nodeId===n.id && e.kind==='PASS')?'有关联通过回执':'',evidence.some(e=>e.nodeId===n.id && e.kind==='GAP')?'有关联缺口':''].filter(Boolean).join(' · ');
   function discuss(overview){
     const skip=all.filter(t=>choices.parked.has(t.id)).map(t=>t.title);
-    draft(overview?`沿「${stage.title}」（${stage.ref}）的主线继续，先讲清关键环节如何协作。${skip.length?'本场先略过：'+skip.join('、')+'。':''}`:
-      `我想深入「${selected.title}」（${selected.ref}）。请结合模块目标，带我弄清这个节点最值得理解的机制。`);
+    const tail=skip.length?'本场先略过：'+skip.join('、')+'。':'';
+    draft(overview?`我想先看「${stage.title}」（${stage.ref}）的全貌：先说清这部分在整体目标里的角色、几个关键部分之间是什么关系，以及眼下哪些细节可以先略过，先不布置动手任务。${tail}`:
+      `我想从「${selected.title}」（${selected.ref}）开始。请结合模块目标，先帮我明确这一步我自己能动手做什么、怎样看结果、哪些先放一放，再顺着带我做。${tail}`);
   }
   function detail(){
     const n=selected;reader.replaceChildren();
@@ -63,14 +64,15 @@ export function drawRoute(root,map,choices,{draft,exam}){
     if(n!==stage)reader.append(el('p','route-parent','所属阶段：'+stage.title));
     const status=tagFor(n);if(status)reader.append(el('p','route-state',status));
     for(const e of evidence.filter(e=>e.nodeId===n.id))reader.append(part((e.kind==='PASS'?'闭卷通过':'已确认的缺口')+' · '+e.topic,'日期：'+e.at+'\n'+e.detail));
-    const criteria=excerpt(reader,'阶段验收',stage.criteria);
-    if(exam && n.examTopic)(criteria||reader).append(button('用这点自测',()=>exam(n.examTopic),'route-link'));
+    excerpt(reader,'阶段验收',stage.criteria);
     excerpt(reader,'可以不深入什么',stage.limits);
     const actions=el('div','route-actions');
-    if(n!==stage)actions.append(button('深入这个节点 ↗',()=>discuss(false),'btn btn-primary'));
-    actions.append(button('沿主线继续 ↗',()=>discuss(true),n===stage?'btn btn-primary':''));
+    if(n!==stage)actions.append(button('从这点动手学 ↗',()=>discuss(false),'btn btn-primary'));
+    actions.append(button('先看全貌 ↗',()=>discuss(true),n===stage?'btn btn-primary':''));
     reader.append(actions);
-    const foot=el('div','route-locator');foot.append(button(choices.parked.has(n.id)?'恢复本场学习':'本场先放一放',()=>{if(choices.parked.has(n.id))choices.parked.delete(n.id);else choices.parked.add(n.id);repaint(true);},'route-link'));
+    const foot=el('div','route-locator route-foot');
+    foot.append(button(choices.parked.has(n.id)?'恢复本场学习':'本场先放一放',()=>{if(choices.parked.has(n.id))choices.parked.delete(n.id);else choices.parked.add(n.id);repaint(true);},'route-link'));
+    if(exam && n.examTopic)foot.append(button('闭卷自测这点',()=>exam(n.examTopic),'route-link route-exam-link'));
     foot.append(button('↑ 回到图中',()=>{const b=branch.querySelector('[aria-pressed=true]')||branch.querySelector('.route-hub');b?.scrollIntoView({block:'center'});b?.focus({preventScroll:true});},'route-link route-back'));reader.append(foot);
   }
   function repaint(restore=false){

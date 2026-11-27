@@ -357,7 +357,12 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       if (!session || stopped || !exam) return;
       const slice = dialogue.transcript.slice(exam.transcriptStart);
       const settlement = await proposeExamSettlement({ module, exam, session, transcript: slice });
-      if (!stopped && exam) exam.settlement = settlement;
+      if (!stopped && exam) {
+        if (settlement.kind === 'exam-unassessed') {
+          clearExam({restoreContext:true});
+          body += '\n\n系统：本场未裁决，未写入考核回执或盲区。' + settlement.summary;
+        } else exam.settlement = settlement;
+      }
       return;
     }
     if (exam) {

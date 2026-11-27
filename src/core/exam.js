@@ -10,7 +10,7 @@ const MAX_EXAM_MS = 4 * 3600_000;
 const verdictSchema = {
   type: 'object',
   properties: {
-    verdict: { type: 'string', enum: ['PASS', 'GAP'] },
+    verdict: { type: 'string', enum: ['PASS', 'GAP', 'UNASSESSED'] },
     topic: { type: 'string' },
     summary: { type: 'string' },
     verified_points: { type: 'array', items: { type: 'string' } },
@@ -74,7 +74,8 @@ export function buildExamContext(activeGateContent, { module, topic, durationLab
   return [
     `[EXAM 闭卷考核模式已激活 · ${module.id} · 时长 ${durationLabel}]`,
     learningTarget ? targetExamContext(learningTarget) : topic ? `考核主题：${topic}` : '考核主题：以当前模块 state.md 的最新进度与断点为考核对象。',
-    '你现在处于严格闭卷考核状态，必须全程遵守下方 active-gate 协议。禁止直接代答、禁止客套迎合、禁止自行写盘；当用户结束考核时，Core 会单独向你请求结构化裁决（PASS 或 GAP）。',
+    '你现在处于严格闭卷考核状态，必须全程遵守下方 active-gate 协议。禁止直接代答、禁止客套迎合、禁止自行写盘；当用户结束考核时，Core 会单独向你请求结构化裁决（PASS 或 GAP；范围不适用则不裁决）。',
+    '本场只检验闭卷实际能覆盖的能力。标准依赖代码运行、实验现象或真实产物时，不能改成背诵、降低 criterion 或给实作发 PASS；先说明限制，请本人另选闭卷范围或取消。普通已完成的产物不能代替本场独立作答，也不因缺少闭卷证据否定其实际工程结果。',
     goal ? '出题和裁决均须先按 goal.md 行号索引局部读取考核蓝图与禁考项、当前阶段标准；禁止凭摘要脑补细则。若纲领没有明确侧重、禁考边界或及格线，开考前用一句话确认缺项。'
       : scope ? `模块没有 goal.md；用户确认的本场侧重与禁考边界：${scope}` : '',
     '[强绑定 Skill：active-gate]\n' + activeGateContent,
@@ -131,6 +132,8 @@ function verdictPrompt(exam, module, state, memory, transcript) {
   return [
     'ORDO EXAM 闭卷考核结案裁决。你只输出结构化 JSON，不运行写入命令。',
     '严格依据 active-gate 协议和下方本场考核完整对话给出客观裁决：',
+    '保持开考范围与标准：不能闭卷验证的实作，不得通过口头复述宣称已验证，不能给实作发 PASS；普通产出与本场闭卷证据隔离。',
+    '本场冻结标准若依赖闭卷内无法取得的实际运行、实验现象或产物，verdict 必须 UNASSESSED，summary 说明不能裁决的具体原因，verified_points 和 gaps 均为空；不偷换为记忆或口述标准，也不因此给实作记 GAP。只有范围适合闭卷时，才按下列标准裁决 PASS/GAP；未答对适用的闭卷问题仍按原规则处理。',
     exam.goalRequired
       ? '- verdict：按最新 goal.md 索引重新读取考核蓝图、禁考项和当前阶段标准，依据本场适用的及格线和现场独立作答给出 PASS/GAP，结论指出对应标准与证据。不因未答禁考细节判 GAP；缺少及格证据不得判 PASS。若纲领在考核中改动或没写及格线，只采用本场开考时适用或已与用户确认的标尺，不事后换题或补设要求。'
       : '- verdict：按本场确认的侧重与禁考边界；仅当用户独立讲通核心因果链、关键前提与主要边界且无致命漏洞时判 PASS。未作答、明显断层或依赖提示仍未闭环时判 GAP。',
@@ -173,6 +176,11 @@ export async function proposeExamSettlement({ module, exam, session, transcript,
   let parsed;
   try { parsed = JSON.parse(raw); } catch { throw new Error('Codex 未返回可解析的考核裁决，请重试 /exam end。'); }
   const verdict = parsed?.verdict;
+  if (verdict === 'UNASSESSED') {
+    if (!Array.isArray(parsed.verified_points) || parsed.verified_points.length || !Array.isArray(parsed.gaps) || parsed.gaps.length)
+      throw Error('未裁决不能同时登记通过点或盲区，请重新核对本场范围。');
+    return {kind:'exam-unassessed',summary:cleanLine(parsed.summary,'未裁决原因')};
+  }
   if (verdict !== 'PASS' && verdict !== 'GAP') throw new Error('考核裁决缺少有效 verdict（PASS / GAP）。');
   const topic = cleanLine(parsed.topic || exam.topic || module.name, '考核主题');
   // A route selects an intended scope; the verdict can legitimately name a narrower task.
