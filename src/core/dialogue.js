@@ -1,9 +1,12 @@
 import { filterHygieneReply } from './hygiene.js';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { turnInterrupted } from '../adapters/codex-session.js';
 import { createJournal } from './session-log.js';
 import { readSkillByName, skillVersion } from './skills.js';
 import { createTurnInputs } from './turn-inputs.js';
 import { learningTarget as validateTarget } from './learning-target.js';
+import { stageTurnUpdate, publishTurnUpdate } from './turn-update.js';
 
 function attachmentPrompt(text, attachments) {
   const files = attachments.filter(({ type }) => type !== 'image');
@@ -20,7 +23,18 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   let journal = createJournal(directory);
   const completedTurns = [];
   let offered, currentUser, readsLeft = 0, lastJournalTurn;
-  let target = null, targetDraft = null;
+  let target = null, targetDraft = null, candidate, currentId, currentConfig, turnChange;
+  async function proposeUpdate(args, active = () => true) {
+    const current = delivery;
+    if (!current || !currentUser || closed || !active()) throw Error('本轮不开放持久改进工具。');
+    if (candidate) throw Error('本轮已有改进候选，回复完成后统一核验。');
+    const prepared = await stageTurnUpdate({workspace,directory,args,id:currentId,privateModule:foreground?.()?.provider==='agy'});
+    if (closed || current !== delivery || !active()) throw Error('本轮已经结束，未接收迟到候选。');
+    if (prepared.snapshot && prepared.snapshot.config !== currentConfig) throw Error('本轮模块配置已改变，未接收旧会话候选。');
+    candidate = prepared;
+    return prepared.snapshot ? '候选已暂存，尚未写入。回复成功且原话落盘后才核验；新建或冲突仍需本人决定。'
+      : '仅在本轮纠偏，不固化为记忆或方法规则。';
+  }
   function reportLearningTarget(args) {
     if (!learning || closed || !delivery || !currentUser) throw Error('本轮不开放学习目标工具。');
     if (!args || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'target')) throw Error('请报告 target 或 null。');
@@ -65,7 +79,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       }
       return session;
     }
-    const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote,
+    const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote, proposeUpdate,
       ...(learning && {reportLearningTarget}),
       ...(retrieveProfile && {readProfile}), onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) {
@@ -87,6 +101,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   return {
     transcript,
     get lastJournalTurn() { return lastJournalTurn; },
+    get turnChange() { return turnChange; },
     get learningTarget() { return target && {...target}; },
     clearLearningTarget() { target = targetDraft = null; },
     readTurnInput:inputs.read,
@@ -103,7 +118,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       const log = journal, at = new Date().toISOString();
       lastJournalTurn = undefined;
       const id = await log.begin({ text, mode, attachments, index });
-      offered = undefined; currentUser = mode !== 'EXAM' && !excerpt && text;
+      offered = candidate = undefined; currentId = id; currentUser = mode !== 'EXAM' && !excerpt && text;
       // Honour a literal opt-out even if the model mistakenly calls the tool.
       readsLeft = currentUser && !/(?:不要|不用|不必|别|不)(?:去|再|主动)?(?:查阅?|检索|读取?|翻看?|调取)(?:我的?|本人|个人)?(?:档案|资料)/u.test(text) ? 2 : 0;
       const skills = delivery = new Map(boundSkills.map((s) => [s.path, s]));
@@ -112,6 +127,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       let stream = '';
       let visible = '', completed = false, result;
       try {
+        currentConfig = await readFile(join(directory, 'module.yaml'), 'utf8');
         const active = await getSession();
         if (!active) return null;
         const images = attachments.filter(({ type }) => type === 'image').map(({ path }) => path);
@@ -145,23 +161,32 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         delivery = undefined;
         const delivered = [...skills.values()], note = completed && offered?.kind === 'method' ? offered.text : undefined;
         const seq = await log.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
-          interrupted: !completed, skills:delivered, modelRun, note });
+          interrupted: !completed, skills:delivered, modelRun, note, updateBasis:completed && candidate?.basis || undefined });
         lastJournalTurn = { id, mode, completed, attachments, skills:delivered, index };
         if (completed && mode !== 'EXAM') {
           target = targetDraft;
-          completedTurns.push({id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note});
+          const turn={id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note,
+            ...(candidate && {updateBasis:candidate.basis})};
+          completedTurns.push(turn);
+          if (candidate && !closed) {
+            try {
+              const update=await publishTurnUpdate({directory,candidate,turn,privateModule:foreground?.()?.provider==='agy',canApply:()=>!closed});
+              if(update) {turnChange=update.receipt; result.notice=update.notice;}
+            } catch(error) { result.notice='答复和原话已保存，本轮改进未写入：'+error.message; }
+          }
           if (offered && offered.kind !== 'method') {
-            try { result.notice=await proposeProfile(offered); }
+            try { result.notice=[result.notice,await proposeProfile(offered)].filter(Boolean).join(' '); }
             catch { result.notice='答复已保留，没有可确认的档案内容；未发送或保存资料。'; }
           }
         }
-        currentUser = offered = undefined;
+        currentUser = currentId = currentConfig = offered = candidate = undefined;
       }
     },
     async close() {
       closed = true;
       inputs.clear();
       target = targetDraft = null;
+      turnChange = undefined;
       transcript.length = 0;
       signaled.clear();
       const previous = session;

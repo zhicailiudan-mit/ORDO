@@ -14,6 +14,16 @@ export class ApiError extends Error {
   }
 }
 
+export function isTransientError(error) {
+  if (!error || error instanceof AuthError || error?.name === 'AbortError') return false;
+  return error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504;
+}
+
+export function isRestartError(error) {
+  return Boolean(error && !(error instanceof AuthError) && error.status === 503 &&
+    /重启|切换|restart|drain/iu.test(String(error.message || '')));
+}
+
 export function uid() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   if (globalThis.crypto?.getRandomValues) {
@@ -70,8 +80,14 @@ export async function fetchLedger(module, revision, signal) {
 export const fetchGoal = (module,revision,signal)=>scopedRead('goal-map',{module,revision},signal);
 export const fetchInput = (module,revision,turn,signal)=>scopedRead('turn-input',{module,revision,turn},signal);
 async function scopedRead(name, params, signal) {
-  const r=await fetch('/api/'+name+'?'+new URLSearchParams(params),{credentials:'same-origin',cache:'no-store',signal});
-  return parseJsonResponse(r,'读取失败');
+  let r;
+  try {
+    r = await fetch('/api/' + name + '?' + new URLSearchParams(params), { credentials: 'same-origin', cache: 'no-store', signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new ApiError('无法连接到 ORDO，请检查网络连接。', 0);
+  }
+  return parseJsonResponse(r, '读取失败');
 }
 
 export async function fetchModels(signal) {

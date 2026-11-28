@@ -4,6 +4,7 @@ import { bridge, invalid } from './bridge.js';
 import { openPhotos, photoLimit } from './photos.js';
 import { iphoneAccess } from './trusted-iphone.js';
 import { desktopPage, desktopRequest, desktopTickets } from './desktop-access.js';
+import { desktopAge, desktopCookie, desktopSessions } from './desktop-sessions.js';
 import { readShell } from './shell.js';
 
 const types = { html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
@@ -27,13 +28,13 @@ async function payload(req) {
   throw invalid(400,'请求格式错误。');
 }
 
-export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust=iphoneAccess()}) {
+export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust=iphoneAccess(),desktopAuthDir}) {
   // A private HTTPS reverse proxy is optional. Its public origin must be pinned, never taken from forwarded headers.
   if (origin && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/iu.test(origin)) throw Error('外部地址应为没有路径的 HTTPS 地址。');
   const asset = await readShell(), photos = await openPhotos(workspace), view = bridge(presenter);
   const sessions = new Set(), recent = new Map(), peers = new Set();
   const code = String(randomInt(10000000,100000000));
-  const desktop = desktopTickets();
+  const desktop = desktopTickets(), desktopAuth = desktopSessions(desktopAuthDir);
   function grant(res,secure) {
     if (sessions.size >= 32) sessions.delete(sessions.values().next().value);
     const token = randomBytes(32).toString('hex');
@@ -98,7 +99,9 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       if (req.headers.origin !== local || !desktopRequest(req,local)) throw invalid(403,'需要从本机启动。');
       const {ticket} = await payload(req);
       if (!desktop.redeem(ticket)) throw invalid(401,'桌面入口已过期，请再次运行 ordo。');
-      return grant(res,false);
+      const token = await desktopAuth.issue(desktopCookie(req));
+      res.setHeader('Set-Cookie','ordo_desktop='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+desktopAge);
+      return json(res,200,{ok:true});
     }
     if (url === '/api/pair' && req.method === 'POST') {
       if (Date.now() >= reset) { attempts = 0; reset = Date.now() + 60000; }
@@ -108,8 +111,10 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       return grant(res,req.headers.origin === origin);
     }
     const paired = /(?:^|;\s*)ordo_phone=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
-    const device = sessions.has(paired) ? undefined : await deviceTrust(req,origin);
-    const token = device || (sessions.has(paired) && paired);
+    const localCookie = desktopRequest(req,local) && desktopCookie(req);
+    const desktopToken = localCookie && await desktopAuth.has(localCookie) ? localCookie : undefined;
+    const device = desktopToken || sessions.has(paired) ? undefined : await deviceTrust(req,origin);
+    const token = desktopToken || device || (sessions.has(paired) && paired);
     if (!token) throw invalid(401,'请先在本机终端查看配对码。');
     if (req.method === 'GET' && ['/api/ledger','/api/goal-map','/api/turn-input'].includes(url)) {
       const params = new URL(req.url,local).searchParams;
@@ -129,6 +134,10 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
         if (await deviceTrust(req,origin) !== device) res.end();
         else if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n');
       };
+      if (desktopToken) res.recheckDevice = () => desktopAuth.has(desktopToken).then(valid => {
+        if (!valid) res.end();
+        else if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n');
+      }).catch(()=>res.end());
       peers.add(res); res.once('close',()=>peers.delete(res)); return;
     }
     if (req.method === 'POST' && url === '/api/image') {

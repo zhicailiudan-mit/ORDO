@@ -12,6 +12,40 @@ import { createDialogue } from '../src/core/dialogue.js';
 import { createTurnInputs } from '../src/core/turn-inputs.js';
 import { withWorkspace } from './workspace-fixture.js';
 
+test('当轮改进走原动态工具，成功原话后才发布；错线程、EXAM、收尾和迟到请求不得写入',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'),quote='以后都先给对象地图。';
+  let call,notify,opened,wire,turn=0;
+  const d=createDialogue({workspace,directory,context:'隔离改进工具',connect:o=>openCodexSession(o,async(_dir,event,_fail,tool)=>{
+    call=tool;notify=event;
+    return {close(){},async request(method,p){
+      if(method==='thread/start'){wire=p;return {thread:{id:'origin-thread',path:null}};}
+      if(method==='turn/start'){turn++;opened.resolve();return {turn:{id:String(turn)}};}
+      return {};
+    }};
+  })});
+  const args={basis:'durable_feedback',memories:[{quote,conflictsWith:null}],proposal:null};
+  const use=patch=>call({threadId:'origin-thread',turnId:String(turn),tool:'ordo_update',arguments:args,...patch});
+  let answer;
+  const start=async options=>{opened=Promise.withResolvers();answer=d.speak(quote,()=>{},[],options);await opened.promise;
+    notify('turn/started',{threadId:'origin-thread',turn:{id:String(turn)}});};
+  const finish=async()=>{
+    notify('item/completed',{threadId:'origin-thread',turnId:String(turn),item:{id:'msg'+turn,type:'agentMessage',text:'先给对象地图。'}});
+    notify('turn/completed',{threadId:'origin-thread',turn:{id:String(turn),status:'completed'}});await answer;
+  };
+  try{
+    await start();assert.ok(wire.dynamicTools.some(t=>t.name==='ordo_update'));
+    for(const patch of [{threadId:'other'},{turnId:'stale'},{namespace:'foreign'},
+      {arguments:{...args,memories:[{quote:'伪造的本人原话',conflictsWith:null}],extra:true}}])await assert.rejects(use(patch));
+    await use();assert.ok(!(await readFile(join(directory,'memory.md'),'utf8')).includes(quote));
+    await finish();assert.ok((await readFile(join(directory,'memory.md'),'utf8')).includes(quote));
+    await assert.rejects(use());
+    await start({mode:'EXAM'});await assert.rejects(use(),/本轮/);await finish();
+    opened=Promise.withResolvers();answer=d.liveSession.send('原会话收尾',undefined,{settling:true});await opened.promise;
+    notify('turn/started',{threadId:'origin-thread',turn:{id:String(turn)}});await assert.rejects(use());await finish();
+    assert.equal((await readFile(join(directory,'memory.md'),'utf8')).split(quote).length,2);
+  }finally{await d.close();}
+}));
+
 test('能力目标走原会话真实动态工具，校验当轮与结构，成功答复后发布；考核/收尾/迟到调用不得改目标',()=>withWorkspace(async workspace=>{
   const target={ability:'能预测对象生命周期',criterion:'在新情境中独立指出创建与释放条件',boundary:'不考无关辅助分支'};
   let tool, notify, turn=0, wire, answer, starts;
@@ -163,7 +197,9 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
     requests.push(body);
     const n = requests.length, answer = n === 1 ? {
       type: 'function_call', id: 'fc_1', name: 'ordo_load_skill', arguments: '{"id":"trace"}', call_id: 'c1',
-    } : { type: 'message', id: 'msg' + n, role: 'assistant', content: [{ type: 'output_text', text: '本机回执' }] };
+    } : n === 2 ? {type:'function_call',id:'fc_2',name:'ordo_update',call_id:'c2',
+      arguments:JSON.stringify({basis:'execution_lapse',memories:[],proposal:null})}
+      : { type: 'message', id: 'msg' + n, role: 'assistant', content: [{ type: 'output_text', text: '本机回执' }] };
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const emit = (type, fields) => res.write('data: ' + JSON.stringify({ type, ...fields }) + '\n\n');
     emit('response.created', { response: { id: 'r' + n } });
@@ -194,9 +230,10 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
         return result;
       } };
     };
-    let run;
+    let run, update;
     const inputs=createTurnInputs(), initial='仅送本机协议夹具的 ORDO 约定';
     const normal = await openCodexSession({ directory: dir, context:initial, loadSkill: async () => '方法正文版本-A', recordNote:()=> '候选',
+      proposeUpdate:args=>{update=args;return '当前普通回合的暂存回执';},
       onModelRun(r) { run = r; } }, connect);
     sessions.push(normal);
     assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high',onInput:inputs.start('verified')}), '本机回执');
@@ -209,6 +246,10 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
     assert.equal(run.requestedModel, requests[0].model); assert.equal(run.requestedEffort, 'high');
     assert.ok(JSON.stringify(requests[1].input).includes('方法正文版本-A'));
     assert.ok(requests[0].tools.some(t=>t.name==='ordo_note'));
+    assert.ok(requests[0].tools.some(t=>t.name==='ordo_update'));
+    assert.deepEqual(update,{basis:'execution_lapse',memories:[],proposal:null});
+    assert.equal(capture.events[2].label,'ordo_update');
+    assert.ok(JSON.stringify(requests[2].input).includes(capture.events[2].text));
     assert.doesNotMatch(JSON.stringify(requests[0].tools),/ordo_read_profile|profile_read/);
     assert.equal(await normal.send('回顾本次对话',undefined,{settling:true,outputSchema:reviewSchema}),'本机回执');
     assert.equal(threadIds.length,2);assert.equal(new Set(threadIds).size,1);

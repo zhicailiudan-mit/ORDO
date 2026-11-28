@@ -14,12 +14,12 @@ export function createJournal(directory) {
       pending.set(id, start);
       return id;
     },
-    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note } = {}) {
+    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note, updateBasis } = {}) {
       const start = pending.get(id);
       if (!start) throw new Error('不能重复结算或结算其他会话的输入。');
       pending.delete(id);
       try {
-        const range = await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun, note });
+        const range = await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun, note, updateBasis });
         return range[0] + range[1];
       } catch (error) { pending.set(id, start); throw error; }
     },
@@ -47,6 +47,7 @@ async function turn(file, event, seq, end) {
     id, session: input.session, mode: input.mode, at: input.at, user: input.text,
     assistant: kind === 'input' ? '' : event.text, attachments: input.attachments ?? [], ...(input.index && {index:input.index}),
     skills: event.skills ?? [], ...(event.note && {note:event.note}), ...(event.modelRun && { modelRun: event.modelRun }), status: kind === 'input' ? 'unfinished' : kind, seq,
+    ...(event.updateBasis && {updateBasis:event.updateBasis}),
   };
 }
 

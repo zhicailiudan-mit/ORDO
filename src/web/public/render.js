@@ -1,6 +1,6 @@
 import { drawBrief, drawLearningFocus } from './turn-details.js';
 import { inputPanel } from './input-panel.js';
-import { drawCloseChanges } from './change-record.js';
+import { drawCloseChanges, drawTurnChange, resolveTurnChange } from './change-record.js';
 import { renderMarkdown } from './markdown.js';
 import { formatModelSummary } from './model-picker.js';
 
@@ -54,9 +54,9 @@ export function renderTopbar(els, { state, authRequired, connStatus, modelDisabl
     els.scopeLabel.appendChild(modeSpan);
   }
 
-  if (connStatus === 'offline' || connStatus === 'reconnecting') {
+  if (!authRequired && (connStatus === 'offline' || connStatus === 'reconnecting')) {
     els.connPill.hidden = false;
-    els.connPill.className = `conn-pill ${connStatus === 'offline' ? 'is-error' : ''}`;
+    els.connPill.className = `conn-pill ${connStatus === 'offline' ? 'is-error' : 'is-reconnecting'}`;
     els.connPill.textContent = connStatus === 'offline' ? '已断开' : '重连中';
   } else {
     els.connPill.hidden = true;
@@ -85,88 +85,6 @@ export function renderTopbar(els, { state, authRequired, connStatus, modelDisabl
   }
 }
 
-export function renderPairing(container, { error, busy, onSubmit }) {
-  container.textContent = '';
-  const box = document.createElement('section');
-  box.className = 'panel-box';
-
-  const title = document.createElement('h1');
-  title.className = 'panel-title';
-  title.textContent = '连接电脑端';
-
-  const desc = document.createElement('p');
-  desc.className = 'panel-desc';
-  desc.textContent = '在电脑的 ORDO 终端输入 /phone，查看 8 位配对码。';
-
-  box.append(title, desc);
-
-  if (error) {
-    const err = document.createElement('p');
-    err.className = 'panel-error';
-    err.textContent = error;
-    box.appendChild(err);
-  }
-
-  const form = document.createElement('form');
-  form.className = 'pair-form';
-  form.noValidate = true;
-
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.inputMode = 'numeric';
-  input.pattern = '[0-9]*';
-  input.maxLength = 12;
-  input.className = 'text-field';
-  input.placeholder = '输入 8 位配对码';
-  input.autocomplete = 'one-time-code';
-  input.autocapitalize = 'off';
-  input.spellcheck = false;
-  input.disabled = busy;
-  input.setAttribute('aria-label', '8 位配对码');
-
-  const btn = document.createElement('button');
-  btn.type = 'submit';
-  btn.className = 'btn btn-primary';
-  btn.disabled = busy;
-  btn.textContent = busy ? '连接中…' : '确认连接';
-
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const code = input.value.replace(/\s+/g, '');
-    if (!code) return;
-    onSubmit(code);
-  });
-
-  form.append(input, btn);
-  box.appendChild(form);
-  container.appendChild(box);
-  if (!busy) input.focus();
-}
-
-export function renderConnectionError(container, { message, busy, onRetry }) {
-  container.textContent = '';
-  const box = document.createElement('section');
-  box.className = 'panel-box';
-
-  const title = document.createElement('h1');
-  title.className = 'panel-title';
-  title.textContent = '无法连接 ORDO';
-
-  const err = document.createElement('p');
-  err.className = 'panel-error';
-  err.textContent = message || '连接失败，未加载任何本地假数据。';
-
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn btn-primary';
-  btn.disabled = busy;
-  btn.textContent = busy ? '连接中…' : '重试连接';
-  btn.addEventListener('click', onRetry);
-
-  box.append(title, err, btn);
-  container.appendChild(box);
-}
-
 function receiptSummaryLine(text) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n').map((line) => line.trim()).filter(Boolean);
   const status = lines.find((line) => /^STATUS\s*:/iu.test(line));
@@ -176,7 +94,7 @@ function receiptSummaryLine(text) {
 
 export function renderLobby(container, { state, busy, onSelectModule }) {
   const receiptText = typeof state.receipt === 'string' ? state.receipt.trim() : '';
-  const changeKey=JSON.stringify([state.receiptChange,state.receiptUpdates]);
+  const changeKey=JSON.stringify([state.receiptChange,state.receiptUpdates,state.receiptPendingMemory ?? null]);
   const previousChanges=container.querySelector(':scope > .close-changes');
   const savedChanges=previousChanges?.dataset.key===changeKey?previousChanges:null;
   const prevDetails = container.querySelector(':scope > details.receipt-card');
@@ -322,6 +240,8 @@ function buildEntryNode(entry, state) {
   }
   if (entry.role === 'assistant') {
     const el=buildAssistantEntry(entry.text, false, state.provider);
+    const change=resolveTurnChange(entry,state);
+    if(change)el.append(drawTurnChange(change));
     if(entry.turnId && !state.exam && !state.examRequest && state.mode!=='EXAM' && (state.capabilities?.input||entry.basis))
       el.append(inputPanel(entry,{module:state.module,closeRevision:state.closeRevision,capabilities:{input:state.capabilities?.input}}));
     return el;
@@ -379,7 +299,7 @@ export class ConversationRenderer {
     drawBrief(this.brief,state);
     drawLearningFocus(this.focusEl,state);
     const entries = Array.isArray(state.entries) ? state.entries : [];
-    const keyOf=e=>JSON.stringify([e.role,e.text,e.turnId,e.basis]);
+    const keyOf=e=>JSON.stringify([e.role,e.text,e.turnId,e.basis,resolveTurnChange(e,state)]);
     let common = 0;
     while (
       common < this.committed.length &&

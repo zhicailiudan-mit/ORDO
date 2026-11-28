@@ -4,7 +4,7 @@ import {fetchGoal,fetchLedger} from './api.js';
 import {button,el,locked} from './detail-ui.js';
 import {createExamSheet} from './exam-sheet.js';
 
-export function createWorkbench({getState,submit,putDraft,render,gate,auth,follow}) {
+export function createWorkbench({getState,submit,putDraft,render,gate,auth,transient,follow}) {
   const $=id=>document.getElementById(id), main=$('main'), content=$('content');
   const views={route:$('route-view'),methods:$('method-view')}, nav=$('view-tabs'),stream=$('show-stream'),route=$('show-route');
   const methods=$('methods-btn'), change=$('latest-change'), test=$('exam-btn'), profile=$('profile-btn');
@@ -50,7 +50,7 @@ export function createWorkbench({getState,submit,putDraft,render,gate,auth,follo
       });
       else drawMethods(root,data.methods,findTurns,()=>{back(false);if(!gate())submit('/evolve');});
     }catch(e){
-      if(ctl!==run||e.name==='AbortError')return;if(e.status===401)return auth(e.message);
+      if(ctl!==run||e.name==='AbortError')return;if(e.status===401)return auth(e.message);transient?.(e);
       root.replaceChildren(el('p','',e.message||'读取失败。'),button('重新读取',()=>open(v,true),'btn btn-ghost'));
     }
   }

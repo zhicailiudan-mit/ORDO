@@ -818,6 +818,133 @@ details.method-record > .input-part:last-child {
   margin-bottom: 11px;
 }
 
+/* Inline per-turn evolution receipt (details.turn-change) */
+
+details.turn-change {
+  max-width: var(--reading-line);
+  margin-top: 2px;
+  border-left: 2px solid var(--sage);
+  border-radius: 0 5px 5px 0;
+}
+
+details.turn-change.is-pending,
+details.turn-change.is-mixed {
+  border-left-color: var(--amber);
+}
+
+details.turn-change.is-inactive {
+  border-left-color: var(--rule-strong);
+}
+
+details.turn-change > summary.turn-change-summary {
+  min-height: 36px;
+  padding: 7px 11px;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.48;
+  color: var(--prose);
+}
+
+details.turn-change[open] > summary.turn-change-summary {
+  color: var(--ink);
+}
+
+.turn-change-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  color: var(--sage);
+  background: var(--sage-bg);
+}
+
+details.turn-change.is-pending .turn-change-badge,
+details.turn-change.is-mixed .turn-change-badge {
+  color: var(--amber);
+  background: var(--brass-bg);
+  border-color: var(--brass);
+}
+
+details.turn-change.is-inactive .turn-change-badge {
+  color: var(--muted);
+  background: var(--inset);
+}
+
+.turn-change-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.turn-change-hint {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+details.turn-change[open] .turn-change-hint {
+  display: none;
+}
+
+.turn-change-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-left: 2px solid var(--amber);
+  background: var(--brass-bg);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--prose);
+}
+
+.turn-change-asset {
+  padding: 10px 13px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.method-body + .turn-change-asset,
+.turn-change-asset + .turn-change-asset {
+  border-top: 1px solid var(--rule);
+}
+
+.turn-change-asset > .ledger-source {
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.turn-change-asset > .ledger-source.is-written {
+  color: var(--sage);
+}
+
+.turn-change-asset > .ledger-source.is-pending {
+  color: var(--amber);
+}
+
+@media (min-width: 720px) {
+  details.turn-change > summary.turn-change-summary {
+    font-size: var(--label-size);
+    padding: 8px 12px;
+  }
+  .turn-change-badge,
+  .turn-change-hint {
+    font-size: calc(var(--label-size) * 0.86);
+  }
+}
+
 /* --------------------------------------------------------------------------
    Turn Input Inspection (.input-record) & Structured Text Parts (.input-part)
    -------------------------------------------------------------------------- */

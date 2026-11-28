@@ -1,6 +1,7 @@
-import { AuthError, fetchState, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
+import { AuthError, fetchState, isRestartError, isTransientError, openEventStream, pairWithCode, postAction, uid, uploadImage } from './api.js';
+import { isLocalDesktopOrigin, renderAuthPanel, renderConnectionState } from './auth-ui.js';
 import { createModelPicker, formatModelSummary } from './model-picker.js';
-import { ConversationRenderer, hasCloseSupport, renderConnectionError, renderLobby, renderPairing, renderTopbar } from './render.js';
+import { ConversationRenderer, hasCloseSupport, renderLobby, renderTopbar } from './render.js';
 
 import { bindRuler } from './turn-details.js';
 import { createWorkbench } from './workbench.js';
@@ -51,9 +52,22 @@ const els = {
 const conversation = new ConversationRenderer();
 const STICK_THRESHOLD = 72;
 
+const RECONNECT_DELAYS = [400, 700, 1000, 1500, 2500, 4000, 6000];
+const OFFLINE_AFTER_FAILURES = 6;
+
 let state = null;
+let hasConnectedOnce = false;
 let authRequired = false;
+let authExpired = false;
+let authRecheckBusy = false;
+let authRecheckFailed = '';
+let desktopFallbackPair = false;
 let connStatus = 'connecting'; // connecting | connected | reconnecting | offline
+let reconnectFailures = 0;
+let reconnectAttempts = 0;
+let reconnectRestarting = false;
+let reconnectReason = '';
+let reconnectActionInterrupted = false;
 let loadError = '';
 let localError = '';
 let localNotice = '';
@@ -67,7 +81,6 @@ let stickToBottom = true;
 let activeModule = null;
 let sse = null;
 let reconnectTimer = null;
-let reconnectDelay = 1000;
 let syncing = false;
 let attached = null; // { file, url, imageId }
 const parkedDrafts = new Map(); // In this tab only. Unsent text and pictures never change module or enter storage.
@@ -78,6 +91,7 @@ let pendingExitCleanup = null; // { module, expectedText, expectedAttachment, ac
 
 const ruler = bindRuler(document.getElementById('turn-ruler'),els.main);
 const workbench = createWorkbench({getState:()=>state, auth:enterAuthRequired,
+  transient:e=>{if(isTransientError(e))beginReconnect(e);},
   gate:()=>!state || authRequired || actionBusy || state.busy || state.approval || connStatus!=='connected',
   putDraft:text=>{
     const input=els.messageInput;
@@ -92,6 +106,7 @@ const workbench = createWorkbench({getState:()=>state, auth:enterAuthRequired,
     ...(Object.hasOwn(opts,'learningTarget') ? {learningTarget:opts.learningTarget} : {}),
   },{snapBottom:true, onError:hooks.onError}),
   render:()=>renderAll(), follow:()=>{stickToBottom=distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();}});
+els.content.addEventListener('ordo-auth-required',e=>enterAuthRequired(e.detail?.message || ''));
 els.content.addEventListener('ordo-details',e=>{
   stickToBottom=!e.detail && distanceFromBottom()<=STICK_THRESHOLD;updateJumpButton();
 });
@@ -224,6 +239,7 @@ function showBanner(text, kind = 'info', actionLabel = '', onAction = null) {
 function modelGate() {
   if (authRequired || !state || !Object.hasOwn(state, 'modelSettings')) return { blocked: true, reason: '' };
   if (connStatus === 'offline') return { blocked: true, reason: '已断开' };
+  if (connStatus === 'reconnecting') return { blocked: true, reason: '重连中' };
   if (state.approval) return { blocked: true, reason: '审批中' };
   if (state.busy) return { blocked: true, reason: '回复中' };
   if (actionBusy) return { blocked: true, reason: '操作中' };
@@ -233,10 +249,22 @@ function modelGate() {
 function closeGate() {
   if (authRequired || !state || !state.module) return { blocked: true, reason: '' };
   if (connStatus === 'offline') return { blocked: true, reason: '已断开' };
+  if (connStatus === 'reconnecting') return { blocked: true, reason: '重连中' };
   if (state.approval && !state.approval.dismissible) return { blocked: true, reason: '审批中' };
   if (state.busy) return { blocked: true, reason: '回复中' };
   if (actionBusy) return { blocked: true, reason: '操作中' };
   return { blocked: false, reason: '' };
+}
+
+function syncLobbyDisabled() {
+  if (authRequired || !state || state.module) return;
+  const disabled = actionBusy || connStatus !== 'connected';
+  for (const card of els.content.querySelectorAll('.module-card')) card.disabled = disabled;
+}
+
+function clearUploadedImageIds() {
+  if (attached) attached.imageId = null;
+  for (const saved of parkedDrafts.values()) if (saved.attached) saved.attached.imageId = null;
 }
 
 function syncTopbar() {
@@ -272,6 +300,9 @@ const modelPicker = createModelPicker({
   onAuthError(message) {
     enterAuthRequired(message);
   },
+  onTransientError(error) {
+    beginReconnect(error);
+  },
 });
 
 function updateBanner() {
@@ -279,16 +310,19 @@ function updateBanner() {
     showBanner('');
     return;
   }
-  if (localError) {
-    showBanner(localError, 'error', '关闭', () => { localError = ''; updateBanner(); });
-    return;
-  }
   if (connStatus === 'offline') {
-    showBanner('连接已断开，重连后将自动同步最新状态（不会重发消息）。', 'error', '重连', () => syncAndReconnect());
+    showBanner('连接已断开，重连后将自动同步最新状态（草稿已保留，不会重发消息）。', 'error', '重连', () => void syncAndReconnect());
     return;
   }
   if (connStatus === 'reconnecting') {
-    showBanner('连接中断，正在重连并同步最新状态…', 'warn');
+    const msg = reconnectReason || (reconnectRestarting
+      ? 'ORDO 正在安全重启，正在重连并同步最新状态（草稿已保留，不会重发消息）…'
+      : '连接暂时中断，正在重连并同步最新状态（草稿已保留，不会重发消息）…');
+    showBanner(msg, 'warn', syncing ? '重连中…' : '立即重试', () => { if (!syncing) void syncAndReconnect(); });
+    return;
+  }
+  if (localError) {
+    showBanner(localError, 'error', '关闭', () => { localError = ''; updateBanner(); });
     return;
   }
   if (localNotice) {
@@ -307,7 +341,7 @@ function updateComposerControls() {
   const hasApproval = Boolean(state?.approval);
   const canCancel = Boolean(state?.canCancel);
   const busy = Boolean(state?.busy);
-  const offline = connStatus === 'offline';
+  const disconnected = connStatus !== 'connected';
 
   els.composerWrap.hidden = !inModule || workbench.reviewing;
   if (!inModule) {
@@ -322,21 +356,21 @@ function updateComposerControls() {
     els.attachmentBar.hidden = true;
     els.revisePanel.hidden = !reviseOpen;
     els.approvalActions.hidden = reviseOpen;
-    els.approveBtn.disabled = actionBusy || busy || offline;
-    els.reviseBtn.disabled = actionBusy || busy || offline;
-    els.rejectBtn.disabled = actionBusy || busy || offline;
-    els.reviseSubmit.disabled = actionBusy || busy || offline || !els.reviseInput.value.trim();
+    els.approveBtn.disabled = actionBusy || busy || disconnected;
+    els.reviseBtn.disabled = actionBusy || busy || disconnected;
+    els.rejectBtn.disabled = actionBusy || busy || disconnected;
+    els.reviseSubmit.disabled = actionBusy || busy || disconnected || !els.reviseInput.value.trim();
   } else {
     reviseOpen = false;
     reviseTargetKey = null;
     els.attachmentBar.hidden = !attached;
     const hasContent = Boolean(els.messageInput.value.trim() || attached);
     const locked=Boolean(state.exam||state.examRequest||state.mode==='EXAM');
-    els.pickImageBtn.hidden=locked;els.pickImageBtn.disabled = locked || actionBusy || busy || offline;
+    els.pickImageBtn.hidden=locked;els.pickImageBtn.disabled = locked || actionBusy || busy || disconnected;
     els.cancelBtn.hidden = !canCancel;
-    els.cancelBtn.disabled = actionBusy || offline;
+    els.cancelBtn.disabled = actionBusy || disconnected;
     els.sendBtn.hidden = canCancel && !hasContent;
-    els.sendBtn.disabled = actionBusy || busy || offline || !hasContent;
+    els.sendBtn.disabled = actionBusy || busy || disconnected || !hasContent;
     if (els.messageInput.value) autoResizeTextarea(els.messageInput);
   }
   updateComposerHeightVar();
@@ -352,7 +386,23 @@ function renderAll({ snapBottom = false } = {}) {
     conversation.reset();
     els.composerWrap.hidden = true;
     els.jumpBottom.hidden = true;
-    renderPairing(els.content, { error: pairError, busy: pairBusy, onSubmit: submitPairCode });
+    renderAuthPanel(els.content, {
+      localDesktop: isLocalDesktopOrigin(),
+      expired: authExpired,
+      fallbackPair: desktopFallbackPair,
+      error: pairError,
+      busy: pairBusy,
+      recheckBusy: authRecheckBusy,
+      recheckFailed: authRecheckFailed,
+      onSubmit: submitPairCode,
+      onRecheck: recheckAuth,
+      onToggleFallback(open) {
+        desktopFallbackPair = open;
+        pairError = '';
+        authRecheckFailed = '';
+        renderAll();
+      },
+    });
     return;
   }
 
@@ -360,8 +410,14 @@ function renderAll({ snapBottom = false } = {}) {
     conversation.reset();
     els.composerWrap.hidden = true;
     els.jumpBottom.hidden = true;
-    if (loadError) {
-      renderConnectionError(els.content, { message: loadError, busy: syncing, onRetry: () => syncAndReconnect() });
+    if (connStatus === 'reconnecting' || connStatus === 'offline' || loadError) {
+      renderConnectionState(els.content, {
+        reconnecting: connStatus === 'reconnecting',
+        restarting: reconnectRestarting,
+        message: loadError,
+        busy: syncing,
+        onRetry: () => void syncAndReconnect(),
+      });
     } else {
       els.content.textContent = '';
       const loading = document.createElement('div');
@@ -376,7 +432,7 @@ function renderAll({ snapBottom = false } = {}) {
     const leftModule = activeModule !== null;
     conversation.reset();
     activeModule = null;
-    renderLobby(els.content, { state, busy: actionBusy || connStatus === 'offline', onSelectModule: enterModule });
+    renderLobby(els.content, { state, busy: actionBusy || connStatus !== 'connected', onSelectModule: enterModule });
     updateComposerControls();
     updateJumpButton();
     if (leftModule) els.main.scrollTop = 0;
@@ -468,10 +524,23 @@ function stopStream() {
 function enterAuthRequired(message = '') {
   stopStream();
   modelPicker.close();
+  const hadSession = hasConnectedOnce || Boolean(state);
   state = null;
   activeModule = null;
   authRequired = true;
-  pairError = message;
+  authExpired = hadSession;
+  authRecheckBusy = false;
+  authRecheckFailed = '';
+  desktopFallbackPair = false;
+  connStatus = 'connecting';
+  reconnectFailures = 0;
+  reconnectAttempts = 0;
+  reconnectRestarting = false;
+  reconnectReason = '';
+  reconnectActionInterrupted = false;
+  loadError = '';
+  const defaultServer401 = !message || /请先在本机终端查看配对码|未配对或会话已失效/u.test(message);
+  pairError = defaultServer401 ? '' : message;
   localError = '';
   localNotice = '';
   pendingSend = null;
@@ -486,80 +555,206 @@ function enterAuthRequired(message = '') {
 }
 
 function scheduleReconnect() {
-  if (authRequired || reconnectTimer || !navigator.onLine) return;
-  const wait = reconnectDelay;
-  reconnectDelay = Math.min(8000, reconnectDelay * 2);
+  if (authRequired || reconnectTimer || navigator.onLine === false) return;
+  const maxIdx = reconnectRestarting ? Math.min(4, RECONNECT_DELAYS.length - 1) : RECONNECT_DELAYS.length - 1;
+  const wait = RECONNECT_DELAYS[Math.min(reconnectAttempts, maxIdx)];
+  reconnectAttempts++;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     void syncAndReconnect();
   }, wait);
 }
 
+function beginReconnect(error = null, { actionInterrupted = false, fromSync = false } = {}) {
+  if (authRequired) return;
+  stopStream();
+  const restarting = isRestartError(error) || error?.status === 503;
+  if (restarting) {
+    reconnectRestarting = true;
+    reconnectFailures = 0;
+  } else if (fromSync) {
+    reconnectFailures++;
+  }
+  if (actionInterrupted) reconnectActionInterrupted = true;
+
+  const online = navigator.onLine !== false;
+  if (!online) {
+    connStatus = 'offline';
+    reconnectRestarting = false;
+  } else if (restarting || reconnectFailures < OFFLINE_AFTER_FAILURES) {
+    connStatus = 'reconnecting';
+  } else {
+    connStatus = 'offline';
+  }
+
+  if (restarting) {
+    reconnectReason = actionInterrupted
+      ? 'ORDO 正在安全重启，本次操作未提交；正在重连并同步最新状态（草稿已保留）。'
+      : 'ORDO 正在安全重启，正在重连并同步最新状态（草稿已保留，不会重发消息）…';
+  } else if (actionInterrupted) {
+    reconnectReason = '连接暂时中断，正在重连…（本次操作未确认，草稿已保留，不会自动重发）';
+  }
+
+  if (!state) {
+    loadError = restarting
+      ? 'ORDO 正在安全重启，正在等待服务就绪并同步当前状态…'
+      : (connStatus === 'reconnecting'
+        ? '连接暂时中断，正在重连并同步最新状态，不会重发消息…'
+        : (error?.message || '连接失败。'));
+    renderAll();
+  } else {
+    syncTopbar();
+    updateBanner();
+    updateComposerControls();
+    syncLobbyDisabled();
+  }
+  scheduleReconnect();
+}
+
 function startStream() {
   stopStream();
   if (authRequired) return;
-  sse = openEventStream({
+  const stream = openEventStream({
     onOpen() {
+      if (sse !== stream) return;
       connStatus = 'connected';
-      reconnectDelay = 1000;
+      reconnectFailures = 0;
+      reconnectAttempts = 0;
+      reconnectRestarting = false;
+      reconnectReason = '';
       syncTopbar();
       updateBanner();
       updateComposerControls();
+      syncLobbyDisabled();
     },
     onState(next) {
+      if (sse !== stream) return;
       connStatus = 'connected';
-      reconnectDelay = 1000;
+      hasConnectedOnce = true;
+      reconnectFailures = 0;
+      reconnectAttempts = 0;
+      reconnectRestarting = false;
+      reconnectReason = '';
       applyServerState(next);
     },
     onError() {
-      stopStream();
-      if (authRequired) return;
-      connStatus = navigator.onLine ? 'reconnecting' : 'offline';
-      syncTopbar();
-      updateBanner();
-      updateComposerControls();
-      scheduleReconnect();
+      if (sse !== stream) return;
+      beginReconnect();
     },
   });
+  sse = stream;
 }
 
 async function refreshStateNow() {
   try {
     const fresh = await fetchState();
     connStatus = 'connected';
+    hasConnectedOnce = true;
+    reconnectFailures = 0;
+    reconnectAttempts = 0;
+    reconnectRestarting = false;
+    reconnectReason = '';
     applyServerState(fresh);
+    if (!sse) startStream();
   } catch (error) {
-    if (error instanceof AuthError) enterAuthRequired('');
+    if (error instanceof AuthError) enterAuthRequired(error.message);
+    else if (isTransientError(error)) beginReconnect(error);
   }
 }
 
-async function syncAndReconnect() {
+async function syncAndReconnect({ quiet = false } = {}) {
   if (syncing || authRequired) return;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   syncing = true;
-  if (state) {
-    connStatus = navigator.onLine ? 'reconnecting' : 'offline';
-    syncTopbar();
-    updateBanner();
-  } else {
-    renderAll();
+  const wasDisconnected = connStatus === 'reconnecting' || connStatus === 'offline';
+  if (!quiet) {
+    if (state) {
+      connStatus = navigator.onLine !== false ? 'reconnecting' : 'offline';
+      syncTopbar();
+      updateBanner();
+      updateComposerControls();
+      syncLobbyDisabled();
+    } else {
+      if (connStatus === 'offline' && navigator.onLine !== false) {
+        connStatus = 'reconnecting';
+        reconnectFailures = 0;
+        reconnectAttempts = 0;
+      }
+      renderAll();
+    }
   }
   try {
     const fresh = await fetchState();
+    const hadInterruptedAction = reconnectActionInterrupted;
     connStatus = 'connected';
-    reconnectDelay = 1000;
+    hasConnectedOnce = true;
+    reconnectFailures = 0;
+    reconnectAttempts = 0;
+    reconnectRestarting = false;
+    reconnectReason = '';
+    reconnectActionInterrupted = false;
+    loadError = '';
+    if (wasDisconnected) {
+      clearUploadedImageIds();
+      if (hadInterruptedAction) {
+        localError = '';
+        localNotice = '已重新连接并同步最新状态；刚才未完成的操作未自动重发，草稿已保留。';
+      }
+    }
     applyServerState(fresh);
     startStream();
   } catch (error) {
     if (error instanceof AuthError) {
-      enterAuthRequired('');
+      enterAuthRequired(error.message);
+    } else if (isTransientError(error)) {
+      beginReconnect(error, { fromSync: true });
     } else {
+      stopStream();
       connStatus = 'offline';
       if (!state) loadError = error.message || '连接失败。';
+      else localError = error.message || '同步状态失败。';
       renderAll();
       scheduleReconnect();
     }
   } finally {
     syncing = false;
+    if (!state && !authRequired) renderAll();
+    else if (!authRequired && connStatus === 'reconnecting') updateBanner();
+  }
+}
+
+async function recheckAuth() {
+  if (!authRequired || authRecheckBusy) return;
+  authRecheckBusy = true;
+  authRecheckFailed = '';
+  renderAll();
+  try {
+    const fresh = await fetchState();
+    authRequired = false;
+    authExpired = false;
+    authRecheckFailed = '';
+    desktopFallbackPair = false;
+    pairError = '';
+    connStatus = 'connected';
+    hasConnectedOnce = true;
+    reconnectFailures = 0;
+    reconnectAttempts = 0;
+    reconnectRestarting = false;
+    reconnectReason = '';
+    applyServerState(fresh);
+    startStream();
+  } catch (error) {
+    if (error instanceof AuthError) {
+      authRecheckFailed = '尚未检测到有效本机登录，请先双击桌面 ORDO 或运行 ordo 后再试。';
+    } else if (isRestartError(error) || error?.status === 503) {
+      authRecheckFailed = 'ORDO 正在安全重启，请稍等片刻再点重新检查。';
+    } else {
+      authRecheckFailed = error.message || '暂时无法连接到本机 ORDO 服务，请稍后再试。';
+    }
+  } finally {
+    authRecheckBusy = false;
+    if (authRequired) renderAll();
   }
 }
 
@@ -571,6 +766,8 @@ async function submitPairCode(code) {
   try {
     await pairWithCode(code);
     authRequired = false;
+    authExpired = false;
+    desktopFallbackPair = false;
     pairError = '';
     await syncAndReconnect();
   } catch (error) {
@@ -642,6 +839,8 @@ async function runAction(payload, { snapBottom = false, trackDecision = false, t
     if (trackExit?.scoped && status >= 400 && status < 500 && pendingClose?.id === id) pendingClose = null;
     if (error instanceof AuthError) {
       enterAuthRequired(error.message);
+    } else if (isTransientError(error)) {
+      beginReconnect(error, { actionInterrupted: onError?.(error) !== true });
     } else {
       if (status === 409) await refreshStateNow();
       if (onError?.(error) !== true) {
@@ -654,6 +853,7 @@ async function runAction(payload, { snapBottom = false, trackDecision = false, t
     actionBusy = false;
     syncTopbar();
     updateComposerControls();
+    syncLobbyDisabled();
   }
 }
 
@@ -724,7 +924,7 @@ function handleTopbarExit() {
 }
 
 async function sendCurrentDraft() {
-  if (actionBusy || state?.busy || state?.approval || connStatus === 'offline' || !state?.module) return;
+  if (actionBusy || state?.busy || state?.approval || connStatus !== 'connected' || !state?.module) return;
   // Capture target module BEFORE image upload so a desktop module switch cannot redirect this draft.
   const targetModule = state.module;
   const targetRevision = state.closeRevision;
@@ -801,6 +1001,9 @@ async function sendCurrentDraft() {
     }
     if (error instanceof AuthError) {
       enterAuthRequired(error.message);
+    } else if (isTransientError(error)) {
+      if (pendingAttachment) pendingAttachment.imageId = null;
+      beginReconnect(error, { actionInterrupted: true });
     } else {
       localError = error.message || '发送失败，草稿已保留。';
       updateBanner();
@@ -833,8 +1036,14 @@ function syncViewport() {
   const height = Math.round(vv.height);
   const top = Math.round(vv.offsetTop);
   const keyboardOpen = window.innerHeight - height > 120;
-  els.app.style.setProperty('--vv-height', `${height}px`);
-  els.app.style.setProperty('--vv-top', `${top}px`);
+  const shrunk = height < window.innerHeight - 2 || top > 0;
+  if (shrunk) {
+    els.app.style.setProperty('--vv-height', `${Math.min(height, window.innerHeight)}px`);
+    els.app.style.setProperty('--vv-top', `${Math.max(0, top)}px`);
+  } else {
+    els.app.style.removeProperty('--vv-height');
+    els.app.style.removeProperty('--vv-top');
+  }
   els.app.classList.toggle('kbd-open', keyboardOpen);
   updateComposerHeightVar();
   if (!workbench.reviewing && stickToBottom && state?.module) {
@@ -934,26 +1143,39 @@ window.addEventListener('resize', syncViewport);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !authRequired) {
-    void syncAndReconnect();
+    void syncAndReconnect({ quiet: connStatus === 'connected' });
   }
 });
 window.addEventListener('pageshow', (e) => {
-  if (e.persisted && !authRequired) void syncAndReconnect();
+  if (e.persisted && !authRequired) void syncAndReconnect({ quiet: connStatus === 'connected' });
 });
 window.addEventListener('online', () => {
-  if (!authRequired) void syncAndReconnect();
+  if (!authRequired) {
+    reconnectFailures = 0;
+    reconnectAttempts = 0;
+    void syncAndReconnect();
+  }
 });
 window.addEventListener('offline', () => {
+  if (authRequired) return;
   stopStream();
   connStatus = 'offline';
-  syncTopbar();
-  updateBanner();
-  updateComposerControls();
+  reconnectRestarting = false;
+  if (!state) {
+    loadError = '网络已断开，恢复后将自动重连。';
+    renderAll();
+  } else {
+    syncTopbar();
+    updateBanner();
+    updateComposerControls();
+    syncLobbyDisabled();
+  }
 });
 window.addEventListener('hashchange', () => {
   const code = extractFragmentCode();
   if (code) {
     authRequired = true;
+    desktopFallbackPair = true;
     void submitPairCode(code);
   }
 });
@@ -969,6 +1191,7 @@ async function boot() {
   const fragmentCode = extractFragmentCode();
   if (fragmentCode) {
     authRequired = true;
+    desktopFallbackPair = true;
     await submitPairCode(fragmentCode);
     return;
   }

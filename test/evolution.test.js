@@ -63,6 +63,7 @@ test('有候选必须独立提供本批原话；整批拒绝不丢断点、记�
     [{ state: { ...state, evidence: {} } }, /state\.evidence：需要引文列表/],
     [{ state: { ...state, evidence: [{ ...proof(first), turn: '不存在' }] } }, /state\.evidence\[0\].*轮次/],
     [{ state: { ...state, evidence: [{ ...proof(first), role: 'assistant' }] } }, /state\.evidence\[0\].*原话/],
+    [{ memories: [{ turn:'other-thread',quote:first.user,conflictsWith:null }] }, /memories\[0\].*轮次/],
   ];
   for (const [change, error] of plans) {
     await assert.rejects(reflectModule({ ...ctx, turns: [first], ask: () => JSON.stringify(shape({

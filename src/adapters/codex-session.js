@@ -1,6 +1,7 @@
 import { codexSandbox } from './codex.js';
 import { openCodexRpc } from './codex-rpc.js';
 import { learningTargetTool } from '../core/learning-target.js';
+import { turnUpdateTool } from '../core/turn-update.js';
 
 const toolLabels = {
   webSearch: '联网检索', commandExecution: '运行命令', fileChange: '处理文件',
@@ -39,7 +40,7 @@ function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
 
-export async function openCodexSession({ directory, context, loadSkill, recordNote, reportLearningTarget, onModelRun }, connect = openCodexRpc) {
+export async function openCodexSession({ directory, context, loadSkill, recordNote, reportLearningTarget, proposeUpdate, onModelRun }, connect = openCodexRpc) {
   let threadId, active, settings, contextState = 'initial';
 
   function tryInterrupt(run) {
@@ -59,6 +60,7 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
     tryInterrupt(run);
 
     if (method === 'turn/completed') {
+      run.finished = true;
       if (event.turn.status === 'completed') run.resolve();
       else if (event.turn.status === 'interrupted') run.reject(interruption());
       else run.reject(new Error(event.turn.error?.message || `Codex 未完成本轮（${event.turn.status}）。`));
@@ -98,25 +100,26 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
   }
 
   async function tool(call) {
-    if (!active || active.cancelled || call?.threadId !== threadId || !call.turnId ||
+    if (!active || active.cancelled || active.finished || call?.threadId !== threadId || !call.turnId ||
         active.turnId !== call.turnId || active.settling || call.namespace != null) throw new Error('本轮不开放方法工具。');
     const run = active;
     let text;
     try {
       if (call.tool === 'ordo_note' && recordNote) text = await recordNote(call.arguments);
+      else if (call.tool === 'ordo_update' && proposeUpdate) text = await proposeUpdate(call.arguments,()=>active===run && !run.cancelled && !run.finished);
       else if (call.tool === 'ordo_learning_target' && reportLearningTarget) text = await reportLearningTarget(call.arguments);
       else if (call.tool === 'ordo_load_skill' && loadSkill && typeof call.arguments?.id === 'string' &&
         Object.keys(call.arguments).length === 1) text = await loadSkill(call.arguments.id);
       else throw new Error('本轮没有此 Skill 调用。');
     } catch (error) {
-      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill','ordo_learning_target'].includes(call.tool))
+      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill','ordo_learning_target','ordo_update'].includes(call.tool))
         run.onInput?.({kind:'tool',label:call.tool,text:error.message});
       throw error;
     }
     if (run === active && !run.cancelled) run.onInput?.({kind:'tool',label:call.tool,text});
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
-  const useSkill=Boolean(loadSkill), targetTools = reportLearningTarget ? [learningTargetTool] : [];
+  const useSkill=Boolean(loadSkill), targetTools = [...(reportLearningTarget ? [learningTargetTool] : []),...(proposeUpdate ? [turnUpdateTool] : [])];
   const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined);
   try {
     const opened = await rpc.request('thread/start', {

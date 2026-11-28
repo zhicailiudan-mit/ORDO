@@ -2,7 +2,7 @@ const clip = (x,n) => typeof x === 'string' ? (x.length>n ? x.slice(0,n)+'…' :
 const statuses = {not_loaded:'未投放该版本',recurred:'问题复发',behavior_changed:'已观察到行为变化',inconclusive:'证据不足'};
 const refs = items => (items ?? []).slice(0,6).map(e=>({turn:e.turn,role:e.role,quote:clip(e.quote,480)}));
 
-// Only project evidence already validated by the original session's review.
+// Only project evidence Core validated from the ordinary turn or origin review.
 export function methodView(change) {
   if (!change?.file?.startsWith('skills/')) return null;
   const status = change.undoneAt ? '已撤回' : change.decision==='accepted'
@@ -17,6 +17,11 @@ export function methodView(change) {
 
 export function latestMethod(book) {
   return book && (methodView(book.pending) ?? methodView(book.history.findLast(e=>e.file?.startsWith('skills/'))));
+}
+
+export function pendingMemoryView(change) {
+  if (change?.file !== 'memory.md') return null;
+  return {before:clip(change.remove,1200),after:clip(change.insert,1200),triggers:refs(change.evidence)};
 }
 
 export function updatedAssets(changes, raw) {

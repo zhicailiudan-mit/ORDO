@@ -68,16 +68,20 @@ export function bridge(presenter) {
       : v.exam?.timedOut ? '考核时间已到，可继续作答或结束考核。' : '' : v.notice;
     const seen=new Set(entries.map(e=>e.turnId).filter(Boolean));
     const cancelKey=v.waiting && v.waiting.phase!=='checking' && !v.waiting.cancelled ? v.waiting.requestId ?? null : null;
+    const visibleEntries=[...(locked?[]:history.filter(e=>!seen.has(e.turnId))),...entries].map(e=>
+      !locked && !privateModule && !v.routingChanged && e.role==='assistant' && e.turnId
+        ? {...e,change:presenter.turnChange?.(e.turnId) ?? null} : e);
     return { module: selected, closeRevision:revision, receipt, mode: v.mode, hygiene: v.count ? 'DIRTY (' + v.count + ')' : 'CLEAN',
       exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !v.routingChanged && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked && !v.routingChanged),ledger:Boolean(mod && !locked && !privateModule && !v.routingChanged),
         input:Boolean(mod && !locked && !v.routingChanged),goalMap:Boolean(mod && v.mounted?.hasGoal && !locked && !privateModule && !v.routingChanged)},
       learningTarget:mod && mod.id!=='ops' && !locked && !privateModule && !v.routingChanged ? v.learningTarget ?? null : null,
       latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null,
+      turnChange:!locked && !privateModule && !v.routingChanged && mod ? v.turnChange ?? null : null,
       receiptChange:receipt ? v.changeReceipt?.method ?? null : null,
       receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
       brief:mod && !locked && !privateModule ? {status:v.cockpit?.statusLine ?? '',checkpoint:v.cockpit?.checkpoint ?? '',goal:v.mounted?.goalDigest?.split('\n').find(Boolean) ?? ''} : null,
       busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status:locked?'':status.replace(/^STATUS:\s*/u,'') })),
-      entries: [...(locked?[]:history.filter(e=>!seen.has(e.turnId))),...entries], draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
+      entries: visibleEntries, draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
       modelSettings:selection(v.modelSettings),provider:v.mounted?.foreground?.provider ?? 'codex',
       waitingQuote:!locked && v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
       notice: [historyError, !receipt && statusNotice, note, !locked && !privateModule && !entries.length && !v.home && !note && !v.notice && v.cockpit?.checkpoint].filter(Boolean)

@@ -86,6 +86,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       lastJournalTurn:dialogue?.lastJournalTurn,
       latestChange:module && !exam && !examRequest && !routingChanged && module.foreground?.provider!=='agy' ? latestMethod(review?.book) : null,
       changeReceipt:module ? null : changeReceipt,
+      turnChange:module && !exam && !examRequest && !routingChanged && module.foreground?.provider!=='agy' ? dialogue?.turnChange ?? review?.turnChange ?? null : null,
       conversation: body, reply, notice, reviewHint, activeInput, briefVersion, quotes,
       stopped,
     };
@@ -317,6 +318,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       if (!result) return;
       body += result.text ? `\n\n${agentName()}: ${result.text}` : `\n\n${agentName()} 没有返回文本。`;
       if (result.notice) notice=result.notice;
+      if (result.notice && !stopped) {await review.reload(); reviewHint=review.brief(); await refreshIfChanged();}
     } catch (error) {
       if (reply) body += `\n\n${agentName()}: ${reply}`;
       throw error;
@@ -583,6 +585,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
   }
   return {
     snapshot,
+    turnChange(id) {return module && !exam && !examRequest && !routingChanged && module.foreground?.provider!=='agy' ? review?.changeFor(id) ?? null : null;},
     turnInput(id) {return !exam && !examRequest && !routingChanged && module ? dialogue?.readTurnInput(id) ?? null : null;},
     listen(listener) {
       onChange = listener;

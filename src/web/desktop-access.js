@@ -22,7 +22,9 @@ export function desktopTickets() {
 
 export function desktopRequest(req,local) {
   return req.headers.host === new URL(local).host && req.socket.remoteAddress === '127.0.0.1' &&
-    !['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto'].some(key=>Object.hasOwn(req.headers,key));
+    (!req.headers.origin || req.headers.origin === local) &&
+    !['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto','tailscale-user-login','tailscale-funnel-request']
+      .some(key=>Object.hasOwn(req.headers,key));
 }
 
 export const desktopPage = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">

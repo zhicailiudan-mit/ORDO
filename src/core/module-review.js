@@ -3,6 +3,9 @@ import { decideEvolution, evolutionStatus, previewEvolution, readEvolution, reco
 import { commitEvolution } from './evolution-store.js';
 import { withModuleLock } from './session-log.js';
 
+const turnReceipt = r => r ? {turnId:r.turnId,method:r.method,assets:r.assets,
+  ...(r.pendingMemory && {pendingMemory:r.pendingMemory})} : null;
+
 // One mount, no timers, independent clients or background inference.
 export async function moduleReview(workspace,directory) {
   let book=await readEvolution(directory), approval, changeReceipt;
@@ -10,7 +13,10 @@ export async function moduleReview(workspace,directory) {
   const pendingHint=()=>book.pending?'有待听取意见的改进 · /evolve 查看':'';
   return {
     get book(){return book;}, get approval(){return approval;}, get changeReceipt(){return changeReceipt;},
+    get turnChange(){return turnReceipt(Object.values(book.turnUpdates ?? {}).at(-1));},
+    changeFor(id){return turnReceipt(book.turnUpdates?.[id]);},
     get preview(){return approval && previewEvolution(approval);}, brief:pendingHint,
+    async reload() { book=await readEvolution(directory); },
     async finish(current, privateModule, canSend) {
       changeReceipt=undefined;
       const turns=current.completedTurns, sessionId=current.sessionId, thread=current.liveSession;
@@ -47,11 +53,11 @@ export async function moduleReview(workspace,directory) {
         const message=await withModuleLock(directory,()=>undoEvolution(directory));
         book=await readEvolution(directory); return message;
       }
-      if (cmd!=='view') return '现在由模块在原会话 /close 时收尾，不会另开后台模型或自动重试。/evolve 查看改进。';
+      if (cmd!=='view') return '普通对话可当场纠偏并保存合法变化，原会话 /close 时补漏；不会另开后台模型或自动重试。/evolve 查看改进。';
       if (book.pending) { approval=book.pending; return ''; }
       const last=Object.values(book.closures ?? {}).at(-1);
       const receipt=last && '最近一场 · '+last.count+' 轮 · '+({done:'原会话已收尾',closing:'已开始，尚未收到完成回执',incomplete:'未完成收尾，原话保留、不自动重试'}[last.status] ?? '状态未确认');
-      return [receipt,evolutionStatus(book)].filter(Boolean).join('\n\n') || '暂无待讨论的改进。普通对话自行纠偏，结束本次时由原会话整理。';
+      return [receipt,evolutionStatus(book)].filter(Boolean).join('\n\n') || '暂无待讨论的改进。普通对话可当场纠偏并保存，结束本次时由原会话补漏。';
     },
     async decide(input,liveSession) {
       const other=/^other\s+([\s\S]+)$/u.exec(input)?.[1];

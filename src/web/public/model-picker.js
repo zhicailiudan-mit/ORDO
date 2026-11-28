@@ -1,4 +1,4 @@
-import { AuthError, fetchModels, postAction, uid } from './api.js';
+import { AuthError, fetchModels, isRestartError, isTransientError, postAction, uid } from './api.js';
 
 const EFFORT_ZH = {
   none: '关闭',
@@ -43,7 +43,7 @@ function defaultEffortFor(entry, current) {
   return efforts[0];
 }
 
-export function createModelPicker({ dialog, body, footNote, cancelBtn, closeBtn, applyBtn, getGate, onApplied, onConflict, onAuthError }) {
+export function createModelPicker({ dialog, body, footNote, cancelBtn, closeBtn, applyBtn, getGate, onApplied, onConflict, onAuthError, onTransientError }) {
   let opened = false;
   let loadSeq = 0;
   let controller = null;
@@ -318,6 +318,9 @@ export function createModelPicker({ dialog, body, footNote, cancelBtn, closeBtn,
         onAuthError(error.message);
         return;
       }
+      if (isRestartError(error) || error?.status === 0 || error?.status === 502 || error?.status === 504) {
+        onTransientError?.(error);
+      }
       loadError = error.message || '暂时无法读取模型目录，请重试。';
       renderFullBody();
     }
@@ -352,6 +355,7 @@ export function createModelPicker({ dialog, body, footNote, cancelBtn, closeBtn,
         onAuthError(error.message);
         return;
       }
+      if (isTransientError(error)) onTransientError?.(error);
       applyError = error.message || '切换模型失败，当前设置未改变。';
       renderAlertBox();
       syncModelSelectionDom();

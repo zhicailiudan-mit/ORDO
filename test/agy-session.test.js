@@ -9,6 +9,8 @@ import { createJournal } from '../src/core/session-log.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { bridge } from '../src/web/bridge.js';
 import { createTurnInputs } from '../src/core/turn-inputs.js';
+import { createDialogue } from '../src/core/dialogue.js';
+import { readEvolution } from '../src/core/evolution-store.js';
 
 const fixed={provider:'agy',model:'gemini-4-hydrogen-high',effort:'high'};
 const nil=JSON.stringify({state:null,memories:[],proposal:null,observations:[]});
@@ -42,6 +44,36 @@ function endpoint(serve,{unlisted=false,image=false}={}) {
     notify(method){requests.push([method]);},close(){closed=true;},
   })};
 }
+test('私域原 ACP 普通回合同样可修订本模块已加载方法，不自动存本人记忆或向公共视图泄露回执',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'),quote='以后谈话先只问一个问题。',file=join(directory,'skills/trace.md');
+  const original=await readFile(file,'utf8'),memory=await readFile(join(directory,'memory.md'),'utf8');
+  let phase='normal';
+  const args={basis:'method_defect',memories:[],proposal:{file:'skills/trace.md',remove:original,insert:'每次先只问一个问题。',
+    reason:'原方法没有收敛提问范围。',expected:'下一轮一次只问一个问题。',evidence:[{role:'user',quote}]}};
+  const fake=endpoint(async({server,send,allow})=>{
+    const use=arguments_=>mcp(server,'tools/call',{name:'ordo_update',arguments:arguments_});
+    assert.ok((await mcp(server,'tools/list',{})).tools.some(t=>t.name==='ordo_update'));
+    if(phase==='normal'){
+      assert.equal(allow('mcp_ordo_ordo_update').outcome,'selected');
+      assert.ok((await use({...args,basis:'durable_feedback',memories:[{quote,conflictsWith:null}]})).isError);
+      await mcp(server,'tools/call',{name:'ordo_load_skill',arguments:{id:'trace'}});
+      assert.match((await use(args)).content[0].text,/暂存/);assert.equal(await readFile(file,'utf8'),original);
+      send('我们先谈一个问题。');
+    }else{
+      assert.equal(allow('mcp_ordo_ordo_update').outcome,'cancelled');assert.ok((await use(args)).isError);send(nil);
+    }
+    return {stopReason:'end_turn'};
+  });
+  const d=createDialogue({workspace,directory,context:'仅当前私域方法',foreground:()=>fixed,
+    connect:options=>openAgySession(options,fake.make)});
+  try{
+    await d.speak(quote,()=>{});assert.equal(fake.requests.filter(([m])=>m==='session/prompt').length,1);
+    assert.equal(await readFile(file,'utf8'),args.proposal.insert);assert.equal(await readFile(join(directory,'memory.md'),'utf8'),memory);
+    assert.equal((await readEvolution(directory)).history.length,1);assert.equal(d.turnChange,null);
+    phase='close';await d.liveSession.send('收尾',undefined,{outputSchema:{type:'object',properties:{state:{type:'null'},memories:{type:'array',items:{type:'string'}},proposal:{type:'null'},observations:{type:'array',items:{type:'string'}}},required:['state','memories','proposal','observations'],additionalProperties:false},settling:true});
+  }finally{await d.close();}
+}));
+
 test('本人私域输入仅回给本轮查看：实际 ACP 文本和档案工具回传，无图片数据、MCP 口令或思考',()=>withWorkspace(async workspace=>{
   const photo=join(workspace,'private-file.png'), word='本地本人话题摘录，仅限这一轮', shelf=createTurnInputs();
   const bytes=Buffer.from('synthetic image private bytes');await writeFile(photo,bytes);

@@ -58,6 +58,7 @@ test('Windows Herdr：分离后保留桌面草稿，排队重启、完整替换�
     const localAuth=await fetch(first.url+'/api/desktop-login',{method:'POST',headers:{origin:first.url,'content-type':'application/json'},
       body:JSON.stringify({ticket:entry.hash.slice(1)})});
     assert.equal(localAuth.status,200);
+    const desktopCookie=localAuth.headers.get('set-cookie').split(';')[0];
     assert.equal((await callHost(dir)).module,'os','opening another viewer must not replace the current module');
     const keys = (...keys) => exec(hc,['keys',address,...keys]);
     viewer = name+'-view';
@@ -90,12 +91,15 @@ test('Windows Herdr：分离后保留桌面草稿，排队重启、完整替换�
     await keys('backspace');
     const next = await until(async()=>{ const s=await callHost(dir);return s.pid!==first.pid && s; });
     assert.equal(next.module,'os'); assert.equal((await startResident(dir)).address,address);
+    assert.equal((await fetch(next.url+'/api/state',{headers:{cookie:desktopCookie}})).status,200);
+    assert.equal((await fetch(next.url+'/api/state')).status,401);
     await keys('ctrl+c');
     assert.equal((await callHost(dir)).pid,next.pid);
     const replaced = await replaceResident(dir);
     assert.equal(replaced.module,'os'); assert.notEqual(replaced.pid,next.pid); assert.notEqual(replaced.address,address);
     address = replaced.address;
     assert.equal((await fetch(replaced.url)).status,200);
+    assert.equal((await fetch(replaced.url+'/api/state',{headers:{cookie:desktopCookie}})).status,200);
     assert.equal(await waitForLobbyRestart(first.pid,dir),undefined,'保留其他或更新的宿主');
     const planned=waitForLobbyRestart(replaced.pid,dir);
     await delay(300);

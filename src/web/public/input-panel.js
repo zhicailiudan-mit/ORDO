@@ -52,6 +52,7 @@ export function inputPanel(entry,state) {
       if(request!==ctl||!wrap.isConnected)return;body.replaceChildren();show(data);
     }catch(e){
       if(request!==ctl||!wrap.isConnected)return;body.replaceChildren();
+      if(e.status===401){wrap.dispatchEvent(new CustomEvent('ordo-auth-required',{bubbles:true,detail:{message:e.message}}));return;}
       if(e.status===404)noOriginal();
       else body.append(el('p','',e.status===409?'这轮输入已不可查看。':e.message||'本轮输入读取失败。'));
     }

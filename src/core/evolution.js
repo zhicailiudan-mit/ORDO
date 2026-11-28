@@ -2,10 +2,11 @@ import { basename } from 'node:path';
 import { withModuleLock } from './session-log.js';
 import { readArchiveFile } from './archive-files.js';
 import { readGoal } from './goal.js';
-import { scanSkills, skillVersion } from './skills.js';
-import { autoChanges, buildPatch, applyObservations, clean, patchSchema, reviewSchema } from './evolution-evidence.js';
+import { skillVersion } from './skills.js';
+import { buildPatch, applyObservations, clean, patchSchema, reviewSchema } from './evolution-evidence.js';
 import { commitEvolution, recoverEvolution } from './evolution-store.js';
-import { methodView, updatedAssets } from './change-view.js';
+import { methodView } from './change-view.js';
+import { evolutionSnapshot, planEvolution } from './evolution-publish.js';
 export { readEvolution, recoverEvolution } from './evolution-store.js';
 
 const rules = [
@@ -20,19 +21,12 @@ const rules = [
   'observations：只对有可比新增任务的已采纳方法回看，turn 指该任务，不是旧例。只用采纳时刻 acceptedAt 之后的任务，核对实际 skills.path/version；行为变化须引用 assistant 的真实新答复。未载入该版 not_loaded；问题复发 recurred；可见行为变化 behavior_changed；无确证 inconclusive。没有可比任务返回 []。行为变化不等于体验变好。',
   'modelRun 仅含本轮明确请求的模型/强度和服务端报告的改派目标；缺失表示未知，不能认作实测配置。模型变化和方法改动可能同时发生，不把变好的体验单独归因于 Skill。',
   '任何记录都不能把考核、卫生债、全局规则和模块目标当成本轮可写资产。',
+  'applied 列出本场普通轮已核验发布的变化，沿用现有结果，仅补漏，不重提同一原话支持的相同改动。turns.updateBasis 为 execution_lapse/fact_correction/one_time 时只保留本次进度，不固化成偏好或新规则。',
 ].join('\n');
 
 async function snapshot(workspace, directory) {
-  const [state, memory, goal, skills] = await Promise.all([
-    readArchiveFile(directory, 'state.md'), readArchiveFile(directory, 'memory.md'),
-    readGoal(directory), scanSkills(workspace, directory),
-  ]);
-  if (!state) throw new Error('模块缺少有效 state.md。');
-  const files = new Map([['memory.md', memory]]);
-  for (const skill of skills) {
-    files.set(skill.contextPath, skill.scope === 'module' ? await readArchiveFile(directory, skill.contextPath) : null);
-  }
-  return { state, memory, goal: goal?.digest, files, identities: new Map(skills.map((s) => [s.contextPath, s.id])) };
+  const [assets, goal] = await Promise.all([evolutionSnapshot(workspace, directory), readGoal(directory)]);
+  return { ...assets, goal: goal?.digest };
 }
 
 function parse(value) {
@@ -78,9 +72,10 @@ export async function reflectModule({ workspace, directory, turns, sessionId, as
   const occupied = b => { const c=b.closures?.[sessionId]; return c && !(attempt && c.status==='closing' && c.attempt===attempt); };
   if (occupied(previous)) throw Error('本会话已有收尾记录，未再次请求模型。');
   if (typeof ask !== 'function') throw Error('原会话已释放，原话已保存；未另开模型收尾。');
-  const { state, memory, files, identities } = await snapshot(workspace, directory);
+  const assets = await snapshot(workspace, directory), { state, memory, identities } = assets;
   const observe = [...new Map(previous.history.filter(h => h.decision === 'accepted' && h.version && !h.undoneAt).map(h => [h.file,h])).values()];
-  const index = {module:basename(directory), turns:freshTurns.map(({id,user,skills,modelRun,note})=>({id,start:user.slice(0,24),skills,modelRun,note})),
+  const index = {module:basename(directory), turns:freshTurns.map(({id,user,skills,modelRun,note,updateBasis})=>({id,start:user.slice(0,24),skills,modelRun,note,updateBasis})),
+    applied:Object.values(previous.turnUpdates ?? {}).filter(r=>r.session===sessionId),
     pending:previous.pending && {file:previous.pending.file,feedback:previous.pending.feedback}, observe:observe.map(({id,file,version,expected})=>({id,file,version,expected})),
     skills:[...identities.keys()].filter(k=>!privateModule || k.startsWith('skills/'))};
   // State/memory are the actual targets, not a copy of the transcript. Contents may
@@ -90,33 +85,17 @@ export async function reflectModule({ workspace, directory, turns, sessionId, as
   return withModuleLock(directory, async () => {
     const book = await recoverEvolution(directory);
     if (occupied(book)) throw Error('本场已处理，不重复写入。');
-    const fresh = new Set(freshTurns.map(t=>t.id));
-    const changes=autoChanges(privateModule ? {...raw,state:null,memories:[]} : raw,state,memory,freshTurns,fresh,book.pending?.file === 'memory.md');
+    const {next,changes,receipt}=await planEvolution({directory,raw,snapshot:assets,turns:freshTurns,book,privateModule,
+      replacePending:Boolean(book.pending && book.pending.id===previous.pending?.id && book.pending.feedback && raw.proposal?.file===book.pending.file)});
     const revisions=applyObservations(observe,raw.observations,freshTurns);
     const byId=new Map(revisions.filter((h,i)=>h!==observe[i]).map(h=>[h.id,h]));
-    const next={...book, history:book.history.map(h=>byId.has(h.id) && !h.undoneAt ? {...h,observation:byId.get(h.id).observation} : h),
-      closures:{...book.closures,[sessionId]:{status:'done',count:fresh.size,through:freshTurns.at(-1).seq}}};
-    const mem=changes.find(c=>c.file==='memory.md');
-    if (mem) files.set('memory.md',mem.after);
-    if (raw.proposal !== null) {
-      if (privateModule && raw.proposal.file==='memory.md') throw Error('私人档案只按本人确认保存，不能通过收尾替换记忆。');
-      const p=buildPatch(raw.proposal,files,freshTurns,fresh,identities);
-      if (p.file.startsWith('skills/') && p.before!==null) {
-        if (!freshTurns.some(t=>t.skills?.some(k=>k.path===p.file && k.version===skillVersion(p.before)))) throw Error('自动改法缺少本场实际加载该版本的记录。');
-        changes.push({file:p.file,before:p.before,after:p.after});
-        next.history.push({...p,decision:'accepted',auto:true,version:skillVersion(p.after),acceptedAt:new Date().toISOString()});
-      } else {
-        if (book.pending && !(book.pending.id===previous.pending?.id && book.pending.feedback && p.file===book.pending.file)) throw Error('已有征询尚未决定，不覆盖。');
-        if ((await readArchiveFile(directory,p.file))!==(p.file==='memory.md'?memory:p.before)) throw Error('提案目标已被编辑。');
-        next.pending=p;
-      }
-    }
+    next.history=next.history.map(h=>byId.has(h.id) && !h.undoneAt ? {...h,observation:byId.get(h.id).observation} : h);
+    next.closures={...book.closures,[sessionId]:{status:'done',count:freshTurns.length,through:freshTurns.at(-1).seq}};
     await commitEvolution(directory,book,next,changes);
-    const receipt=changes.map(c=>c.file);
-    const thisPatch=next.history.length>book.history.length ? next.history.at(-1) : next.pending!==book.pending ? next.pending : null;
+    const changedFiles=changes.map(c=>c.file);
     return {pending:next.pending,changes:privateModule ? null : {
-      method:methodView(thisPatch) ?? methodView([...byId.values()].at(-1)),assets:updatedAssets(changes,raw)},
-      notice:['原会话已收尾 · '+fresh.size+' 轮',receipt.length?'已更新 '+receipt.join('、'):'无需改动已保存的内容',
+      method:receipt.method ?? methodView([...byId.values()].at(-1)),assets:receipt.assets},
+      notice:['原会话已收尾 · '+freshTurns.length+' 轮',changedFiles.length?'已更新 '+changedFiles.join('、'):'无需改动已保存的内容',
       next.pending && '有待听取意见的提案，回到模块用 /evolve 查看。'].filter(Boolean).join('；')};
   });
 }

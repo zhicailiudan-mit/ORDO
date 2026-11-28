@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { turnUpdateTool } from '../core/turn-update.js';
 
 const file = fileURLToPath(import.meta.url);
 const tools = [
+  [turnUpdateTool.name,turnUpdateTool.description,turnUpdateTool.inputSchema.properties,turnUpdateTool.inputSchema.required],
   ['ordo_load_skill','获取本模块本轮实际要使用的一项 Skill 正文。',{id:{type:'string'}},['id']],
   ['ordo_note','method：方法信号。profile：拟记档案，text 必须是本轮用户原话，写入前由本人确认。',
     {kind:{type:'string',enum:['method','profile']},text:{type:'string',maxLength:360},
@@ -12,8 +14,8 @@ const tools = [
   ['ordo_read_profile','查本模块档案中与交谈相关的少量有效记录；按主题，可加关键词或本主题记录 ID。只读，无须用户另行确认。',
     {topic:{type:'string',enum:['身体','心情','学业','生活']},query:{type:'string',maxLength:120},id:{type:'string',pattern:'^p-[a-f0-9]{8,12}$'}},['topic']],
 ];
-export async function agyTools({loadSkill,recordNote,readProfile,observe}) {
-  const handlers={ordo_load_skill:loadSkill,ordo_note:recordNote,ordo_read_profile:readProfile};
+export async function agyTools({loadSkill,recordNote,readProfile,proposeUpdate,observe}) {
+  const handlers={ordo_load_skill:loadSkill,ordo_note:recordNote,ordo_read_profile:readProfile,ordo_update:proposeUpdate};
   const key=randomBytes(32).toString('hex');
   const enabled=tools.filter(([name])=>typeof handlers[name]==='function');
   const names=enabled.map(([name])=>name);
@@ -23,18 +25,18 @@ export async function agyTools({loadSkill,recordNote,readProfile,observe}) {
     try {
       if(req.method!=='POST'||req.url!=='/'||req.headers.authorization!=='Bearer '+key) {res.writeHead(403).end();return;}
       let size=0;const parts=[];
-      for await(const part of req){if((size+=part.length)>4096) throw Error();parts.push(part);}
+      for await(const part of req){if((size+=part.length)>64*1024) throw Error();parts.push(part);}
       const {name,arguments:args}=JSON.parse(Buffer.concat(parts).toString());
       const entry=enabled.find(([id])=>id===name);
       if(!entry||!args||typeof args!=='object') throw Error();
       label=name;report=observe?.();
       delete args.toolSummary; // ACP may supply this one display-only field.
-      if(!entry[3].every(k=>typeof args[k]==='string'&&args[k].trim())||
+      if(name!=='ordo_update' && (!entry[3].every(k=>typeof args[k]==='string'&&args[k].trim())||
         Object.keys(args).some(k=>{
           if(!Object.hasOwn(entry[2],k)||typeof args[k]!=='string')return true;
           const field=entry[2][k];
           return args[k].length>(field.maxLength??360)||field.enum&&!field.enum.includes(args[k])||field.pattern&&!new RegExp(field.pattern,'u').test(args[k]);
-        })) throw Error();
+        }))) throw Error();
       const text=String(await handlers[name](name==='ordo_load_skill'?args.id:args)??'已记录候选。');
       res.end(JSON.stringify({content:[{type:'text',text}]}));
       report?.({kind:'tool',label,text});

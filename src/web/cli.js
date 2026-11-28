@@ -36,7 +36,7 @@ export async function runWeb(args, resident, {browser=false}={}) {
   const presenter = await createPresenter(workspace,{initialModule:args[0],initialPreference:resident?.preference});
   let web, rl, closeControl, check;
   try {
-    web = await openWeb(presenter,{workspace,port,origin});
+    web = await openWeb(presenter,{workspace,port,origin,desktopAuthDir:resident?.dir});
     const clipboard = () => readWindowsClipboard(workspace), copyText = process.platform === 'win32' ? writeWindowsClipboard : undefined;
     if (resident) {
       if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('常驻宿主需要持久终端。');

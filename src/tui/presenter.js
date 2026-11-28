@@ -166,8 +166,9 @@ export async function createPresenter(workspace, { connect = openModuleSession,
       if (tail.startsWith(agentStart(view))) {
         const body = tail.slice(agentStart(view).length);
         const extra = turn.reply && body.startsWith(turn.reply) ? body.slice(turn.reply.length) : '';
-        const suffix = turn.failed || /^\n\n系统：卫生提醒未记账/u.test(extra) ? extra : '';
-        entries.push({ type: 'agent', text: suffix ? turn.reply : body, elapsed: turn.elapsed, modelSettings: turn.modelSettings, receipt, turnId:receipt?.id, examAt });
+        const systemNotice = !view.exam && view.notice && body.endsWith('\n\n'+view.notice) ? '\n\n'+view.notice : '';
+        const suffix = turn.failed || /^\n\n系统：卫生提醒未记账/u.test(extra) ? extra : systemNotice;
+        entries.push({ type: 'agent', text: suffix ? body.slice(0,-suffix.length) : body, elapsed: turn.elapsed, modelSettings: turn.modelSettings, receipt, turnId:receipt?.id, examAt });
         if (suffix.trim()) entries.push({ type: 'notice', text: suffix.trim(), examAt });
       } else if (tail.trim()) entries.push({ type: 'notice', text: tail.trim(), examAt });
       entries.push(...flags);
@@ -258,6 +259,7 @@ export async function createPresenter(workspace, { connect = openModuleSession,
     },
     submit,
     turnInput: id => core.turnInput(id),
+    turnChange: id => core.turnChange(id),
     async openReference(value) {
       const view = read();
       if (view.exam || view.approval) throw new Error('当前视图不打开引用。');
