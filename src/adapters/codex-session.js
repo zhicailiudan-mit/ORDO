@@ -42,7 +42,6 @@ function interruption(message = '已中止本轮，当前模块保留。') {
 
 export async function openCodexSession({ directory, context, loadSkill, recordNote, readMemory, reportLearningTarget, proposeUpdate, onModelRun }, connect = openCodexRpc) {
   let threadId, active, settings, contextState = 'initial';
-
   function tryInterrupt(run) {
     if (!run.cancelled || !run.turnId || run.interruptSent) return;
     run.interruptSent = true;
@@ -50,7 +49,6 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
       // The turn may have completed concurrently; otherwise the cancellation deadline applies.
     });
   }
-
   function onEvent(method, event) {
     const run = active;
     if (!run || event?.threadId !== threadId) return;
@@ -91,14 +89,12 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
       run.report({ activity: [...run.tools.values()].at(-1) });
     }
   }
-
   function append(run, id, text) {
     const newItem = !run.items.has(id);
     if (newItem && run.items.size) run.onDelta('\n\n');
     run.items.add(id);
     run.onDelta(text);
   }
-
   async function tool(call) {
     if (!active || active.cancelled || active.finished || call?.threadId !== threadId || !call.turnId ||
         active.turnId !== call.turnId || active.settling || call.namespace != null) throw new Error('本轮不开放方法工具。');
@@ -123,9 +119,13 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
   const useSkill=Boolean(loadSkill), targetTools = [...(readMemory ? [readMemoryTool] : []),...(reportLearningTarget ? [learningTargetTool] : []),...(proposeUpdate ? [turnUpdateTool] : [])];
   const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined);
   try {
+    const catalog = await rpc.request('skills/list', { cwds: [directory] }).catch(() => null);
+    const disabledPaths = [...new Set((catalog?.data ?? []).flatMap(entry => entry.skills ?? [])
+      .map(skill => skill.path).filter(path => typeof path === 'string' && path.trim()))];
     const opened = await rpc.request('thread/start', {
       cwd: directory, sandbox: codexSandbox, approvalPolicy: 'never', ephemeral: true,
       developerInstructions: context,
+      ...(disabledPaths.length && { config: { skills: { config: disabledPaths.map(path => ({ path, enabled: false })) } } }),
       ...(useSkill && { dynamicTools: [{ type: 'function', name: 'ordo_load_skill', deferLoading: false,
         description: '按当前模块清单的 id 取得本轮使用的 Skill 正文和版本。', inputSchema: {
           type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false,

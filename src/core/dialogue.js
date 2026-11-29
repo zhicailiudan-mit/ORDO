@@ -64,7 +64,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     if (!loaded || (foreground?.()?.provider === 'agy' && loaded.skill.scope !== 'module') || current !== delivery || closed) throw new Error('本轮可用清单中没有此 Skill。');
     const revision = { id: loaded.skill.id, path: loaded.skill.contextPath, version: skillVersion(loaded.content) };
     current.set(revision.path, revision);
-    return `[${revision.path} · ${revision.version}]\n${loaded.content}`;
+    return `[${revision.path} · ${revision.version}]\n[作用域：仅服务本轮相关具体任务；后续回合若切换为简短问答、高维概念思辨或其它任务，自动忽略本规程的步骤与排版要求]\n${loaded.content}`;
   }
   let session, sentContext;
   let closed = false;

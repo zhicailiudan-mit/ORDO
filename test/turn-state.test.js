@@ -61,6 +61,9 @@ test('仅 managed 工程模块注入清醒态协议，原 ordo_update 契约仍�
   assert.doesNotMatch(await assembleContext(workspace,module),/\[\[STATE:/);
   const context=await assembleContext(workspace,module,{managed:true});
   assert.match(context,/\[\[STATE:/);assert.match(context,/ordo_update/);assert.match(context,/临时换展示粒度/);
+  assert.match(context,/默认空手直答/);assert.match(context,/不自行读路径代替加载/);
+  assert.match(context,/上轮前提/);assert.match(context,/本轮成功落盘后核验发布/);
+  assert.doesNotMatch(context,/ordo_note/);
   assert.doesNotMatch(await assembleContext(workspace,{...module,foreground:{provider:'agy'}},{managed:true}),/\[\[STATE:|\[\[EPISODE:/);
 }));
 

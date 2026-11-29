@@ -12,6 +12,34 @@ import { createDialogue } from '../src/core/dialogue.js';
 import { createTurnInputs } from '../src/core/turn-inputs.js';
 import { withWorkspace } from './workspace-fixture.js';
 
+test('宿主 Skill 只在线程内去重禁用；清单为空或接口未实现仍可启动，不写全局配置',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'), paths=['C:/host/skills/wild/SKILL.md','C:/host/plugins/pdf/SKILL.md'];
+  for(const catalog of [
+    {data:[{cwd:directory,skills:[{path:paths[0]},{path:paths[0]},{path:''},{path:null},{},{path:'  '},{path:42}]},
+      {cwd:'C:/host',skills:[{path:paths[1]}]}]},
+    {data:[]}, {data:[{cwd:directory,skills:[]}]}, {}, new Error('Method not found'),
+  ]) {
+    const calls=[];let closed=0;
+    const session=await openCodexSession({directory,context:'隔离会话'},async()=>({
+      async request(method,params) {
+        calls.push({method,params});
+        if(method==='skills/list') {if(catalog instanceof Error) throw catalog;return catalog;}
+        assert.equal(method,'thread/start');
+        return {thread:{id:'isolated',path:null}};
+      },close(){closed++;},
+    }));
+    try {
+      assert.deepEqual(calls.map(c=>c.method),['skills/list','thread/start']);
+      assert.deepEqual(calls[0].params,{cwds:[directory]});
+      const params=calls[1].params;
+      assert.equal(params.developerInstructions,'隔离会话');assert.equal(params.ephemeral,true);
+      if(catalog.data?.[0]?.skills.length) assert.deepEqual(params.config,{skills:{config:paths.map(path=>({path,enabled:false}))}});
+      else assert.ok(!Object.hasOwn(params,'config'));
+    } finally {await session.close();}
+    assert.equal(closed,1);
+  }
+}));
+
 test('当轮改进走原动态工具，成功原话后才发布；错线程、EXAM、收尾和迟到请求不得写入',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'),quote='以后都先给对象地图。';
   let call,notify,opened,wire,turn=0;
@@ -80,16 +108,17 @@ test('能力目标走原会话真实动态工具，校验当轮与结构，成�
 
 test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、随问文件与工具返回分开；不存入 WAL',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'), initial='本次初始会话原文', update='文件已热更新的原文';
-  const wire=[];
+  const wire=[];let turn=0;
   const connect=o=>openCodexSession(o,async(dir,notify,fail,tool)=>({
     close(){},async request(method,p){
       wire.push([method,p]);
       if(method==='thread/start')return {thread:{id:'t',path:null}};
       if(method==='turn/start'){
+        const first=++turn===1;
         const evt={threadId:'t',turn:{id:'a'}};
         queueMicrotask(async()=>{
           notify('turn/started',evt);
-          assert.equal((await tool({threadId:'t',turnId:'a',tool:'ordo_load_skill',arguments:{id:'verified'}})).success,true);
+          if(first) assert.equal((await tool({threadId:'t',turnId:'a',tool:'ordo_load_skill',arguments:{id:'verified'}})).success,true);
           notify('item/completed',{threadId:'t',turnId:'a',item:{id:'msg',type:'agentMessage',text:'模型回复，不是输入'}});
           notify('turn/completed',{threadId:'t',turn:{id:'a',status:'completed'}});
         });
@@ -110,7 +139,8 @@ test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、�
     assert.deepEqual(r.events.map(e=>e.kind),['message','image','tool']);
     assert.equal(r.events[0].text,wire.find(([m])=>m==='turn/start')[1].input[0].text);
     assert.match(r.events[0].text,/人工提供的资料\.pdf/);
-    assert.match(r.events[2].text,/verified.*\n由工具送入的具体正文。/);
+    assert.match(r.events[2].text,/^\[skills\/verified\.md · [a-f0-9]{20}\]\n\[作用域：仅服务本轮相关具体任务；后续回合若切换为简短问答、高维概念思辨或其它任务，自动忽略本规程的步骤与排版要求\]\n由工具送入的具体正文。$/u);
+    assert.equal(dialogue.lastJournalTurn.skills.length,1);
     assert.doesNotMatch(JSON.stringify(r),/DO_NOT_ECHO_IMAGE_PATH|模型回复，不是输入/);
     dialogue.updateContext(update);
     const next=dialogue.readTurnInput(await speak('问题二'));
@@ -118,6 +148,8 @@ test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、�
     assert.equal(next.context.text,wire.find(([m])=>m==='thread/inject_items')[1].items[0].content[0].text);
     const third=dialogue.readTurnInput(await speak('问题三'));
     assert.equal(third.context.state,'inherited');assert.equal(third.context.text,next.context.text);
+    assert.deepEqual(dialogue.lastJournalTurn.skills,[]);
+    assert.equal(wire.filter(([m])=>m==='thread/start').length,1);
     assert.equal(dialogue.readTurnInput(first).context.text,initial);
     assert.equal(dialogue.readTurnInput(await speak('考核',[],{mode:'EXAM'})),null);
     assert.doesNotMatch(await readFile(join(directory,'sessions/active.jsonl'),'utf8'),/本次初始会话原文|文件已热更新的原文|由工具送入的具体正文/);
@@ -219,6 +251,10 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
     const config = 'model="fixture-model"\nmodel_provider="fixture"\n[model_providers.fixture]\n' +
       `name="fixture"\nbase_url=${JSON.stringify(url)}\nwire_api="responses"\nstream_max_retries=0\nrequest_max_retries=0\n`;
     await writeFile(join(home, 'config.toml'), config);
+    const external=join(home,'skills/fixture-host-skill/SKILL.md'), marker='HOST_SKILL_SHOULD_NOT_BE_INJECTED';
+    await mkdir(join(home,'skills/fixture-host-skill'),{recursive:true});
+    await writeFile(external,'---\nname: fixture-host-skill\ndescription: '+marker+'\n---\n仅隔离宿主技能。\n');
+    const samePath=path=>path.replaceAll('\\','/')===external.replaceAll('\\','/');
     // Refuse to send even a fixture question unless this real thread resolved our local provider.
     const threadIds=[];
     const connect = async (...args) => {
@@ -226,7 +262,11 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
       return { ...rpc, request: async (method, params) => {
         if(method==='turn/start') threadIds.push(params.threadId);
         const result = await rpc.request(method, params);
-        if (method === 'thread/start') assert.equal(result.modelProvider, 'fixture');
+        if(method==='skills/list') assert.ok(result.data.some(d=>d.skills.some(s=>samePath(s.path))));
+        if (method === 'thread/start') {
+          assert.equal(result.modelProvider, 'fixture');
+          assert.ok(params.config.skills.config.some(s=>samePath(s.path) && s.enabled===false));
+        }
         return result;
       } };
     };
@@ -239,6 +279,8 @@ test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构�
     assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high',onInput:inputs.start('verified')}), '本机回执');
     const capture=inputs.read('verified');
     assert.equal(capture.context.text,initial);
+    assert.ok(!JSON.stringify(requests[0]).includes(marker));
+    assert.equal(await readFile(join(home,'config.toml'),'utf8'),config);
     assert.ok(JSON.stringify(requests[0]).includes(capture.context.text));
     assert.ok(JSON.stringify(requests[0].input).includes(capture.events[0].text));
     assert.equal(capture.events[1].label,'ordo_load_skill');

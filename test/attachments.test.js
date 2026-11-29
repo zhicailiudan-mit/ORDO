@@ -74,6 +74,7 @@ test('图片进入同一个 App Server 线程的原生输入；下一轮不会�
   const session = await openCodexSession({ directory: '.', context: '' }, async (_, notify) => {
     emit = notify;
     return { async request(method, params) {
+      if (method === 'skills/list') throw Error('Method not found');
       if (method === 'thread/start') return { thread: { id: 'same', path: null } };
       turns.push(params);
       return { turn: { id: String(turns.length) } };

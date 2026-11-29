@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { withCodexCommand } from './codex.js';
 
 function launchPipe(directory) {
-  const disabled = ['hooks', 'apps'];
+  const disabled = ['hooks', 'apps', 'plugins', 'memories'];
   return withCodexCommand(['app-server', ...disabled.flatMap((feature) => ['--disable', feature]), '--stdio'],
     (executable, args) => new Promise((resolve, reject) => {
       const child = spawn(executable, args, { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true });
