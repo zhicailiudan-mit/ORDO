@@ -1,3 +1,4 @@
+import { stewardReply, targetReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,18 +28,20 @@ for (const [intent, question, target] of learningIntents) test(`${intent}走普�
   const observed='STATUS: 本人报告串口输出已出现，待定位下一步\n下一步：沿当前产物选择一个可观察的小步。\n';
   let calls=0, closing=0;
   const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
-    assert.match(o.context,/先用已有地图定位[\s\S]*地图允许留白/);
-    assert.match(o.context,/怎样从产物或现象看出结果[\s\S]*论文可写自己的理解，备考可做题/);
-    assert.match(o.context,/已经有的代码[\s\S]*直接引用[\s\S]*不要求额外提交/);
-    assert.match(o.context,/闭卷仅在本人显式要求时[\s\S]*实作.*偷换成背诵/);
-    return {close(){},refreshContext(){},async send(text,delta,options){
+    assert.match(o.context,/先用已有地图定位/);
+    assert.doesNotMatch(o.context,/ordo_learning_target|ordo_update|hygiene.md/);assert.match(o.stewardContext,/产物或现象观察办法/);
+    assert.match(o.context,/已有产物直接核对/);
+    assert.match(o.context,/闭卷仅在本人显式使用 \/exam/);
+    return {close(){},refreshContext(){},steward(text,options){
+      return options.outputSchema.properties.posture ? targetReply(target) : this.send(text,undefined,options);
+    },async send(text,delta,options){
       calls++;
       if(options?.outputSchema){
         closing++;assert.match(text,/引用本场确实已有的产物位置[\s\S]*普通产出不升级为掌握[\s\S]*自然结束/);
         const t=JSON.parse(text.slice(text.lastIndexOf('\n')+1)).turns[0];
         return JSON.stringify({state:intent==='实作'?{text:observed,evidence:[{turn:t.id,role:'user',quote:question}]}:null,memories:[],proposal:null,observations:[]});
       }
-      assert.equal(text,question);if(target)o.reportLearningTarget({target});
+      assert.equal(text,question);
       return intent==='浏览'?'这是允许留白的整体地图，先看到这里。':'沿用你已有的成果，按当前目的观察，今天可以到这里。';
     }};
   }});
@@ -91,8 +94,8 @@ test('新学习模块通过清单与同一协议带读，不需要 Core 增加�
   await writeFile(join(dir,'skills/design-reading.md'),'# 设计研读\n比较取舍。');
   let loaded=false;
   const p=await createPresenter(workspace,{initialModule:'papers',refreshEvery:0,connect:async o=>{
-    assert.match(o.context,/本模块清单有匹配的方法/);assert.match(o.context,/skills\/design-reading.md/);
-    return {close(){},async send(){await o.loadSkill('design-reading');loaded=true;o.reportLearningTarget({target:currentAbility});return '按本次材料讨论取舍。';}};
+    assert.match(o.context,/相关专门方法按需加载/);assert.match(o.context,/skills\/design-reading.md/);
+    return {close(){},steward:()=>targetReply(currentAbility),async send(){await o.loadSkill('design-reading');loaded=true;return '按本次材料讨论取舍。';}};
   }});
   try{await p.submit('比较设计');assert.ok(loaded);assert.deepEqual(p.snapshot().learningTarget,currentAbility);}
   finally{await p.shutdown();}
@@ -113,7 +116,7 @@ for(const fromTarget of [true,false])test(`显式闭卷不偷换实作标准：$
   const context=[],sent=[];let opened=0, invalidPoints=fromTarget;
   const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
     opened++;context.push(o.context);
-    return {close(){},refreshContext(c){context.push(c);},async send(text,delta,options){
+    return {close(){},refreshContext(c){context.push(c);},steward:()=>targetReply(target),async send(text,delta,options){
       sent.push(text);
       if(options?.outputSchema){
         assert.ok(options.outputSchema.properties.verdict.enum.includes('UNASSESSED'));
@@ -121,7 +124,7 @@ for(const fromTarget of [true,false])test(`显式闭卷不偷换实作标准：$
         if(fromTarget)assert.ok(text.includes(target.criterion));
         return JSON.stringify({verdict:'UNASSESSED',topic:'串口输出实作',summary:'本场口头回答不能证明内核运行后出现新输出；原实作标准未被验证。',verified_points:invalidPoints?['不应混入通过点']:[],gaps:[]});
       }
-      if(text==='普通动手'){o.reportLearningTarget({target});return '沿用已有内核产物，由本人添加新输出。';}
+      if(text==='普通动手'){return '沿用已有内核产物，由本人添加新输出。';}
       return '这个目标需要实际运行观察，不能用背诵替代。';
     }};
   }});
@@ -149,13 +152,12 @@ test('日常带读真实装配，普通追问不重复报目标；同目标新�
   const dir = join(workspace, 'modules/os'), originals = await Promise.all(['state.md','memory.md'].map(f=>readFile(join(dir,f),'utf8')));
   const requests = [], contexts = []; let report, count = 0, verdictInput;
   const p = await createPresenter(workspace, {initialModule:'os', refreshEvery:0, connect:async o=>{
-    report = o.reportLearningTarget; contexts.push(o.context);
-    return {close(){},refreshContext(c){contexts.push(c);},async send(text,delta,opts){
+    report = o.reportLearningTarget; assert.equal(report,undefined); contexts.push(o.context);
+    return {close(){},refreshContext(c){contexts.push(c);},steward:()=>count===1?targetReply(currentAbility):stewardReply(),async send(text,delta,opts){
       requests.push(text);
       if(opts?.outputSchema){verdictInput=text; return JSON.stringify({verdict:'PASS',topic:'共享条件',summary:'本场独立解释了对象变化与边界。',verified_points:['现场预测并说明共享条件'],gaps:[]});}
-      if(++count===1){await o.loadSkill('trace');report({target:currentAbility}); return '本次看共享条件，独立说明对象变化即可停。原答案不能搬入题面。';}
+      if(++count===1){await o.loadSkill('trace'); return '本次看共享条件，独立说明对象变化即可停。原答案不能搬入题面。';}
       if(count===2)return '你已作出的判断沿用，不重复测验。';
-      if(text.startsWith('进入 EXAM'))await assert.rejects(async()=>report({target:currentAbility}),/不开放/);
       return '给定新的分支条件，请独立预测。';
     }};
   }});
@@ -163,7 +165,7 @@ test('日常带读真实装配，普通追问不重复报目标；同目标新�
     assert.equal(p.snapshot().learningTarget,null);
     assert.match(contexts.join(''),/^$/); // Mounting alone is not a model request.
     await p.submit('读这一条进程创建路径');
-    assert.match(contexts[0],/本模块清单有匹配的方法[\s\S]*本人的具体能力[\s\S]*不每轮测验/);
+    assert.match(contexts[0],/相关专门方法按需加载/);assert.equal(report,undefined);
     assert.equal(p.snapshot().entries.at(-1).receipt.skills[0].path,'skills/trace.md');
     assert.deepEqual(p.snapshot().learningTarget,currentAbility);
     await p.submit('所以这里共享对象？'); // no repeated tool call
@@ -196,18 +198,16 @@ test('目标仅由成功的原模块轮次发布；暂停、换题、中断、�
   let report, kind='set';
   const enter=Promise.withResolvers(), release=Promise.withResolvers();
   const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
-    report=o.reportLearningTarget;
-    return {close(){},refreshContext(){},async send(){
-      if(kind==='set')report({target:currentAbility});
-      if(kind==='clear')report({target:null});
-      if(kind==='interrupt'){report({target:{...currentAbility,ability:'能推演新的页表条件'}});enter.resolve();await release.promise;throw Object.assign(Error('中断'),{code:turnInterrupted});}
+    report=o.reportLearningTarget;assert.equal(report,undefined);
+    return {close(){},refreshContext(){},steward:()=>kind==='clear'?targetReply(null):targetReply(currentAbility),async send(){
+      if(kind==='interrupt'){enter.resolve();await release.promise;throw Object.assign(Error('中断'),{code:turnInterrupted});}
       return '普通讲解或自然练习，不是考核。';
     }};
   }});
   try{
     await assert.rejects(async()=>report({target:currentAbility}));
     await p.submit('带读'); assert.deepEqual(p.snapshot().learningTarget,currentAbility);
-    await assert.rejects(async()=>report({target:null}),/不开放/);
+    assert.equal(report,undefined);
     kind='clear'; await p.submit('暂停，换题'); assert.equal(p.snapshot().learningTarget,null);
     kind='set'; await p.submit('新主题');
     kind='interrupt'; const pending=p.submit('先看另一个机制'); await enter.promise;
@@ -228,7 +228,7 @@ test('当前能力目标不能绕过无 goal 的范围确认；原有显式主�
   let calls=0;const contexts=[];
   const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
     contexts.push(o.context);
-    return {close(){},refreshContext(c){contexts.push(c);},async send(){calls++;if(calls===1)o.reportLearningTarget({target:currentAbility});return '本轮答复';}};
+    return {close(){},refreshContext(c){contexts.push(c);},steward:()=>targetReply(currentAbility),async send(){calls++;return '本轮答复';}};
   }});
   try{
     await p.submit('深读');

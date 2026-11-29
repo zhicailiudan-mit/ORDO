@@ -5,28 +5,22 @@ import { readGoalMap } from '../core/goal-map.js';
 import { readModule } from '../core/modules.js';
 import { parseExamArgs } from '../core/exam.js';
 import { sameLearningTarget } from '../core/learning-target.js';
-
 export const invalid = (status, message) => Object.assign(new Error(message), { status });
 const selection = settings => settings?.model ? {model:settings.model,effort:settings.effort ?? null} : null;
-
 // One presenter for all clients. Reconnecting never mounts another module or starts a new turn.
 export function bridge(presenter) {
   const listeners = new Set();
   let selected, history = [], recentQuestions = [], historyError = '', loading = Promise.resolve(), generation = randomUUID();
-  let examState, revision = randomUUID();
-  let approvalText, approvalKey;
+  let examState, revision = randomUUID(), approvalText, approvalKey;
   const notify = () => { for (const fn of listeners) fn(); };
   function changed() {
-    const view = presenter.snapshot();
-    const id = view.home ? null : view.module;
+    const view = presenter.snapshot(), id = view.home ? null : view.module;
     const phase = view.routingChanged ? 'remount' : view.exam ? view.exam.startedAt : view.examRequest ? 'scope' : null;
     if (selected !== id || examState !== phase) {revision=randomUUID();examState=phase;}
     if (selected !== id) {
       selected = id;
       const current = generation = randomUUID();
-      history = [];
-      recentQuestions = [];
-      historyError = '';
+      history = []; recentQuestions = []; historyError = '';
       const dir = view.modules.find((m) => m.id === id)?.directory;
       loading = dir ? recentJournal(dir).then((turns) => {
         if (generation !== current) return;
@@ -40,17 +34,14 @@ export function bridge(presenter) {
       }).catch(() => { if (generation === current) historyError = '未能读取近期对话。'; }).finally(notify) : Promise.resolve();
     }
     if ((view.approval ? view.body : undefined) !== approvalText) {
-      approvalText = view.approval ? view.body : undefined;
-      approvalKey = approvalText ? randomUUID() : undefined;
+      approvalText = view.approval ? view.body : undefined; approvalKey = approvalText ? randomUUID() : undefined;
     }
     notify();
   }
-  const unsubscribe = presenter.listen(changed);
-  changed();
+  const unsubscribe = presenter.listen(changed); changed();
   const listen = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   function snapshot() {
-    const v = presenter.snapshot();
-    const locked=Boolean(v.exam||v.examRequest), privateModule=v.mounted?.foreground?.provider==='agy';
+    const v = presenter.snapshot(), locked=Boolean(v.exam||v.examRequest), privateModule=v.mounted?.foreground?.provider==='agy';
     const mod=v.modules.find(m=>m.id===selected);
     const entries = v.entries.filter(item=>['user','agent','notice','alert'].includes(item.type) &&
       (!locked || (v.exam && item.examAt===v.exam.startedAt)))
@@ -62,12 +53,10 @@ export function bridge(presenter) {
       if (entries.at(-1)?.role === 'user') pendingUser = entries.pop().text;
     }
     // A close applies to this mount, not a later session of the same module.
-    const receipt = v.home && v.archiveReceipt ? v.notice || null : null;
-    const note = locked ? '' : receipt && v.note?.startsWith(receipt) ? v.note.slice(receipt.length).trim() : v.note;
+    const receipt = v.home && v.archiveReceipt ? v.notice || null : null, note = locked ? '' : receipt && v.note?.startsWith(receipt) ? v.note.slice(receipt.length).trim() : v.note;
     const statusNotice = locked ? v.examRequest ? '请确认本场闭卷考核的侧重与禁考项，回复后开始计时。'
       : v.exam?.timedOut ? '考核时间已到，可继续作答或结束考核。' : '' : v.notice;
-    const seen=new Set(entries.map(e=>e.turnId).filter(Boolean));
-    const cancelKey=v.waiting && v.waiting.phase!=='checking' && !v.waiting.cancelled ? v.waiting.requestId ?? null : null;
+    const seen=new Set(entries.map(e=>e.turnId).filter(Boolean)), cancelKey=v.waiting && v.waiting.phase!=='checking' && !v.waiting.cancelled ? v.waiting.requestId ?? null : null;
     const visibleEntries=[...(locked?[]:history.filter(e=>!seen.has(e.turnId))),...entries].map(e=>
       !locked && !privateModule && !v.routingChanged && e.role==='assistant' && e.turnId
         ? {...e,change:presenter.turnChange?.(e.turnId) ?? null} : e);
@@ -75,12 +64,10 @@ export function bridge(presenter) {
       exam:v.exam ?? null, examRequest:Boolean(v.examRequest),capabilities:{exam:Boolean(mod && !v.routingChanged && !privateModule && mod.id!=='ops'),profile:Boolean(mod?.profile && !locked && !v.routingChanged),ledger:Boolean(mod && !locked && !privateModule && !v.routingChanged),
         input:Boolean(mod && !locked && !v.routingChanged),goalMap:Boolean(mod && v.mounted?.hasGoal && !locked && !privateModule && !v.routingChanged)},
       learningTarget:mod && mod.id!=='ops' && !locked && !privateModule && !v.routingChanged ? v.learningTarget ?? null : null,
-      latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null,
-      turnChange:!locked && !privateModule && !v.routingChanged && mod ? v.turnChange ?? null : null,
-      receiptChange:receipt ? v.changeReceipt?.method ?? null : null,
-      receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
+      latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null, turnChange:!locked && !privateModule && !v.routingChanged && mod ? v.turnChange ?? null : null,
+      receiptChange:receipt ? v.changeReceipt?.method ?? null : null, receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
       brief:mod && !locked && !privateModule ? {status:v.cockpit?.statusLine ?? '',checkpoint:v.cockpit?.checkpoint ?? '',goal:v.mounted?.goalDigest?.split('\n').find(Boolean) ?? ''} : null,
-      busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status:locked?'':status.replace(/^STATUS:\s*/u,'') })),
+      checking: Boolean(!locked && v.waiting?.phase === 'checking'), busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status:locked?'':status.replace(/^STATUS:\s*/u,'') })),
       entries: visibleEntries, draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
       modelSettings:selection(v.modelSettings),provider:v.mounted?.foreground?.provider ?? 'codex',
       waitingQuote:!locked && v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
@@ -95,8 +82,7 @@ export function bridge(presenter) {
     return mod;
   }
   async function diskScope(id,rev) {
-    const mod=scope(id,rev);
-    const live=await readModule(mod.directory).catch(()=>null);
+    const mod=scope(id,rev), live=await readModule(mod.directory).catch(()=>null);
     if (!live || live.profile!==mod.profile || JSON.stringify(live.foreground)!==JSON.stringify(mod.foreground))
       throw invalid(409,'模块配置已改变，请重新进入。');
     return scope(id,rev);
@@ -112,10 +98,8 @@ export function bridge(presenter) {
     const completed=new Set(entries.filter(e=>e.receipt?.completed && e.receipt.mode!=='EXAM').map(e=>e.turnId));
     const current=entries.filter(e=>e.type==='user' && completed.has(e.turnId)).map(e=>({turnId:e.turnId,text:e.text}));
     const discussions=[...new Map([...recentQuestions,...current].map(q=>[q.turnId,q])).values()].slice(-30);
-    scope(id,rev);
-    const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence,discussions});
-    await diskScope(id,rev);
-    if(!data)throw invalid(404,'本模块还没有目标纲领。');
+    scope(id,rev); const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence,discussions});
+    await diskScope(id,rev); if(!data)throw invalid(404,'本模块还没有目标纲领。');
     return data;
   }
   function turnInput(id,rev,turn) {
@@ -129,19 +113,16 @@ export function bridge(presenter) {
       const v = presenter.snapshot();
       if (v.busy || v.modelMenu || v.approval) throw invalid(409,'当前操作结束后才能选择模型。');
     };
-    available();
-    let catalog;
+    available(); let catalog;
     try { catalog = await presenter.modelCatalog(); }
     catch (error) {
       throw error.code === 'MODEL_CHANGED' ? invalid(409,error.message) :
         invalid(503,'未能读取当前模块模型目录：' + error.message);
     }
-    available();
-    return { ...catalog,current:selection(catalog.current) };
+    available(); return { ...catalog,current:selection(catalog.current) };
   }
   function act(request, image) {
-    const s = snapshot();
-    const {action, text = '', module: id} = request;
+    const s = snapshot(), {action, text = '', module: id} = request;
     const hasTarget = Object.hasOwn(request, 'learningTarget');
     if (hasTarget && (action !== 'send' || image || !/^\/exam(?:\s|$)/u.test(text) ||
         request.closeRevision !== s.closeRevision || !sameLearningTarget(request.learningTarget, s.learningTarget)))
@@ -153,8 +134,7 @@ export function bridge(presenter) {
     }
     if (s.busy) throw invalid(409,'另一端正在操作，请稍后。');
     if (typeof text !== 'string' || text.length > 64000) throw invalid(400,'消息过长或格式错误。');
-    const decide = ['approve','reject','revise'].includes(action);
-    const locked=Boolean(s.exam||s.examRequest);
+    const decide = ['approve','reject','revise'].includes(action), locked=Boolean(s.exam||s.examRequest);
     if(locked && !decide && (action!=='send' || request.closeRevision!==s.closeRevision || id!==s.module ||
        /^\s*\//u.test(text) && !/^\/exam (?:end|abort)$/u.test(text.trim())))throw invalid(409,'请先完成或取消本场考核。');
     if(s.exam && decide && action==='revise')throw invalid(400,'考核裁决请确认或放弃。');

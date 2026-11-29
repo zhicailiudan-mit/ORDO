@@ -1,3 +1,4 @@
+import { stewardReply, targetReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -50,14 +51,10 @@ export function verifyLearningTargetExam(page, { splitFocusShot, mobileFocusShot
       initialModule: 'writing', refreshEvery: 0,
       connect: async o => ({
         close() {}, refreshContext() {},
+        steward:()=>mode==='targetA'?targetReply(WRITING_TARGET_A):mode==='targetB'?targetReply(WRITING_TARGET_B):mode==='clear'?targetReply(null):stewardReply(),
         async send(text, delta) {
           sends++; prompts.push(text);
           const examTurn = text.startsWith('进入 EXAM');
-          if (!examTurn) {
-            if (mode === 'targetA') o.reportLearningTarget({ target: WRITING_TARGET_A });
-            else if (mode === 'targetB') o.reportLearningTarget({ target: WRITING_TARGET_B });
-            else if (mode === 'clear') o.reportLearningTarget({ target: null });
-          }
           const reply = examTurn ? '新情境自测：请把这段散乱会议纪要独立改写成结论前置的一段话。'
             : mode === 'clear' ? '好的，先聊到这里，放松一下。' : oldExplain;
           delta?.(reply); return reply;

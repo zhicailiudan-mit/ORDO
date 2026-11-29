@@ -1,3 +1,4 @@
+import { stewardReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -409,10 +410,10 @@ test('TUI 只观察挂载和 Codex，显示已记账告警及现有审批而不�
       }
       entered.resolve();
       await release.promise;
-      const final = reply + '\n\n[[HYGIENE_FLAG: 反复手动重连且没有复查计划]]';
+      const final = reply;
       delta(final);
       return final;
-    }, async close() {} };
+    }, steward:()=>stewardReply({hygiene:{flags:['反复手动重连且没有复查计划'],reopens:[]}}), async close() {} };
   } });
   const phases = new Set();
   presenter.listen(() => phases.add(presenter.snapshot().waiting?.phase));

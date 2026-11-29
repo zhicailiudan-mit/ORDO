@@ -1,3 +1,4 @@
+import { stewardReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -74,13 +75,12 @@ test('普通使用→同一线程全场收尾→原模块状态、偏好与已�
   await appendFile(join(dir,'module.yaml'),'foreground: {model: lecturer, effort: high}\n');
   const pref='以后讲交接请保留对象名称', questions=Array.from({length:11},(_,i)=>i===0?pref:'第'+i+'问'+'.'.repeat(100));
   let opened=0,closes=0;
-  const options={initialModule:'os',refreshEvery:0,connect:async({context,loadSkill,recordNote,onModelRun})=>{
+  const options={initialModule:'os',refreshEvery:0,connect:async({context,loadSkill,onModelRun})=>{
     const n=++opened, user=[];
     return {async close(){}, async refreshContext(){}, async send(text,emit,s) {
       assert.equal(s.model,'lecturer');assert.equal(s.effort,'high');
       if (!s.outputSchema) {
         user.push(text); const skill=await loadSkill('trace');
-        if(n===1 && text===pref) recordNote({kind:'method',text:pref});
         if(n===2) {assert.match(context,/已讲未考核/);assert.ok(context.includes(pref));assert.match(skill,/明确移交双方/);}
         onModelRun({requestedModel:'lecturer',requestedEffort:'high'});
         emit('甲把对象交接给乙。');return '甲把对象交接给乙。';
@@ -88,7 +88,7 @@ test('普通使用→同一线程全场收尾→原模块状态、偏好与已�
       closes++;assert.equal(s.settling,true);
       const {turns,observe}=index(text);assert.equal(turns.length,user.length);
       if(n===1) {
-        assert.equal(turns.length,11);assert.ok(!text.includes(questions[1]));assert.equal(turns[0].note,pref);
+        assert.equal(turns.length,11);assert.ok(!text.includes(questions[1]));assert.equal(turns[0].start,pref);
         const proof={turn:turns[0].id,role:'user',quote:pref};
         return JSON.stringify({...empty(),state:{text:'STATUS: 已讲未考核',evidence:[proof]},memories:[{turn:proof.turn,quote:pref,conflictsWith:null}],
           proposal:{file:path,remove:original,insert:'明确移交双方',expected:'指出交接双方',reason:'原方法缺少交接',evidence:[proof]}});
@@ -143,4 +143,21 @@ test('新方法只进建议，回大厅不代批；重新进入可提出意见�
     await v.submit('/use os');await v.submit('/evolve');await v.submit('y');
     assert.match(await readFile(join(dir,file),'utf8'),/新方法正文/);assert.equal(calls,2);
   }finally{await v.shutdown();}
+}));
+
+test('工程收尾和 Other 修订均走原 Steward；Actor 不再接收收尾 JSON 请求',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'),file='skills/new-way.md';let closes=0,revisions=0,actors=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async()=>({close(){},refreshContext(){},
+    send(text,emit,opts){assert.ok(!opts.outputSchema);actors++;emit('需要一种新方法');return '需要一种新方法';},
+    steward(text,{outputSchema}){
+      if(outputSchema.properties.posture)return stewardReply();
+      if(outputSchema.properties.state){closes++;const t=index(text).turns[0];return JSON.stringify({...empty(),proposal:{file,remove:'',insert:'先定位对象',reason:'独立用途',expected:'先定位对象',evidence:[{turn:t.id,role:'assistant',quote:'需要一种新方法'}]}});}
+      revisions++;const args=index(text);assert.equal(args.feedback,'增加边界');return JSON.stringify({file,remove:'',insert:'先定位对象，再核对边界',reason:'补充边界',expected:'指出对象边界',evidence:args.previous.evidence});
+    }})});
+  try{
+    await p.submit('开始');await p.submit('/close');assert.equal(closes,1);assert.equal(actors,1);
+    await p.submit('/use os');await p.submit('继续');await p.submit('/evolve');await p.submit('other 增加边界');
+    assert.equal(revisions,1);assert.match(p.snapshot().text,/边界/);assert.equal(actors,2);
+    await p.submit('y');assert.equal(await readFile(join(directory,file),'utf8'),'先定位对象，再核对边界\n');
+  }finally{await p.shutdown();}
 }));

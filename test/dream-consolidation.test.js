@@ -1,3 +1,4 @@
+import { stewardReply } from './steward-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -36,9 +37,12 @@ const settle=(ctx,raw,extra={})=>reflectModule({...ctx,sessionId:current.session
 test('原线程普通回合→书签→一次收尾归并→回执与台账→/evolve undo 无损恢复',()=>fixture(async ctx=>{
   let sends=0,opens=0;
   const p=await createPresenter(ctx.workspace,{initialModule:'os',refreshEvery:0,connect:async()=>{
-    opens++;return {close(){},refreshContext(){},send(text,emit,options){
+    opens++;return {close(){},refreshContext(){},steward(text,options){
+      if(options.outputSchema.properties.posture)return stewardReply({posture:current.turnState,episode:current.episode});
+      return this.send(text,undefined,{...options,settling:true});
+    },send(text,emit,options){
       sends++;
-      if(!options?.settling){const reply=current.assistant+'\n[[STATE: layer=mechanism | assumed=已知 epoll 就绪队列]]\n[[EPISODE: kind=mismatch | reason=本人尚未理解就绪队列]]';emit(reply);return reply;}
+      if(!options?.settling){const reply=current.assistant;emit(reply);return reply;}
       const input=JSON.parse(text.slice(text.lastIndexOf('\n')+1));
       assert.equal(input.turns.length,1);assert.deepEqual(input.turns[0].turnState,current.turnState);assert.deepEqual(input.turns[0].episode,current.episode);
       assert.doesNotMatch(input.memory,/EXAM_GAP|锁粒度需要独立验证|就绪队列不等于等待队列/);

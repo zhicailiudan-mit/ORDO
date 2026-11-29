@@ -1,3 +1,4 @@
+import { stewardReply } from './steward-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -11,13 +12,13 @@ test('第4与21轮的实际变化随各自回答重连/重挂，最新通知独�
   const directory=join(workspace,'modules/os'),file='skills/trace.md',original=await readFile(join(directory,file),'utf8');
   const feedback=new Map([[4,{quote:'以后先讲对象关系再挑细节。',before:original,after:'先讲对象关系，再挑细节。'}],
     [21,{quote:'以后选定细节后先预测可观察结果。',before:'先讲对象关系，再挑细节。',after:'先讲对象关系；选定细节后先预测可观察结果。'}]]);
-  let calls=0,opens=0;
-  const presenter=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async({loadSkill,proposeUpdate})=>{
+  let calls=0,opens=0,evolution=null;
+  const presenter=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async({loadSkill})=>{
     opens++;
-    return {close(){},refreshContext(){},async send(_text,emit){
-      const n=++calls,step=feedback.get(n);
+    return {close(){},refreshContext(){},steward:()=>stewardReply({evolution}),async send(_text,emit){
+      evolution=null;const n=++calls,step=feedback.get(n);
       if(step){
-        await loadSkill('trace');await proposeUpdate({basis:'durable_feedback',memories:[{quote:step.quote,conflictsWith:null}],
+        await loadSkill('trace');(evolution = {basis:'durable_feedback',memories:[{quote:step.quote,conflictsWith:null}],
           proposal:{file,remove:step.before,insert:step.after,reason:'本轮明确长期反馈指出原方法缺口。',expected:'下一次执行新增步骤。',
             evidence:[{role:'user',quote:step.quote}]}});
       }
@@ -64,10 +65,10 @@ test('冲突记忆当轮留待征询：文件未动，最新通知和回答回�
   const before='旧偏好：'+'先逐项讲细节。'.repeat(220),after='建议偏好：'+'先给地图，再按需要选点。'.repeat(180);
   const original='其它记忆 NOT_FOR_RECEIPT\n\n'+before+'\n\n保留其它有效经验。\n';
   await writeFile(path,original);
-  let calls=0;
-  const presenter=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async({proposeUpdate})=>({
-    close(){},refreshContext(){},async send(_text,emit){
-      if(++calls===1)await proposeUpdate({basis:'durable_feedback',memories:[{quote,conflictsWith:before}],
+  let calls=0,evolution=null;
+  const presenter=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async({})=>({
+    close(){},refreshContext(){},steward:()=>stewardReply({evolution}),async send(_text,emit){
+      evolution=null;if(++calls===1)(evolution = {basis:'durable_feedback',memories:[{quote,conflictsWith:before}],
         proposal:{file:'memory.md',remove:before,insert:after,reason:'本人提出与旧记忆不同的长期偏好，须先确认替换。',
           expected:'本人确认后才按新偏好跨会话沿用。',evidence:[{role:'user',quote}]}});
       emit('先按本轮要求给地图，长期记录等你确认。');return '先按本轮要求给地图，长期记录等你确认。';

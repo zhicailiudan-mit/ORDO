@@ -13,13 +13,11 @@ import { createQuoteDraw } from '../core/quote-deck.js';
 import { createWaitingQuotes } from './waiting-quotes.js';
 import { openingDisplay, openingPrompt, readCockpit } from './cockpit-data.js';
 import { createModelPicker } from './model-picker.js';
-
 const label = view => view.mounted?.foreground?.provider === 'agy' ? 'agy' : 'Codex';
 const agentStart = view => '\n\n' + label(view) + ': ';
 const brief = (source) => source.replace(/^\uFEFF/u, '').replace(/<!--[\s\S]*?-->/gu, '').split(/\r?\n/)
   .map((line) => line.trim()).filter((line) => line && !/^(?:#{1,6}(?:\s|$)|[-*_]{3,}$)/u.test(line))
   .map((line) => line.replace(/^(?:[-*+]\s+|\d+[.)]\s+)/u, '').trim()).filter(Boolean).slice(0, 3);
-
 function unpack(view) {
   const [, module, mode, count] = /MODULE: (\S+) \| MODE: (\S+) \| HYGIENE: (?:CLEAN|DIRTY \((\d+)\))$/u
     .exec(view.header) ?? [];
@@ -27,7 +25,6 @@ function unpack(view) {
     text: view.approval ? view.body :
       [view.conversation, view.reply && label(view) + ': ' + view.reply, view.notice].filter(Boolean).join('\n\n') };
 }
-
 function takeAlerts(text, incidents) {
   const alerts = [];
   for (const incident of incidents.toReversed()) {
@@ -79,6 +76,9 @@ export async function createPresenter(workspace, { connect = openModuleSession,
     defaults = session.settings ?? defaults;
     return {
       refreshContext(context) { return session.refreshContext(context); },
+      ...(session.steward && { steward: (...a) => session.steward(...a) }),
+      ...(session.refreshSteward && { refreshSteward: (...a) => session.refreshSteward(...a) }),
+      ...(session.steer && { steer: (...a) => session.steer(...a) }),
       close() {
         if (connected === session) connected = undefined;
         return session.close();

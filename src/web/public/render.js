@@ -204,19 +204,25 @@ function buildUserEntry(text, pending = false) {
   return el;
 }
 
-function buildAssistantEntry(text, streaming = false, provider = 'codex') {
-  const wrap = document.createElement('article');
-  wrap.className = 'entry-assistant';
-  const meta = document.createElement('div');
-  meta.className = 'entry-meta';
+function fillAssistantMeta(meta, streaming = false, provider = 'codex', checking = false) {
+  meta.className = streaming && checking ? 'entry-meta is-checking' : 'entry-meta';
+  meta.textContent = '';
+  const name = provider === 'agy' ? 'AGY' : 'CODEX';
   if (streaming) {
     const dot = document.createElement('span');
     dot.className = 'pulse-dot';
     dot.textContent = '▪';
-    meta.append(dot, document.createTextNode((provider === 'agy' ? 'AGY' : 'CODEX') + ' · 生成中'));
+    meta.append(dot, document.createTextNode(checking ? `${name} · 复盘校准` : `${name} · 生成中`));
   } else {
-    meta.textContent = provider === 'agy' ? 'AGY' : 'CODEX';
+    meta.textContent = name;
   }
+}
+
+function buildAssistantEntry(text, streaming = false, provider = 'codex', checking = false) {
+  const wrap = document.createElement('article');
+  wrap.className = streaming && checking ? 'entry-assistant is-checking' : 'entry-assistant';
+  const meta = document.createElement('div');
+  fillAssistantMeta(meta, streaming, provider, checking);
   const body = document.createElement('div');
   body.className = 'md-body';
   body.appendChild(renderMarkdown(text));
@@ -259,6 +265,7 @@ export class ConversationRenderer {
     this.draftSlot = null;
     this.waitSlot = null;
     this.draftKey = '';
+    this.draftContentKey = '';
     this.waitKey = '';
   }
 
@@ -271,6 +278,7 @@ export class ConversationRenderer {
     this.draftSlot = null;
     this.waitSlot = null;
     this.draftKey = '';
+    this.draftContentKey = '';
     this.waitKey = '';
   }
 
@@ -293,6 +301,7 @@ export class ConversationRenderer {
       this.mountRevision=state.closeRevision;
       this.committed = [];
       this.draftKey = '';
+      this.draftContentKey = '';
       this.waitKey = '';
     }
 
@@ -330,37 +339,47 @@ export class ConversationRenderer {
       ? state.waitingQuote : null;
     const quoteText = rawQuote ? rawQuote.text.trim() : '';
     const quoteAttr = quoteText && typeof rawQuote.attribution === 'string' ? rawQuote.attribution.trim() : '';
+    const checking = Boolean(state.busy && state.checking && !approvalText);
     const waiting = Boolean(state.busy && !draftReply && !approvalText);
 
-    const showEmpty = !entries.length && !pendingUser && !draftReply && !approvalText && !waiting && !quoteText && !state.notice;
-    const nextDraftKey = `${pendingUser}\0${draftReply}\0${showEmpty}`;
+    const showEmpty = !entries.length && !pendingUser && !draftReply && !approvalText && !waiting && !checking && !quoteText && !state.notice;
+    const nextContentKey = `${pendingUser}\0${draftReply}\0${showEmpty}\0${state.provider || ''}`;
+    const nextDraftKey = `${nextContentKey}\0${Boolean(state.checking)}`;
     if (nextDraftKey !== this.draftKey) {
+      const article = nextContentKey === this.draftContentKey && draftReply
+        ? this.draftSlot.querySelector(':scope > article.entry-assistant') : null;
       this.draftKey = nextDraftKey;
-      this.draftSlot.textContent = '';
-      if (showEmpty) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        empty.textContent = '已挂载模块。直接输入问题或从相册附加图片开始对话。';
-        this.draftSlot.appendChild(empty);
+      if (article && article.firstElementChild) {
+        article.classList.toggle('is-checking', checking);
+        fillAssistantMeta(article.firstElementChild, true, state.provider, checking);
+      } else {
+        this.draftContentKey = nextContentKey;
+        this.draftSlot.textContent = '';
+        if (showEmpty) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = '已挂载模块。直接输入问题或从相册附加图片开始对话。';
+          this.draftSlot.appendChild(empty);
+        }
+        if (pendingUser) this.draftSlot.appendChild(buildUserEntry(pendingUser, true));
+        if (draftReply) this.draftSlot.appendChild(buildAssistantEntry(draftReply, true, state.provider, checking));
       }
-      if (pendingUser) this.draftSlot.appendChild(buildUserEntry(pendingUser, true));
-      if (draftReply) this.draftSlot.appendChild(buildAssistantEntry(draftReply, true, state.provider));
     }
 
-    const nextWaitKey = `${waiting}\0${Boolean(state.busy)}\0${Boolean(draftReply)}\0${quoteText}\0${quoteAttr}\0${approvalText}`;
+    const nextWaitKey = `${waiting}\0${Boolean(state.checking)}\0${checking}\0${Boolean(state.busy)}\0${Boolean(draftReply)}\0${quoteText}\0${quoteAttr}\0${approvalText}`;
     if (nextWaitKey !== this.waitKey) {
       this.waitKey = nextWaitKey;
       this.waitSlot.textContent = '';
-      if (waiting || quoteText) {
+      if (waiting || checking || quoteText) {
         const block = document.createElement('div');
         block.className = 'waiting-block';
-        if (waiting || (state.busy && draftReply && quoteText)) {
+        if (waiting || checking || (state.busy && draftReply && quoteText)) {
           const w = document.createElement('div');
-          w.className = 'waiting-line';
+          w.className = checking ? 'waiting-line is-checking' : 'waiting-line';
           const dot = document.createElement('span');
           dot.className = 'pulse-dot';
           dot.textContent = '▪';
-          w.append(dot, document.createTextNode(draftReply ? '正在继续思考与执行…' : '正在思考与执行…'));
+          w.append(dot, document.createTextNode(checking ? '正在带外校准记忆与姿态…' : (draftReply ? '正在继续思考与执行…' : '正在思考与执行…')));
           block.appendChild(w);
         }
         if (quoteText) {

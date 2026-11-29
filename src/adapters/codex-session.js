@@ -1,18 +1,14 @@
 import { codexSandbox } from './codex.js';
 import { openCodexRpc } from './codex-rpc.js';
-import { learningTargetTool } from '../core/learning-target.js';
-import { turnUpdateTool } from '../core/turn-update.js';
 import { readMemoryTool } from '../core/memory-topics.js';
-
+import { codexSteward } from './codex-steward.js';
 const toolLabels = {
   webSearch: '联网检索', commandExecution: '运行命令', fileChange: '处理文件',
   mcpToolCall: '调用工具', dynamicToolCall: '调用工具', collabAgentToolCall: '等待协作',
   imageGeneration: '生成图片', imageView: '查看图片',
 };
-
 async function modelCatalog(rpc) {
-  const models = [];
-  let cursor;
+  const models = []; let cursor;
   do {
     const page = await rpc.request('model/list', { limit: 50, includeHidden: false, cursor });
     models.push(...page.data);
@@ -20,7 +16,6 @@ async function modelCatalog(rpc) {
   } while (cursor);
   return models;
 }
-
 export async function readCodexModels(directory) {
   const rpc = await openCodexRpc(directory);
   try {
@@ -30,33 +25,28 @@ export async function readCodexModels(directory) {
     const defaultModel = config.model ?? models.find((item) => item.isDefault)?.model;
     return { models, settings: { model: defaultModel, effort: config.model_reasoning_effort ??
       models.find((item) => item.model === defaultModel)?.defaultReasoningEffort } };
-  } finally {
-    await rpc.close();
-  }
+  } finally { await rpc.close(); }
 }
-
 export const turnInterrupted = 'ORDO_TURN_INTERRUPTED';
 function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
-
-export async function openCodexSession({ directory, context, loadSkill, recordNote, readMemory, reportLearningTarget, proposeUpdate, onModelRun }, connect = openCodexRpc) {
-  let threadId, active, settings, contextState = 'initial';
+export async function openCodexSession({ directory, context, stewardContext = '', loadSkill, readMemory, onModelRun }, connect = openCodexRpc) {
+  let threadId, active, settings, right, contextState = 'initial', closed = false;
+  const steers = [];
   function tryInterrupt(run) {
     if (!run.cancelled || !run.turnId || run.interruptSent) return;
     run.interruptSent = true;
-    void rpc.request('turn/interrupt', { threadId, turnId: run.turnId }).catch(() => {
-      // The turn may have completed concurrently; otherwise the cancellation deadline applies.
-    });
+    void rpc.request('turn/interrupt', { threadId, turnId: run.turnId }).catch(() => {});
   }
   function onEvent(method, event) {
+    right?.onEvent(method, event);
     const run = active;
     if (!run || event?.threadId !== threadId) return;
     const turnId = event.turn?.id ?? event.turnId;
     if (run.turnId && turnId && turnId !== run.turnId) return;
     if (turnId) run.turnId = turnId;
     tryInterrupt(run);
-
     if (method === 'turn/completed') {
       run.finished = true;
       if (event.turn.status === 'completed') run.resolve();
@@ -101,23 +91,20 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
     const run = active;
     let text;
     try {
-      if (call.tool === 'ordo_note' && recordNote) text = await recordNote(call.arguments);
-      else if (call.tool === 'ordo_read_memory' && readMemory) text = await readMemory(call.arguments);
-      else if (call.tool === 'ordo_update' && proposeUpdate) text = await proposeUpdate(call.arguments,()=>active===run && !run.cancelled && !run.finished);
-      else if (call.tool === 'ordo_learning_target' && reportLearningTarget) text = await reportLearningTarget(call.arguments);
+      if (call.tool === 'ordo_read_memory' && readMemory) text = await readMemory(call.arguments);
       else if (call.tool === 'ordo_load_skill' && loadSkill && typeof call.arguments?.id === 'string' &&
         Object.keys(call.arguments).length === 1) text = await loadSkill(call.arguments.id);
       else throw new Error('本轮没有此 Skill 调用。');
     } catch (error) {
-      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill','ordo_read_memory','ordo_learning_target','ordo_update'].includes(call.tool))
+      if (run === active && !run.cancelled && ['ordo_load_skill','ordo_read_memory'].includes(call.tool))
         run.onInput?.({kind:'tool',label:call.tool,text:error.message});
       throw error;
     }
     if (run === active && !run.cancelled) run.onInput?.({kind:'tool',label:call.tool,text});
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
-  const useSkill=Boolean(loadSkill), targetTools = [...(readMemory ? [readMemoryTool] : []),...(reportLearningTarget ? [learningTargetTool] : []),...(proposeUpdate ? [turnUpdateTool] : [])];
-  const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined);
+  const useSkill=Boolean(loadSkill), targetTools = readMemory ? [readMemoryTool] : [];
+  const rpc = await connect(directory, onEvent, (error) => { active?.reject(error); right?.fail(error); }, useSkill || readMemory ? tool : undefined);
   try {
     const catalog = await rpc.request('skills/list', { cwds: [directory] }).catch(() => null);
     const disabledPaths = [...new Set((catalog?.data ?? []).flatMap(entry => entry.skills ?? [])
@@ -129,12 +116,12 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
       ...(useSkill && { dynamicTools: [{ type: 'function', name: 'ordo_load_skill', deferLoading: false,
         description: '按当前模块清单的 id 取得本轮使用的 Skill 正文和版本。', inputSchema: {
           type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false,
-        } }, ...targetTools, ...(recordNote ? [{type:'function',name:'ordo_note',deferLoading:false,description:'仅在必要时留下本轮本人逐字短句。非写入，仅供收尾；本人档案另需同意。',
-            inputSchema:{type:'object',properties:{kind:{enum:['method','profile'],type:'string'},text:{type:'string'},topic:{type:'string'},corrects:{type:'string'}},required:['kind','text'],additionalProperties:false}}] : [])] }),
+        } }, ...targetTools] }),
     });
     if (!opened.thread?.id || opened.thread.path != null) throw new Error('Codex 未创建临时会话。');
     threadId = opened.thread.id;
     settings = { model: opened.model, effort: opened.reasoningEffort };
+    right = codexSteward({ rpc, directory, disabledPaths, context: stewardContext, settings: () => settings });
   } catch (error) {
     await rpc.close();
     throw error;
@@ -142,6 +129,14 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
   return {
     get settings() { return settings; },
     async models() { return { settings, models: await modelCatalog(rpc) }; },
+    steward: (...args) => right.send(...args),
+    refreshSteward: next => right.refresh(next),
+    async steer(note) {
+      if (closed) return;
+      await rpc.request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer',
+        content: [{ type: 'input_text', text: '[ORDO 带外校准提示]\n' + note }] }] });
+      steers.push(note);
+    },
     async refreshContext(next) {
       const updated = 'ORDO 工作区已更新。以下是校验后的最新模块上下文，替代之前的工作区快照。\n\n' + next;
       const res = await rpc.request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer',
@@ -151,7 +146,7 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
       return res;
     },
     async send(text, onDelta = () => {}, { outputSchema, model, effort, settling = false, images = [], onProgress = () => {}, onInput } = {}) {
-      if (active) throw new Error('Codex 仍在处理上一条消息。');
+      if (closed || active) throw new Error('Codex 会话已关闭或仍在处理上一条消息。');
       const completion = Promise.withResolvers();
       const run = active = { settling, onDelta, onInput, report: onProgress, items: new Set(), tools: new Map(), ...completion };
       try {
@@ -162,7 +157,8 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
         });
         if (onInput) {
           onInput({kind:'context',provider:'codex',state:contextState,text:context,
-            tools:useSkill ? ['ordo_load_skill',...targetTools.map(t=>t.name),...(recordNote?['ordo_note']:[])] : []});
+            tools:useSkill ? ['ordo_load_skill',...targetTools.map(t=>t.name)] : []});
+          for (const note of steers.splice(0)) onInput({kind:'steer',label:'带外校准提示',text:note});
           for (const [i,p] of input.entries()) onInput(p.type === 'text' ? {kind:'message',label:'用户输入',text:p.text}
             : {kind:'image',label:'随问图片 '+i,text:'localImage（图片内容不在此复制）'});
         }
@@ -195,6 +191,10 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
       tryInterrupt(run);
       return true;
     },
-    close: rpc.close,
+    async close() {
+      closed = true; steers.length = 0;
+      active?.reject(interruption('会话已关闭。')); right.close(); threadId = undefined; context = '';
+      await rpc.close();
+    },
   };
 }

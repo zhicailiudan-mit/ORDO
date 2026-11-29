@@ -32,9 +32,10 @@ export async function moduleReview(workspace,directory) {
       try {
         // Persist before asking. A killed host leaves an honest unresolved receipt, never a paid replay.
         await record('closing');
-        const ask=thread && (async(text, outputSchema)=>{
+        const askFn=thread?.steward ? (t,s)=>thread.steward(t,{outputSchema:s}) : thread && ((t,s)=>thread.send(t,undefined,{outputSchema:s,settling:true}));
+        const ask=askFn && (async(text, outputSchema)=>{
           if (!canSend()) throw Error('原会话已关闭或配置已改变。');
-          const result=await thread.send(text,undefined,{outputSchema,settling:true});
+          const result=await askFn(text,outputSchema);
           if (!canSend()) throw Error('原会话已关闭。');
           return result;
         });
@@ -63,7 +64,7 @@ export async function moduleReview(workspace,directory) {
       const other=/^other\s+([\s\S]+)$/u.exec(input)?.[1];
       if (!approval || (!other && !['y','n'].includes(input))) return '';
       const r=await withModuleLock(directory,()=>decideEvolution({workspace,directory,id:approval.id,decision:other?'o':input,feedback:other,
-        ask:liveSession && ((text,outputSchema)=>liveSession.send(text,undefined,{outputSchema,settling:true}))}));
+        ask:liveSession?.steward ? (t,s)=>liveSession.steward(t,{outputSchema:s}) : liveSession && ((t,s)=>liveSession.send(t,undefined,{outputSchema:s,settling:true}))}));
       book=await readEvolution(directory); approval=r.pending; return r.notice;
     },
   };

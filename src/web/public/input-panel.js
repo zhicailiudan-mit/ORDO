@@ -82,7 +82,9 @@ export function inputPanel(entry,state) {
         el('pre','',data.tools.join('\n')));body.append(d);
     }
     for(const [i,event] of data.events.entries()){
-      const p=part((i+1)+' · '+event.label,event.text);
+      const cls=event.kind==='steer'?'input-steer':event.kind==='tool'?'input-tool':'';
+      const p=part((i+1)+' · '+(event.label||(event.kind==='steer'?'带外校准提示':'输入')),event.text,cls);
+      if(event.kind)p.dataset.eventKind=event.kind;
       if(event.truncated)p.append(el('small','','内容过长，仅展示已保留片段。'));body.append(p);
     }
     if(data.omitted)body.append(el('p','','另有 '+data.omitted+' 项未保留。'));

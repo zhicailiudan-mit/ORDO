@@ -1,3 +1,4 @@
+import { stewardReply, targetReply } from './steward-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,10 +18,8 @@ test('目标自测带三字段快照：不改变模块范围键，拒绝过时/�
   await writeFile(join(workspace,'modules/os/goal.md'),'# 目标\n## 标准与禁考\n考锁交接，不考汇编。');
   let action='set'; const sent=[];
   const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>({
-    close(){},refreshContext(){},async send(text){
+    close(){},refreshContext(){},steward:()=>action==='keep'?stewardReply():targetReply(action==='set'?ability:null),async send(text){
       sent.push(text);
-      if(action==='set')o.reportLearningTarget({target:ability});
-      if(action==='clear')o.reportLearningTarget({target:null});
       if(text.startsWith('进入 EXAM'))return '在新调度情境中，请独立作答。';
       return '旧讲解答案：本段已经详细讲完。';
     },
@@ -508,4 +507,21 @@ test('回看只显示本模块的已确认 EXAM 回执、标记盲区和真实�
     assert.deepEqual(l.methods[0].turnIds,['a','b']);
     assert.ok(!JSON.stringify(l).includes('FULL_PRIVATE_BODY'));
   }finally{b.dispose();await b.ready();await p.shutdown();}
+}));
+
+test('Actor 已回答后独立 checking，忙碌不开放中止，Steward 失败仍保存完整正文',()=>withWorkspace(async workspace=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();let whisper,actorContext;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
+    actorContext=o.context;return {close(){},refreshContext(){},refreshSteward(){},steer(note){whisper=note;},
+      send(_t,emit){emit('前台完整正文');return '前台完整正文';},async steward(){entered.resolve();await release.promise;throw Error('隔离右脑故障');}};
+  }});
+  const b=bridge(p);
+  try{
+    const pending=p.submit('解释机制');await entered.promise;
+    const mid=b.snapshot();assert.equal(mid.checking,true);assert.equal(mid.busy,true);assert.equal(mid.canCancel,false);
+    assert.ok((mid.draftReply+mid.entries.map(e=>e.text).join('')).includes('前台完整正文'));
+    assert.doesNotMatch(actorContext,/hygiene.md|ordo_update/);release.resolve();await pending;
+    const end=b.snapshot();assert.equal(end.checking,false);assert.equal(end.busy,false);assert.equal(end.entries.find(e=>e.role==='assistant').text,'前台完整正文');
+    assert.match(end.notice,/带外校准未完成/);assert.equal(whisper,undefined);
+  }finally{release.resolve();b.dispose();await p.shutdown();}
 }));

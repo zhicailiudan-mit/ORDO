@@ -1,3 +1,4 @@
+import { stewardReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -33,17 +34,17 @@ export async function verifyTurnChangeWeb(page, { shots = {} } = {}) {
 
     const feedback1 = '以后先讲对象关系再挑细节。';
     const feedback2 = '另外可以整理一个独立排查清单方法。';
-    let calls = 0, p, web;
+    let calls = 0, p, web, evolution = null;
     const startHost = async (port = 0, initialModule = 'os') => {
       p = await createPresenter(workspace, {
         ...(initialModule ? { initialModule } : {}), refreshEvery: 0,
-        connect: async ({ loadSkill, proposeUpdate }) => ({
-          close() {}, refreshContext() {},
+        connect: async ({ loadSkill }) => ({
+          close() {}, refreshContext() {}, steward: () => stewardReply({ evolution }),
           async send(text, emit) {
-            const n = ++calls;
+            evolution = null; const n = ++calls;
             if (text.includes(feedback1)) {
               await loadSkill('trace');
-              await proposeUpdate({
+              (evolution = {
                 basis: 'durable_feedback',
                 memories: [{ quote: feedback1, conflictsWith: null }],
                 proposal: {
@@ -55,7 +56,7 @@ export async function verifyTurnChangeWeb(page, { shots = {} } = {}) {
               const r = '好的，这轮已按先讲对象关系的方式回答。'; emit(r); return r;
             }
             if (text.includes(feedback2)) {
-              await proposeUpdate({
+              (evolution = {
                 basis: 'method_defect', memories: [],
                 proposal: {
                   file: 'skills/checklist.md', remove: '', insert: '先核对对象归属，再检查状态切换。',

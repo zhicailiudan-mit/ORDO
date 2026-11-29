@@ -1,36 +1,25 @@
+import { stewardReply } from './steward-fixture.js';
+import { parseStewardTurn } from '../src/core/steward.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { assembleContext } from '../src/core/context.js';
-import { calibrateHygiene, filterHygieneReply } from '../src/core/hygiene.js';
+import { assembleContext, loadModuleContext } from '../src/core/context.js';
+import { calibrateHygiene } from '../src/core/hygiene.js';
 import { openLobby } from '../src/core/lobby.js';
 import { scanModules } from '../src/core/modules.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { testHygiene, withWorkspace } from './workspace-fixture.js';
 
-const flag = (text) => `[[HYGIENE_FLAG: ${text}]]`;
 const liveDescription = '操作者继续绕过 ABC 复发问题，未留下复查';
 const deepDescription = '操作者把未理解的核心概念用于论证';
 const sampleLine = '- 我明确记录临时措施与复查入口，当前继续工作不算拖延。';
 
-test('正则只认独立末尾协议行；标记跨任意块不泄漏，引用和示例不记账', () => {
-  const reply = '先继续读源码。\r\n' + flag(liveDescription) + '\r\n\r\n';
-  for (let i = 1; i <= reply.length; i++) {
-    const partial = filterHygieneReply(reply.slice(0, i), true);
-    assert.doesNotMatch(partial.text, /\[|HYGIENE_FLAG|操作者继续/);
-    assert.deepEqual(partial.flags, []);
-  }
-  const finished = filterHygieneReply(reply);
-  assert.equal(finished.text.trim(), '先继续读源码。');
-  assert.deepEqual(finished.flags, [liveDescription]);
-  for (const example of [
-    '> ' + flag(liveDescription), '    ' + flag(liveDescription),
-    '```text\n' + flag(liveDescription) + '\n```',
-    '~~~\n' + flag(liveDescription),
-    '关于协议：' + flag(liveDescription), flag(liveDescription) + '\n这是示例。',
-    flag('   '), flag('双重' + flag(liveDescription)),
-  ]) assert.deepEqual(filterHygieneReply(example).flags, [], example);
+test('Steward 卫生信号按字段校验、去重与限制，不解析正文尾标',()=>{
+  const p=parseStewardTurn(stewardReply({hygiene:{flags:[liveDescription,liveDescription,'第二条','第三条'],
+    reopens:[{id:'INC-1',reason:'新实证'},{id:'INC-1',reason:'新实证'},{id:'../bad',reason:'越界'}]}}),{learning:true});
+  assert.deepEqual(p.flags,[liveDescription,'第二条']);assert.deepEqual(p.reopens,[{id:'INC-1',reason:'新实证'}]);
+  assert.deepEqual(parseStewardTurn(stewardReply({hygiene:{flags:['bad\nline'],reopens:[null]}}),{learning:true}).flags,[]);
 });
 
 test('新挂载读最新样本，两个模块共享；M1 原生直连不发送标签协议', () => withWorkspace(async (workspace) => {
@@ -38,7 +27,10 @@ test('新挂载读最新样本，两个模块共享；M1 原生直连不发送�
   for (const module of modules) {
     const context = await assembleContext(workspace, module);
     assert.ok(context.includes(testHygiene.trimEnd()));
-    assert.match(context, /操作者本人.*HYGIENE_FLAG/);
+    assert.doesNotMatch(context, /HYGIENE_FLAG|INCIDENT_REOPEN/);
+    const managed=await loadModuleContext(workspace,module,{managed:true});
+    assert.ok(managed.stewardContext.includes(testHygiene.trimEnd()));
+    if(module.id!=='ops')assert.doesNotMatch(managed.context,/hygiene.md|incidents.json/);
     const direct = await assembleContext(workspace, module, { hygieneSignals: false });
     assert.ok(direct.includes(testHygiene.trimEnd()));
     assert.doesNotMatch(direct, /HYGIENE_FLAG/);
@@ -51,15 +43,14 @@ test('实时写入后才亮灯；去重、带理由驳回留档、人工可重�
   const path = join(workspace, 'global', 'incidents.json');
   const disk = async () => JSON.parse(await readFile(path, 'utf8'));
   await writeFile(path, '[]\n');
+  let latest;
   const lobby = await openLobby(workspace, { connect: async () => ({
     async send(input, delta) {
-      const signal = flag(input === '变体' ? liveDescription.replace(' ABC ', '  ａｂｃ  ') : liveDescription);
-      delta('知道了。\n[[');
-      delta(signal.slice(2, 18));
-      assert.match(lobby.snapshot().header, input === '变体' ? /HYGIENE:/ : /CLEAN$/);
-      delta(signal.slice(18));
-      return '知道了。\n' + signal;
+      latest=input;delta('知道了。');
+      assert.match(lobby.snapshot().header,input==='变体'?/HYGIENE:/:/CLEAN$/);
+      return '知道了。';
     },
+    steward:()=>stewardReply({hygiene:{flags:[latest==='变体'?liveDescription.replace(' ABC ','  ａｂｃ  '):liveDescription],reopens:[]}}),
     async close() {},
   }) });
   const removeListener = lobby.listen(() => assert.doesNotMatch(lobby.snapshot().body, /\[\[|HYGIENE_FLAG/));
@@ -93,12 +84,12 @@ test('实时写入后才亮灯；去重、带理由驳回留档、人工可重�
   await lobby.shutdown();
 }, 'ordo-hygiene-'));
 
-test('回复中断不入账；非最终 Agent 文本中的标记不冒充本轮信号', () => withWorkspace(async (workspace) => {
+test('回复中断不入账；正文标签原样显示而不被当作卫生协议', () => withWorkspace(async (workspace) => {
   const path = join(workspace, 'global', 'incidents.json');
   await writeFile(path, '[]\n');
   const lobby = await openLobby(workspace, { connect: async () => ({
     async send(input, delta) {
-      delta('读取中。\n' + flag(liveDescription));
+      delta('读取中。\n[[HYGIENE_FLAG: 正文示例，不是协议信号]]');
       if (input === '中断') throw new Error('测试：回复中断');
       delta('\n\n继续。');
       return '继续。';
@@ -109,12 +100,12 @@ test('回复中断不入账；非最终 Agent 文本中的标记不冒充本轮�
   await lobby.submit('中断');
   await lobby.submit('正常');
   assert.match(lobby.snapshot().header, /CLEAN$/);
-  assert.doesNotMatch(lobby.snapshot().body, /HYGIENE_FLAG|系统：卫生提醒/);
+  assert.match(lobby.snapshot().body,/\[\[HYGIENE_FLAG: 正文示例/);assert.doesNotMatch(lobby.snapshot().body,/系统：卫生提醒/);
   assert.equal(await readFile(path, 'utf8'), '[]\n');
   await lobby.shutdown();
 }, 'ordo-hygiene-'));
 
-test('复发可从其他模块重开原 ID，不切会话；重新结案必须使用新回执', () => withWorkspace(async (workspace) => {
+test('结构化复发可从其他模块重开原 ID，不切会话；重新结案必须使用新回执', () => withWorkspace(async (workspace) => {
   const file = join(workspace, 'global', 'incidents.json');
   await writeFile(file, JSON.stringify([
     { id: 'INC-PROXY', description: '代理重复 ECONNRESET' },
@@ -125,19 +116,12 @@ test('复发可从其他模块重开原 ID，不切会话；重新结案必须�
   await writeFile(join(evidence, 'old.md'), '首次连接复测：通过');
   await writeFile(join(evidence, 'new.md'), '第二次连接复测：通过');
   let calls = 0;
-  const presenter = await createPresenter(workspace, { initialModule: 'ops', refreshEvery: 0, async connect({ context }) {
-    assert.match(context, /incidents\.json.*按需核对相关 Incident/);
-    return { async send(input, delta) {
-      calls++;
-      const outcome = input === '复测' ? '\n[[INCIDENT_REOPEN: INC-PROXY | 同一场景复测再次出现 ECONNRESET]]'
-        : input === '中断' ? '\n[[INCIDENT_REOPEN: INC-PROXY | 未完成]]'
-        : '\n[[INCIDENT_REOPEN: INC-OTHER | 不得重开已驳回项]]';
-      const answer = '答复正文。' + outcome;
-      for (const char of answer) delta?.(char);
-      if (input === '中断') throw new Error('中断本轮');
-      return answer;
-    }, async close() {} };
-  } });
+  let latest;
+  const presenter = await createPresenter(workspace, {initialModule:'ops',refreshEvery:0,async connect({context,stewardContext}) {
+    assert.doesNotMatch(context,/incidents.json/);assert.match(stewardContext,/INC-PROXY/);
+    return {async send(input,delta){calls++;latest=input;delta?.('答复正文。');if(input==='中断')throw Error('中断本轮');return '答复正文。';},
+      steward:()=>stewardReply({hygiene:{flags:[],reopens:[{id:latest==='复测'?'INC-PROXY':'INC-OTHER',reason:'同一场景复测再次出现 ECONNRESET'}]}}),close(){}};
+  }});
   const disk = async () => (JSON.parse(await readFile(file, 'utf8')))[0];
   try {
     await presenter.submit('/incident close INC-PROXY old.md');
@@ -178,7 +162,7 @@ test('/close 全会话深审；拒绝无审批和预览后冲突，y 同批保�
   const lobby = await openLobby(workspace, { connect: async () => ({
     async send(input, delta, options) {
       if (!options?.outputSchema) {
-        const reply = input === '第一轮的用户原话' ? '早期回复。\n' + flag(liveDescription) : '后续回复。';
+        const reply = input === '第一轮的用户原话' ? '早期回复。' : '后续回复。';
         delta(reply);
         return reply;
       }
@@ -197,6 +181,7 @@ test('/close 全会话深审；拒绝无审批和预览后冲突，y 同批保�
         },
       });
     },
+    steward:()=>stewardReply({hygiene:{flags:[liveDescription],reopens:[]}}),
     async close() {},
   }) });
   for (const decision of ['n', '冲突', 'y']) {

@@ -1,3 +1,5 @@
+import { loadModuleContext } from '../src/core/context.js';
+import { scanModules } from '../src/core/modules.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,6 +12,10 @@ async function accept(workspace) {
   const samples = join(global, 'hygiene.md');
   const ledger = async () => JSON.parse(await readFile(index, 'utf8'));
   await writeFile(index, '[]\n');
+  const module=(await scanModules(workspace)).find(m=>m.id==='os');
+  const {context,stewardContext}=await loadModuleContext(workspace,module,{managed:true});
+  assert.doesNotMatch(context,/hygiene.md|incidents.json|HYGIENE_FLAG|INCIDENT_REOPEN|ordo_update/);
+  assert.ok(stewardContext.includes(testHygiene.trimEnd()));
   const lobby = await openLobby(workspace);
   const stop = lobby.listen(() => assert.doesNotMatch(lobby.snapshot().body, /\[\[HYGIENE_FLAG/));
   try {

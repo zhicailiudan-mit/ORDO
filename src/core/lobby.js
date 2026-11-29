@@ -141,7 +141,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
     lastStamp = stamp;
     workspaceUpdate = { modules, incidents, focus: next.focus };
     const desk=profile;
-    dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, connect,
+    dialogue = createDialogue({ workspace, directory: module.directory, context: baseContext, stewardContext:next.stewardContext, connect,
       learning: target.id !== 'ops' && target.foreground?.provider !== 'agy',
       foreground: () => module.foreground, proposeProfile:desk?.propose,
       retrieveProfile:target.foreground?.provider==='agy' && desk?.retrieve });
@@ -168,7 +168,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
       const context = [next.context, recovered].filter(Boolean).join('\n\n');
       if (next.learningStamp !== learningStamp) dialogue.clearLearningTarget();
       learningStamp = next.learningStamp;
-      baseContext = context;
+      baseContext = context; await dialogue.updateStewardContext(next.stewardContext);
       dialogue.updateContext(exam ? baseContext + '\n\n' + exam.overlay : baseContext);
     } else body = overview(modules, incidents);
     workspaceUpdate = { modules, incidents, focus };

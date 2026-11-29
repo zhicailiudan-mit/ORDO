@@ -103,7 +103,7 @@ test('导航当场显示最新保存进度和下一步，第一次实际提问�
   assert.deepEqual(questions, ['scheduler 怎么挑进程？']);
   assert.ok(connections[0].includes('STATUS: 已读完调度入口'));
   assert.ok(connections[0].includes('下一步：跟踪 scheduler 调用链。'));
-  assert.match(connections[0], /测试规则：用中文回答[\s\S]*hygiene\.md[\s\S]*测试记忆/);
+  assert.match(connections[0], /测试规则：用中文回答[\s\S]*测试记忆/);
   await lobby.submit('/use os');
   assert.equal(connections.length, 1);
   assert.equal(questions.length, 1);

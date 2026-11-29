@@ -1334,6 +1334,73 @@ details.turn-change[open] .turn-change-hint {
   color: var(--ink);
 }
 
+/* Out-of-band calibration state (.is-checking) & turn-input steer/tool parts */
+
+.entry-meta.is-checking {
+  color: var(--brass);
+}
+
+.entry-meta.is-checking .pulse-dot {
+  color: var(--brass);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.waiting-line.is-checking {
+  align-self: flex-start;
+  max-width: min(100%, var(--reading-line));
+  padding: 5px 11px;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 4px 4px 0;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--prose);
+  word-break: break-word;
+}
+
+.waiting-line.is-checking .pulse-dot {
+  color: var(--brass);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.input-part.input-steer {
+  border-color: var(--rule-strong);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 4px 4px 0;
+  background: var(--brass-bg);
+}
+
+.input-part.input-steer > h3 {
+  color: var(--brass);
+  background: transparent;
+  border-bottom-color: var(--rule);
+}
+
+.input-part.input-steer > h3::before {
+  content: "◇ ";
+  font-weight: 600;
+}
+
+.input-part.input-steer > pre {
+  color: var(--ink);
+}
+
+.input-part.input-tool {
+  border-left: 2px solid var(--rule-strong);
+  border-radius: 0 4px 4px 0;
+}
+
+.input-part.input-tool > h3 {
+  color: var(--prose);
+}
+
+@media (min-width: 720px) {
+  .waiting-line.is-checking {
+    font-size: var(--label-size);
+  }
+}
+
 /* --------------------------------------------------------------------------
    In-Stream Current Learning Step (details.learning-focus)
    Calm editorial reminder in the normal conversation path; hidden when null/exam.
@@ -1791,5 +1858,10 @@ details.learning-focus[open] .learning-focus-brief {
   button.route-node,
   .route-actions > button {
     transition: none;
+  }
+
+  .entry-meta.is-checking .pulse-dot,
+  .waiting-line.is-checking .pulse-dot {
+    animation: none;
   }
 }

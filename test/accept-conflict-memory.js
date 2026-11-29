@@ -1,3 +1,4 @@
+import { stewardReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -37,15 +38,15 @@ export async function verifyConflictMemoryWeb(page, { shots = {} } = {}) {
 
     const msg1 = '以后改为先看结构图再查关键行。';
     const msg2 = '排查锁时总是先记持有者；另外把旧流程改成先跑最小复现再看图。';
-    let calls = 0;
+    let calls = 0, evolution = null;
     const p = await createPresenter(workspace, {
       initialModule: 'os', refreshEvery: 0,
-      connect: async ({ proposeUpdate }) => ({
-        close() {}, refreshContext() {},
+      connect: async ({}) => ({
+        close() {}, refreshContext() {}, steward: () => stewardReply({ evolution }),
         async send(text, emit) {
-          calls++;
+          evolution = null; calls++;
           if (text.includes(msg1)) {
-            await proposeUpdate({
+            (evolution = {
               basis: 'durable_feedback',
               memories: [{ quote: msg1, conflictsWith: oldMem }],
               proposal: {
@@ -57,7 +58,7 @@ export async function verifyConflictMemoryWeb(page, { shots = {} } = {}) {
             const r = '已记录冲突记忆修订提案，等待你确认。'; emit(r); return r;
           }
           if (text.includes(msg2)) {
-            await proposeUpdate({
+            (evolution = {
               basis: 'durable_feedback',
               memories: [
                 { quote: addedMem, conflictsWith: null },

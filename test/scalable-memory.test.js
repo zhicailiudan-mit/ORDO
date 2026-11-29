@@ -10,7 +10,8 @@ import { memoryTopics, readMemoryTopic, archiveTopics } from '../src/core/memory
 import { topicFile } from '../src/core/archive-files.js';
 import { createDialogue } from '../src/core/dialogue.js';
 import { openCodexSession } from '../src/adapters/codex-session.js';
-import { filterHygieneReply } from '../src/core/hygiene.js';
+import { parseStewardTurn } from '../src/core/steward.js';
+import { stewardReply } from './steward-fixture.js';
 import { turnBasis } from '../src/core/workbench.js';
 import { consolidateMemory } from '../src/core/dream-consolidation.js';
 import { readEvolution, reflectModule, undoEvolution, decideEvolution, previewEvolution } from '../src/core/evolution.js';
@@ -49,7 +50,7 @@ test('全局 Core 记忆可选、紧随 operator 注入、热重载；私域与 
   assert.ok(context.indexOf('operator.md')<context.indexOf('全局核心记忆'));
   assert.ok(context.indexOf('全局核心记忆')<context.indexOf('focus.md'));
   assert.notEqual(await workspaceStamp(workspace,modules,os),before);
-  assert.match(context,/概念升维逃生阀/);assert.match(context,/layer=concept/);
+  assert.doesNotMatch(context,/layer=|\[\[STATE|hygiene.md/);
   await privateFixture(workspace);
   for(const module of (await scanModules(workspace)).filter(m=>['evolution','personal'].includes(m.id))) {
     await put(workspace,'modules/'+module.id+'/memory/hidden.md','# 隐私\nSECRET_TOPIC\n');
@@ -62,10 +63,11 @@ test('全局 Core 记忆可选、紧随 operator 注入、热重载；私域与 
   assert.doesNotMatch(await assembleContext(workspace,os),/全局核心记忆/);
 }));
 
-test('concept 尾标逐字符流式剥离，成功轮坐标经 turnBasis 暴露',()=>withWorkspace(async workspace=>{
-  const answer='用状态机与不变量描述计算模型。\n[[STATE: layer=concept | assumed=已知当前机制的输入输出]]';
-  for(let n=1;n<=answer.length;n++) assert.doesNotMatch(filterHygieneReply(answer.slice(0,n),true).text,/\[|STATE|layer=/);
+test('concept 结构化坐标不进入逐字符正文，成功轮坐标经 turnBasis 暴露',()=>withWorkspace(async workspace=>{
+  assert.deepEqual(parseStewardTurn(stewardReply({posture:{layer:'concept',assumed:'已知当前机制的输入输出'}}),{learning:true}).turnState,{layer:'concept',assumed:'已知当前机制的输入输出'});
+  const answer='用状态机与不变量描述计算模型。';
   const d=createDialogue({workspace,directory:join(workspace,'modules/os'),connect:async()=>({close(){},refreshContext(){},
+    steward:()=>stewardReply({posture:{layer:'concept',assumed:'已知当前机制的输入输出'}}),
     send(_text,emit){for(const c of answer)emit(c);return answer;}})});
   try {
     await d.speak('这里的通用计算模型是什么？',text=>assert.doesNotMatch(text,/STATE|\[\[/));
@@ -110,8 +112,9 @@ test('ordo_read_memory 走真实动态工具协议并记入本轮输入；EXAM�
   const d=createDialogue({workspace,directory,context:'测试上下文',connect:options=>openCodexSession(options,async(_dir,event,_fail,call)=>{
     handler=call;
     return {close(){},async request(method,p){
-      if(method==='thread/start'){wire=p;return {thread:{id:'thread',path:null}};}
+      if(method==='thread/start'){if(p.dynamicTools)wire=p;return {thread:{id:p.dynamicTools?'thread':'steward',path:null}};}
       if(method==='turn/start') {
+        if(p.threadId==='steward'){event('item/completed',{threadId:'steward',item:{type:'agentMessage',id:'s',text:stewardReply()}});event('turn/completed',{threadId:'steward',turn:{status:'completed'}});return {turn:{id:'s'}};}
         const id=String(++number);event('turn/started',{threadId:'thread',turn:{id}});
         const use=()=>handler({threadId:'thread',turnId:id,tool:'ordo_read_memory',arguments:{topic:'scheduler'}});
         if(p.input[0].text==='EXAM') await assert.rejects(use(),/不开放/);

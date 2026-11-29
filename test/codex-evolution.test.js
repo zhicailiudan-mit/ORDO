@@ -1,3 +1,7 @@
+import { stewardReply } from './steward-fixture.js';
+import { stewardTurnSchema } from '../src/core/steward.js';
+import { loadModuleContext } from '../src/core/context.js';
+import { scanModules } from '../src/core/modules.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -40,76 +44,54 @@ test('宿主 Skill 只在线程内去重禁用；清单为空或接口未实现�
   }
 }));
 
-test('当轮改进走原动态工具，成功原话后才发布；错线程、EXAM、收尾和迟到请求不得写入',()=>withWorkspace(async workspace=>{
-  const directory=join(workspace,'modules/os'),quote='以后都先给对象地图。';
-  let call,notify,opened,wire,turn=0;
-  const d=createDialogue({workspace,directory,context:'隔离改进工具',connect:o=>openCodexSession(o,async(_dir,event,_fail,tool)=>{
-    call=tool;notify=event;
-    return {close(){},async request(method,p){
-      if(method==='thread/start'){wire=p;return {thread:{id:'origin-thread',path:null}};}
-      if(method==='turn/start'){turn++;opened.resolve();return {turn:{id:String(turn)}};}
-      return {};
+test('同 RPC 双线程惰性启动、独立事件、低强度结构输出与透明耳语',async()=>{
+  let notify,fail,tool,turn=0;const calls=[],deltas=[],runs=[],inputs=[];
+  const session=await openCodexSession({directory:'.',context:'Actor 领域资料',stewardContext:'初始右脑',
+    loadSkill:async()=> '方法正文',readMemory:async()=> '经验正文',onModelRun:r=>runs.push(r)},async(_d,event,onFailure,onTool)=>{
+    notify=event;fail=onFailure;tool=onTool;
+    return {close(){},async request(method,p){calls.push([method,p]);
+      if(method==='skills/list')return {data:[{skills:[{path:'wild'},{path:'wild'}]}]};
+      if(method==='thread/start')return {thread:{id:p.dynamicTools?'actor':'steward',path:null},model:'selected',reasoningEffort:'high'};
+      if(method==='turn/start'){
+        const id='turn'+(++turn);queueMicrotask(()=>{
+          notify('item/completed',{threadId:p.threadId,turnId:id,item:{type:'agentMessage',id:'msg',text:p.threadId==='actor'?'自然回答':stewardReply()}});
+          notify('model/rerouted',{threadId:'steward',turnId:id,toModel:'must-not-leak'});
+          notify('turn/completed',{threadId:p.threadId,turn:{id,status:'completed'}});
+        });return {turn:{id}};
+      }return {};
     }};
-  })});
-  const args={basis:'durable_feedback',memories:[{quote,conflictsWith:null}],proposal:null};
-  const use=patch=>call({threadId:'origin-thread',turnId:String(turn),tool:'ordo_update',arguments:args,...patch});
-  let answer;
-  const start=async options=>{opened=Promise.withResolvers();answer=d.speak(quote,()=>{},[],options);await opened.promise;
-    notify('turn/started',{threadId:'origin-thread',turn:{id:String(turn)}});};
-  const finish=async()=>{
-    notify('item/completed',{threadId:'origin-thread',turnId:String(turn),item:{id:'msg'+turn,type:'agentMessage',text:'先给对象地图。'}});
-    notify('turn/completed',{threadId:'origin-thread',turn:{id:String(turn),status:'completed'}});await answer;
-  };
-  try{
-    await start();assert.ok(wire.dynamicTools.some(t=>t.name==='ordo_update'));
-    for(const patch of [{threadId:'other'},{turnId:'stale'},{namespace:'foreign'},
-      {arguments:{...args,memories:[{quote:'伪造的本人原话',conflictsWith:null}],extra:true}}])await assert.rejects(use(patch));
-    await use();assert.ok(!(await readFile(join(directory,'memory.md'),'utf8')).includes(quote));
-    await finish();assert.ok((await readFile(join(directory,'memory.md'),'utf8')).includes(quote));
-    await assert.rejects(use());
-    await start({mode:'EXAM'});await assert.rejects(use(),/本轮/);await finish();
-    opened=Promise.withResolvers();answer=d.liveSession.send('原会话收尾',undefined,{settling:true});await opened.promise;
-    notify('turn/started',{threadId:'origin-thread',turn:{id:String(turn)}});await assert.rejects(use());await finish();
-    assert.equal((await readFile(join(directory,'memory.md'),'utf8')).split(quote).length,2);
-  }finally{await d.close();}
-}));
-
-test('能力目标走原会话真实动态工具，校验当轮与结构，成功答复后发布；考核/收尾/迟到调用不得改目标',()=>withWorkspace(async workspace=>{
-  const target={ability:'能预测对象生命周期',criterion:'在新情境中独立指出创建与释放条件',boundary:'不考无关辅助分支'};
-  let tool, notify, turn=0, wire, answer, starts;
-  const d=createDialogue({workspace,directory:join(workspace,'modules/os'),context:'测试带读上下文',learning:true,
-    connect:o=>openCodexSession(o,async(_dir,event,_fail,call)=>{
-      tool=call;notify=event;
-      return {close(){},async request(method,p){
-        if(method==='thread/start'){wire=p;return {thread:{id:'thread',path:null}};}
-        if(method==='turn/start'){++turn;starts.resolve();return {turn:{id:String(turn)}};}
-        return {};
-      }};
-    }),
   });
-  const call=()=>({threadId:'thread',turnId:String(turn),tool:'ordo_learning_target',arguments:{target}});
-  const started=async (text,options)=>{starts=Promise.withResolvers();answer=d.speak(text,()=>{},[],options);await starts.promise;notify('turn/started',{threadId:'thread',turn:{id:String(turn)}});};
-  const finish=async()=>{notify('item/completed',{threadId:'thread',turnId:String(turn),item:{id:'msg'+turn,type:'agentMessage',text:'按实际资料带读。'}});notify('turn/completed',{threadId:'thread',turn:{id:String(turn),status:'completed'}});await answer;};
   try{
-    await started('深读');
-    assert.ok(wire.dynamicTools.some(t=>t.name==='ordo_learning_target'));
-    assert.equal((await tool(call())).success,true);assert.equal(d.learningTarget,null);
-    for(const patch of [{threadId:'foreign'}, {turnId:'stale'}, {namespace:'other'}, {arguments:{target:{...target,criterion:'only English'}}}, {arguments:{target,extra:true}}])
-      await assert.rejects(tool({...call(),...patch}));
-    await finish();assert.deepEqual(d.learningTarget,target);await assert.rejects(tool(call()));
-    await started('自然追问');await finish();assert.deepEqual(d.learningTarget,target);
-    await started('进入 EXAM',{mode:'EXAM'});
-    await assert.rejects(tool(call()),/不开放/);await finish();assert.equal(d.learningTarget,null);
-    const session=await d.getSession();starts=Promise.withResolvers();answer=session.send('收尾',undefined,{settling:true});await starts.promise;
-    notify('turn/started',{threadId:'thread',turn:{id:String(turn)}});
-    await assert.rejects(tool(call()));await finish();
-  }finally{await d.close();}
-}));
+    assert.equal(calls.filter(([m])=>m==='thread/start').length,1);
+    const left=calls.find(([m])=>m==='thread/start')[1];assert.deepEqual(left.dynamicTools.map(t=>t.name),['ordo_load_skill','ordo_read_memory']);
+    assert.doesNotMatch(JSON.stringify(left),/ordo_note|ordo_update|ordo_learning_target|\[\[STATE|HYGIENE_FLAG/);
+    await session.refreshSteward('待启动的最新右脑');
+    assert.equal(await session.send('问题',c=>deltas.push(c),{model:'selected',effort:'high'}),'自然回答');
+    assert.equal(calls.filter(([m])=>m==='thread/start').length,1);
+    const raw=await session.steward('当轮原话',{outputSchema:stewardTurnSchema});assert.deepEqual(JSON.parse(raw).hygiene,{flags:[],reopens:[]});
+    const right=calls.filter(([m])=>m==='thread/start')[1][1];assert.equal(right.developerInstructions,'待启动的最新右脑');
+    assert.equal(right.sandbox,'read-only');assert.equal(right.ephemeral,true);assert.equal(right.approvalPolicy,'never');assert.ok(!Object.hasOwn(right,'dynamicTools'));
+    assert.deepEqual(right.config.features,{shell_tool:false,unified_exec:false,goals:false,view_image:false,multi_agent:false});
+    assert.equal(right.config.web_search,'disabled');assert.equal(right.config.tools.experimental_request_user_input.enabled,false);assert.deepEqual(right.config.skills,left.config.skills);
+    const run=calls.filter(([m])=>m==='turn/start')[1][1];assert.equal(run.threadId,'steward');assert.equal(run.model,'selected');assert.equal(run.effort,'low');
+    assert.deepEqual(run.outputSchema,stewardTurnSchema);assert.deepEqual(run.sandboxPolicy,{type:'readOnly',networkAccess:false});
+    assert.deepEqual(deltas,['自然回答']);assert.deepEqual(runs,[{requestedModel:'selected',requestedEffort:'high'}]);
+    await session.refreshSteward('右脑已更新');await session.refreshSteward('右脑已更新');
+    await session.steer('先用通用模型解释，不沿用旧源码 SOP。');
+    await session.send('下一问',undefined,{onInput:p=>inputs.push(p)});
+    assert.deepEqual(inputs.filter(p=>p.kind==='steer'),[{kind:'steer',label:'带外校准提示',text:'先用通用模型解释，不沿用旧源码 SOP。'}]);
+    const injects=calls.filter(([m])=>m==='thread/inject_items');assert.deepEqual(injects.map(([,p])=>p.threadId),['steward','actor']);
+    assert.match(injects[1][1].items[0].content[0].text,/^\[ORDO 带外校准提示\]\n/);
+    for(const name of ['ordo_update','ordo_note','ordo_learning_target'])await assert.rejects(tool({threadId:'actor',turnId:'late',tool:name,arguments:{}}));
+    assert.equal(calls.filter(([m])=>m==='thread/start').length,2);
+  }finally{await session.close();}
+  await assert.rejects(session.steward('关闭后'),/关闭/);
+});
 
 test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、随问文件与工具返回分开；不存入 WAL',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'), initial='本次初始会话原文', update='文件已热更新的原文';
   const wire=[];let turn=0;
-  const connect=o=>openCodexSession(o,async(dir,notify,fail,tool)=>({
+  const connect=async o=>{const session=await openCodexSession(o,async(dir,notify,fail,tool)=>({
     close(){},async request(method,p){
       wire.push([method,p]);
       if(method==='thread/start')return {thread:{id:'t',path:null}};
@@ -126,7 +108,7 @@ test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、�
       }
       return {};
     },
-  }));
+  }));return {...session,steward:undefined};};
   await writeFile(join(directory,'skills/verified.md'),'由工具送入的具体正文。');
   const dialogue=createDialogue({workspace,directory,context:initial,connect});
   const speak=async (text,files=[],opts)=>{await dialogue.speak(text,()=>{},files,opts);return dialogue.lastJournalTurn.id;};
@@ -139,7 +121,7 @@ test('输入来自实际 Codex 报文：原始约定、注入更新、沿用、�
     assert.deepEqual(r.events.map(e=>e.kind),['message','image','tool']);
     assert.equal(r.events[0].text,wire.find(([m])=>m==='turn/start')[1].input[0].text);
     assert.match(r.events[0].text,/人工提供的资料\.pdf/);
-    assert.match(r.events[2].text,/^\[skills\/verified\.md · [a-f0-9]{20}\]\n\[作用域：仅服务本轮相关具体任务；后续回合若切换为简短问答、高维概念思辨或其它任务，自动忽略本规程的步骤与排版要求\]\n由工具送入的具体正文。$/u);
+    assert.match(r.events[2].text,/^\[skills\/verified\.md · [a-f0-9]{20}\]\n由工具送入的具体正文。$/u);
     assert.equal(dialogue.lastJournalTurn.skills.length,1);
     assert.doesNotMatch(JSON.stringify(r),/DO_NOT_ECHO_IMAGE_PATH|模型回复，不是输入/);
     dialogue.updateContext(update);
@@ -216,90 +198,64 @@ test('动态工具只服务于实际普通会话中的当轮、无命名空间�
   await session.close(); await assert.rejects(callback(call));
 });
 
-// Opt in with an exact native binary. The isolated CODEX_HOME has no credentials;
-// the only provider is a loopback fixture which never forwards requests.
-test('本机 App Server 同一线程：实际投放 Skill 后用受限的结构化回合收尾', { skip: !process.env.ORDO_CODEX_ACCEPT_BIN }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'ordo-rpc-')), home = join(root, 'home'), dir = join(root, 'module');
-  await Promise.all([mkdir(home), mkdir(dir)]);
-  const requests = [];
-  const server = createServer(async (req, res) => {
-    if (!req.url.endsWith('/responses')) { res.writeHead(404); res.end(); return; }
-    const chunks = []; for await (const chunk of req) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
-    requests.push(body);
-    const n = requests.length, answer = n === 1 ? {
-      type: 'function_call', id: 'fc_1', name: 'ordo_load_skill', arguments: '{"id":"trace"}', call_id: 'c1',
-    } : n === 2 ? {type:'function_call',id:'fc_2',name:'ordo_update',call_id:'c2',
-      arguments:JSON.stringify({basis:'execution_lapse',memories:[],proposal:null})}
-      : { type: 'message', id: 'msg' + n, role: 'assistant', content: [{ type: 'output_text', text: '本机回执' }] };
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const emit = (type, fields) => res.write('data: ' + JSON.stringify({ type, ...fields }) + '\n\n');
-    emit('response.created', { response: { id: 'r' + n } });
-    emit('response.output_item.added', { output_index: 0, item: answer });
-    emit('response.output_item.done', { output_index: 0, item: answer });
-    emit('response.completed', { response: { id: 'r' + n, status: 'completed', output: [answer] } });
-    res.end();
+// Isolated CODEX_HOME has no credentials. The provider is a loopback SSE fixture only.
+test('本机 App Server 双脑回环：只读 Actor 工具、独立 JSON Steward、资产与耳语注入', {skip:!process.env.ORDO_CODEX_ACCEPT_BIN}, ()=>withWorkspace(async workspace=>{
+  const root=await mkdtemp(join(tmpdir(),'ordo-rpc-')),home=join(root,'home');await mkdir(home);
+  const directory=join(workspace,'modules/os'),requests=[],wire=[],quote='以后先讲对象地图。';
+  let actorResponses=0;
+  const server=createServer(async(req,res)=>{
+    if(!req.url.endsWith('/responses')){res.writeHead(404).end();return;}
+    const chunks=[];for await(const c of req)chunks.push(c);
+    const body=JSON.parse(Buffer.concat(chunks));requests.push(body);
+    const right=Boolean(body.text?.format?.schema),n=requests.length;
+    let answer;
+    if(!right && ++actorResponses===1)answer={type:'function_call',id:'fc1',call_id:'c1',name:'ordo_load_skill',arguments:'{"id":"trace"}'};
+    else {
+      const text=right?stewardReply({posture:{layer:'overview',assumed:'已知当前对象'},steer:'下一轮先给对象地图。',
+        evolution:requests.filter(r=>r.text?.format?.schema).length===1?{basis:'durable_feedback',memories:[{quote,conflictsWith:null}],proposal:null}:null}):'本机自然回答';
+      answer={type:'message',id:'msg'+n,role:'assistant',content:[{type:'output_text',text}]};
+    }
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    const emit=(type,fields)=>res.write('data: '+JSON.stringify({type,...fields})+'\n\n');
+    emit('response.created',{response:{id:'r'+n}});emit('response.output_item.added',{output_index:0,item:answer});
+    emit('response.output_item.done',{output_index:0,item:answer});emit('response.completed',{response:{id:'r'+n,status:'completed',output:[answer]}});res.end();
   });
-  server.listen(0, '127.0.0.1'); await once(server, 'listening');
-  const url = 'http://127.0.0.1:' + server.address().port + '/v1';
-  const opts = { CODEX_HOME: home, CODEX_BIN: process.env.ORDO_CODEX_ACCEPT_BIN, OPENAI_BASE_URL: url,
-    HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '', NO_PROXY: '127.0.0.1,localhost' };
-  const prior = Object.fromEntries(Object.keys(opts).map((k) => [k, process.env[k]]));
-  Object.assign(process.env, opts);
-  const sessions = [];
-  try {
-    const config = 'model="fixture-model"\nmodel_provider="fixture"\n[model_providers.fixture]\n' +
-      `name="fixture"\nbase_url=${JSON.stringify(url)}\nwire_api="responses"\nstream_max_retries=0\nrequest_max_retries=0\n`;
-    await writeFile(join(home, 'config.toml'), config);
-    const external=join(home,'skills/fixture-host-skill/SKILL.md'), marker='HOST_SKILL_SHOULD_NOT_BE_INJECTED';
-    await mkdir(join(home,'skills/fixture-host-skill'),{recursive:true});
-    await writeFile(external,'---\nname: fixture-host-skill\ndescription: '+marker+'\n---\n仅隔离宿主技能。\n');
-    const samePath=path=>path.replaceAll('\\','/')===external.replaceAll('\\','/');
-    // Refuse to send even a fixture question unless this real thread resolved our local provider.
-    const threadIds=[];
-    const connect = async (...args) => {
-      const rpc = await openCodexRpc(...args);
-      return { ...rpc, request: async (method, params) => {
-        if(method==='turn/start') threadIds.push(params.threadId);
-        const result = await rpc.request(method, params);
-        if(method==='skills/list') assert.ok(result.data.some(d=>d.skills.some(s=>samePath(s.path))));
-        if (method === 'thread/start') {
-          assert.equal(result.modelProvider, 'fixture');
-          assert.ok(params.config.skills.config.some(s=>samePath(s.path) && s.enabled===false));
-        }
-        return result;
-      } };
+  server.listen(0,'127.0.0.1');await once(server,'listening');const url='http://127.0.0.1:'+server.address().port+'/v1';
+  const opts={CODEX_HOME:home,CODEX_BIN:process.env.ORDO_CODEX_ACCEPT_BIN,OPENAI_BASE_URL:url,HTTP_PROXY:'',HTTPS_PROXY:'',ALL_PROXY:'',NO_PROXY:'127.0.0.1,localhost'};
+  const prior=Object.fromEntries(Object.keys(opts).map(k=>[k,process.env[k]]));Object.assign(process.env,opts);
+  let d;
+  try{
+    const config='model="fixture-model"\nmodel_provider="fixture"\n[model_providers.fixture]\nname="fixture"\nbase_url='+JSON.stringify(url)+'\nwire_api="responses"\nstream_max_retries=0\nrequest_max_retries=0\n';
+    await writeFile(join(home,'config.toml'),config);
+    const external=join(home,'skills/fixture-host-skill/SKILL.md'),marker='HOST_SKILL_MUST_NOT_LEAK';
+    await mkdir(join(home,'skills/fixture-host-skill'),{recursive:true});await writeFile(external,'---\nname: fixture-host-skill\ndescription: '+marker+'\n---\n隔离野生技能。\n');
+    const module=(await scanModules(workspace)).find(m=>m.id==='os'),context=await loadModuleContext(workspace,module,{managed:true});
+    let connections=0;
+    const connect=async(...args)=>{
+      connections++;const rpc=await openCodexRpc(...args);
+      return {...rpc,async request(method,p){wire.push([method,p]);const result=await rpc.request(method,p);
+        if(method==='thread/start'){assert.equal(result.modelProvider,'fixture');assert.ok(p.config.skills.config.some(s=>s.enabled===false));}return result;}};
     };
-    let run, update;
-    const inputs=createTurnInputs(), initial='仅送本机协议夹具的 ORDO 约定';
-    const normal = await openCodexSession({ directory: dir, context:initial, loadSkill: async () => '方法正文版本-A', recordNote:()=> '候选',
-      proposeUpdate:args=>{update=args;return '当前普通回合的暂存回执';},
-      onModelRun(r) { run = r; } }, connect);
-    sessions.push(normal);
-    assert.equal(await normal.send('用合适的方法', undefined, {model:'fixture-model',effort:'high',onInput:inputs.start('verified')}), '本机回执');
-    const capture=inputs.read('verified');
-    assert.equal(capture.context.text,initial);
-    assert.ok(!JSON.stringify(requests[0]).includes(marker));
-    assert.equal(await readFile(join(home,'config.toml'),'utf8'),config);
-    assert.ok(JSON.stringify(requests[0]).includes(capture.context.text));
-    assert.ok(JSON.stringify(requests[0].input).includes(capture.events[0].text));
-    assert.equal(capture.events[1].label,'ordo_load_skill');
-    assert.ok(JSON.stringify(requests[1].input).includes(capture.events[1].text));
-    assert.equal(run.requestedModel, requests[0].model); assert.equal(run.requestedEffort, 'high');
-    assert.ok(JSON.stringify(requests[1].input).includes('方法正文版本-A'));
-    assert.ok(requests[0].tools.some(t=>t.name==='ordo_note'));
-    assert.ok(requests[0].tools.some(t=>t.name==='ordo_update'));
-    assert.deepEqual(update,{basis:'execution_lapse',memories:[],proposal:null});
-    assert.equal(capture.events[2].label,'ordo_update');
-    assert.ok(JSON.stringify(requests[2].input).includes(capture.events[2].text));
-    assert.doesNotMatch(JSON.stringify(requests[0].tools),/ordo_read_profile|profile_read/);
-    assert.equal(await normal.send('回顾本次对话',undefined,{settling:true,outputSchema:reviewSchema}),'本机回执');
-    assert.equal(threadIds.length,2);assert.equal(new Set(threadIds).size,1);
-    assert.deepEqual(requests.at(-1).text.format.schema,reviewSchema);
-  } finally {
-    await Promise.all(sessions.map((s) => s.close()));
-    server.closeAllConnections(); await new Promise((ok) => server.close(ok));
-    for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-    await rm(root, { recursive: true, force: true, maxRetries: 4 });
+    d=createDialogue({workspace,directory,...context,foreground:()=>({model:'fixture-model',effort:'high'}),connect:o=>openCodexSession(o,connect)});
+    const delta=[];await d.speak(quote,s=>delta.push(s));
+    assert.equal(d.completedTurns[0].assistant,'本机自然回答');assert.ok(delta.every(s=>!s.includes('posture')));
+    assert.ok((await readFile(join(directory,'memory.md'),'utf8')).includes(quote));assert.equal(d.turnChange.assets[0].triggers[0].quote,quote);
+    const next=await loadModuleContext(workspace,module,{managed:true});d.updateContext(next.context);await d.updateStewardContext(next.stewardContext);
+    await d.speak('继续',()=>{});assert.equal(connections,1);
+    const starts=wire.filter(([m])=>m==='thread/start').map(([,p])=>p),turns=wire.filter(([m])=>m==='turn/start').map(([,p])=>p);
+    assert.equal(starts.length,2);assert.equal(new Set(turns.map(t=>t.threadId)).size,2);
+    assert.deepEqual(starts[0].dynamicTools.map(t=>t.name),['ordo_load_skill','ordo_read_memory']);
+    assert.doesNotMatch(JSON.stringify(starts[0]),/\[\[STATE|\[\[EPISODE|HYGIENE_FLAG|INCIDENT_REOPEN|incidents.json|hygiene.md|ordo_update|ordo_learning_target|ordo_note/);
+    assert.ok(!Object.hasOwn(starts[1],'dynamicTools'));assert.equal(starts[1].config.web_search,'disabled');assert.equal(starts[1].config.features.shell_tool,false);
+    for(const t of turns.filter(t=>t.outputSchema)){assert.equal(t.effort,'low');assert.deepEqual(t.outputSchema,stewardTurnSchema);assert.deepEqual(t.sandboxPolicy,{type:'readOnly',networkAccess:false});}
+    const rightRequests=requests.filter(r=>r.text?.format?.schema);assert.equal(rightRequests.length,2);assert.ok(rightRequests.every(r=>r.reasoning.effort==='low'));
+    assert.ok(rightRequests.every(r=>(r.tools??[]).length===0),JSON.stringify(rightRequests.map(r=>r.tools)));assert.ok(requests.every(r=>!JSON.stringify(r).includes(marker)));
+    assert.ok(wire.some(([m,p])=>m==='thread/inject_items' && p.threadId===turns[0].threadId && p.items[0].content[0].text.includes(quote)));
+    const input=d.readTurnInput(d.lastJournalTurn.id);assert.ok(input.events.some(e=>e.kind==='steer' && e.text==='下一轮先给对象地图。'));
+    assert.ok(requests.some(r=>JSON.stringify(r.input).includes('ORDO 带外校准提示')));assert.equal(await readFile(join(home,'config.toml'),'utf8'),config);
+  }finally{
+    await d?.close();server.closeAllConnections();await new Promise(ok=>server.close(ok));
+    for(const [k,v]of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+    await rm(root,{recursive:true,force:true,maxRetries:4});
   }
-});
+}));
