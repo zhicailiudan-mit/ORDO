@@ -7,15 +7,8 @@ import { readSkillByName, skillVersion } from './skills.js';
 import { createTurnInputs } from './turn-inputs.js';
 import { learningTarget as validateTarget } from './learning-target.js';
 import { stageTurnUpdate, publishTurnUpdate } from './turn-update.js';
-
-function attachmentPrompt(text, attachments) {
-  const files = attachments.filter(({ type }) => type !== 'image');
-  if (!files.length) return text;
-  return '[本轮本地文件附件]\n' + JSON.stringify(files) +
-    (files.some(({ type }) => type === 'doc') ? '\nPDF/PPT 只读取用户所问的页码或章节，先定位相关部分，不全量展开。' : '') +
-    '\n\n' + text;
-}
-
+import { privateDirectory, readMemoryTopic } from './memory-topics.js';
+import { attachmentPrompt } from './dialogue-input.js';
 export function createDialogue({ workspace, directory, context, connect, foreground, proposeProfile, retrieveProfile, learning = false }) {
   const transcript = [];
   const inputs = createTurnInputs();
@@ -23,7 +16,14 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   let journal = createJournal(directory);
   const completedTurns = [];
   let offered, currentUser, readsLeft = 0, lastJournalTurn;
-  let target = null, targetDraft = null, candidate, currentId, currentConfig, turnChange;
+  let target = null, targetDraft = null, candidate, currentId, currentConfig, turnChange, currentMode;
+  async function readMemory(args) {
+    const current=delivery;
+    if (!current || !currentUser || closed) throw Error('本轮不开放长期经验档案。');
+    const text=await readMemoryTopic(directory,args,{mode:currentMode,privateModule:foreground?.()?.provider==='agy'});
+    if (current!==delivery || closed) throw Error('本轮已经结束。');
+    return text;
+  }
   async function proposeUpdate(args, active = () => true) {
     const current = delivery;
     if (!current || !currentUser || closed || !active()) throw Error('本轮不开放持久改进工具。');
@@ -68,7 +68,6 @@ export function createDialogue({ workspace, directory, context, connect, foregro
   }
   let session, sentContext;
   let closed = false;
-
   async function getSession() {
     if (closed) return undefined;
     if (session) {
@@ -79,6 +78,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       return session;
     }
     const opened = await connect({ directory, context, foreground:foreground?.(), loadSkill, recordNote, proposeUpdate,
+      ...(!await privateDirectory(directory) && {readMemory}),
       ...(learning && {reportLearningTarget}),
       ...(retrieveProfile && {readProfile}), onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) {
@@ -96,7 +96,6 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     sentContext = context;
     return session;
   }
-
   return {
     transcript,
     get lastJournalTurn() { return lastJournalTurn; },
@@ -111,6 +110,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     completedTurns, get lostTurns(){return lostTurns;},
     updateContext(next) { context = next; },
     async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [], excerpt, index } = {}) {
+      currentMode = mode;
       targetDraft = mode !== 'EXAM' ? target : null;
       target = null;
       if (foreground?.()?.provider === 'agy' && attachments.some(a => a.type !== 'image')) throw Error('私人模块只发送本轮输入或主动选择的图片，不向模型传文件路径。');

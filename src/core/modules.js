@@ -2,6 +2,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { parse } from 'yaml';
 
+export const isPrivateModule = module => module.id === 'evolution' || module.foreground?.provider === 'agy' || Boolean(module.profile);
+
 export function stateSummary(state, path = 'state.md') {
   const lines = state.replace(/\r?\n$/, '').split(/\r?\n/);
   const status = lines[0].replace(/^\uFEFF/, '');

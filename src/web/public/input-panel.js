@@ -1,7 +1,7 @@
 import {fetchInput} from './api.js';
 import {el,part,button} from './detail-ui.js';
 
-const LAYERS = { overview: '全貌定位', mechanism: '机制流转', local: '局部深挖', skeleton: '代码骨架' };
+const LAYERS = { overview: '全貌定位', mechanism: '机制流转', local: '局部深挖', skeleton: '代码骨架', concept: '高维抽象' };
 const EPISODES = {
   mismatch: { label: 'Δ 错位转向', cls: 'is-mismatch' },
   shift: { label: '⇄ 当轮换挡', cls: 'is-shift' },

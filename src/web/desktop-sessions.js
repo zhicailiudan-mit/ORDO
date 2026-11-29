@@ -57,4 +57,12 @@ export function desktopSessions(directory, { now = Date.now } = {}) {
   };
 }
 
-export const desktopCookie = req => /(?:^|;\s*)ordo_desktop=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
+export function cookieName(kind, actualPort = 43171) {
+  if (!['desktop','phone'].includes(kind) || !Number.isInteger(actualPort) || actualPort < 1 || actualPort > 65535)
+    throw Error('Cookie 需要实际监听端口。');
+  return 'ordo_' + kind + (actualPort === 43171 ? '' : '_' + actualPort);
+}
+const cookie = (req, kind, port) => new RegExp('(?:^|;\\s*)' + cookieName(kind, port) + '=([a-f0-9]{64})(?:;|$)', 'u')
+  .exec(req.headers.cookie || '')?.[1];
+export const desktopCookie = (req, actualPort) => cookie(req, 'desktop', actualPort);
+export const phoneCookie = (req, actualPort) => cookie(req, 'phone', actualPort);

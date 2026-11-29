@@ -179,7 +179,11 @@ function showAttachment(next) {
     els.attachmentThumb.src = next.url;
     els.attachmentName.textContent = next.file.name || '已选图片';
     els.attachmentSize.textContent = formatBytes(next.file.size);
-  } else els.attachmentThumb.removeAttribute('src');
+  } else {
+    els.attachmentThumb.removeAttribute('src');
+    els.attachmentName.textContent = '';
+    els.attachmentSize.textContent = '';
+  }
   els.attachmentBar.hidden = !next;
   updateComposerControls();
 }
@@ -524,6 +528,8 @@ function stopStream() {
 function enterAuthRequired(message = '') {
   stopStream();
   modelPicker.close();
+  const preserveLocal = isLocalDesktopOrigin();
+  const scope = draftScope(state);
   const hadSession = hasConnectedOnce || Boolean(state);
   state = null;
   activeModule = null;
@@ -547,10 +553,27 @@ function enterAuthRequired(message = '') {
   pendingDecision = null;
   pendingClose = null;
   pendingExitCleanup = null;
-  for (const saved of parkedDrafts.values()) if (saved.attached) URL.revokeObjectURL(saved.attached.url);
-  parkedDrafts.clear();
-  els.messageInput.value = '';
-  clearAttachment();
+  if (preserveLocal) {
+    for (const saved of parkedDrafts.values()) if (saved.attached) saved.attached.imageId = null;
+    if (scope && !scope.includes('\0') && (els.messageInput.value || attached)) {
+      const prev = parkedDrafts.get(scope);
+      if (prev?.attached && prev.attached.url !== attached?.url) URL.revokeObjectURL(prev.attached.url);
+      parkedDrafts.set(scope, {
+        text: els.messageInput.value,
+        attached: attached ? { ...attached, imageId: null } : null,
+        pendingSend: null,
+      });
+    } else if (attached) {
+      URL.revokeObjectURL(attached.url);
+    }
+    els.messageInput.value = '';
+    showAttachment(null);
+  } else {
+    for (const saved of parkedDrafts.values()) if (saved.attached) URL.revokeObjectURL(saved.attached.url);
+    parkedDrafts.clear();
+    els.messageInput.value = '';
+    clearAttachment();
+  }
   renderAll();
 }
 

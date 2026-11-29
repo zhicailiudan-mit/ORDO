@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readArchiveFile } from './archive-files.js';
+import { readArchiveFile, readGlobalArchiveFile } from './archive-files.js';
 import { formatGoal, readGoal } from './goal.js';
 import { hygieneProtocol, readHygiene } from './hygiene.js';
-import { readState } from './modules.js';
+import { isPrivateModule, readState } from './modules.js';
+import { memoryTopics } from './memory-topics.js';
 import { formatSkillInventory, scanSkills } from './skills.js';
 import { learningProtocol } from './learning-target.js';
 import { turnStateProtocol } from './turn-state.js';
@@ -19,8 +20,9 @@ export async function readFocus(workspace) {
 
 export async function loadModuleContext(workspace, module, { hygieneSignals = true, managed = false } = {}) {
   const { directory, id, name, resources } = module;
+  const privateModule = isPrivateModule(module);
   const global = join(workspace, 'global');
-  const [operator, focus, hygiene, goal, { state, status }, memory, skills] = await Promise.all([
+  const [operator, focus, hygiene, goal, { state, status }, memory, skills, globalMemory, topics] = await Promise.all([
     readFile(join(global, 'operator.md'), 'utf8'),
     readFocus(workspace),
     readHygiene(workspace),
@@ -32,12 +34,14 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
         throw error;
       }),
     scanSkills(workspace, directory),
+    privateModule ? null : readGlobalArchiveFile(workspace, 'memory.md'),
+    privateModule ? [] : memoryTopics(directory),
   ]);
-  const privateModule = module.foreground?.provider === 'agy';
   const allowedSkills = privateModule ? skills.filter(s => s.scope === 'module') : skills;
   const context = [
     `[当前模块]\n${id} · ${name}`,
     !privateModule && `[全局工作提示词：operator.md]\n${operator.trimEnd()}`,
+    !privateModule && globalMemory?.trim() && `[全局核心记忆：跨模块认知与行为校准 · global/memory.md]\n${globalMemory.trimEnd()}`,
     !privateModule && `[全局焦点：focus.md]\n${focus.trimEnd()}`,
     !privateModule && `[全局工程卫生：hygiene.md]\n${hygiene.trimEnd()}`,
     !privateModule && hygieneSignals && hygieneProtocol(join(global, 'incidents.json')),
@@ -49,6 +53,7 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     privateModule ? goal?.digest && '[本模块目标与身份]\n' + goal.digest : formatGoal(goal),
     `[模块状态：state.md]\n${state.trimEnd()}`,
     memory && `[模块记忆：memory.md]\n${memory.trimEnd()}`,
+    topics.length && `[模块长期经验档案目录（按需用 ordo_read_memory 读取）]\n${topics.map(t=>'- '+t.topic+'：'+t.title).join('\n')}`,
     `[可用 Skill 清单（同名时模块优先，正文按需读取）]\n${formatSkillInventory(allowedSkills)}`,
     !privateModule && `[外部资料路径]\n${Object.entries(resources).map(([label, path]) => `${label}: ${path}`).join('\n') || '无'}`,
   ].filter(Boolean).join('\n\n');

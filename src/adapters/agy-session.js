@@ -35,11 +35,18 @@ function isJson(value,s) {
     (s.required??[]).every(k=>Object.hasOwn(value,k))&&Object.keys(value).every(k=>Object.hasOwn(s.properties,k)?isJson(value[k],s.properties[k]):s.additionalProperties!==false);
   return s.type==='integer'?Number.isSafeInteger(value):typeof value===s.type;
 }
-export async function openAgySession({foreground,context,loadSkill,recordNote,readProfile,proposeUpdate,onModelRun}, makeRpc=openAgyRpc) {
+export async function openAgySession({foreground,context,loadSkill,recordNote,readProfile,readMemory,proposeUpdate,onModelRun}, makeRpc=openAgyRpc) {
   const {model,effort}=foreground;
   let sid,run,initial,contextPending=true,closed=false,lastContext;
   const active=()=>!closed&&run&&!run.cancelled&&!run.structured;
   const scoped=await agyTools({loadSkill,recordNote,observe:()=>active()?run.onInput:null,
+    readMemory:foreground.provider!=='agy' && readMemory ? async args=>{
+      const turn=run;
+      if(!active()) throw Error('本轮不开放长期经验档案。');
+      const text=await readMemory(args);
+      if(!active() || turn!==run) throw Error('本轮已结束。');
+      return text;
+    }:undefined,
     proposeUpdate:proposeUpdate && (async args=>{
       const turn=run;
       if(!active())throw Error('本轮不开放持久改进工具。');

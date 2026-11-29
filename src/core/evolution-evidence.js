@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { stateSummary } from './modules.js';
 import { consolidationSchema } from './dream-consolidation.js';
+import { topicArchivesSchema } from './memory-topics.js';
+import { globalPromotionSchema } from './global-promotion.js';
 
 const string = { type: 'string' };
 const array = (items) => ({ type: 'array', items });
@@ -17,9 +19,12 @@ export const reviewSchema = object({
   memories: { ...array(object({ turn: string, quote: string, conflictsWith: optional(string) })), maxItems: 4 },
   proposal: optional(patchSchema),
   consolidation: optional(consolidationSchema),
+  topicArchives: topicArchivesSchema,
+  globalPromotion: optional(globalPromotionSchema),
   observations: array(object({ id: string, turn: string,
     status: oneOf('not_loaded', 'recurred', 'behavior_changed', 'inconclusive'), note: string, evidence })),
 });
+reviewSchema.required = reviewSchema.required.filter(k=>!['topicArchives','globalPromotion'].includes(k));
 
 export function clean(value, max = 4000, empty = false) {
   if (typeof value !== 'string' || value.length > max || !empty && !value.trim() ||

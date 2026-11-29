@@ -2,6 +2,7 @@ import { codexSandbox } from './codex.js';
 import { openCodexRpc } from './codex-rpc.js';
 import { learningTargetTool } from '../core/learning-target.js';
 import { turnUpdateTool } from '../core/turn-update.js';
+import { readMemoryTool } from '../core/memory-topics.js';
 
 const toolLabels = {
   webSearch: '联网检索', commandExecution: '运行命令', fileChange: '处理文件',
@@ -35,12 +36,11 @@ export async function readCodexModels(directory) {
 }
 
 export const turnInterrupted = 'ORDO_TURN_INTERRUPTED';
-
 function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
 
-export async function openCodexSession({ directory, context, loadSkill, recordNote, reportLearningTarget, proposeUpdate, onModelRun }, connect = openCodexRpc) {
+export async function openCodexSession({ directory, context, loadSkill, recordNote, readMemory, reportLearningTarget, proposeUpdate, onModelRun }, connect = openCodexRpc) {
   let threadId, active, settings, contextState = 'initial';
 
   function tryInterrupt(run) {
@@ -106,20 +106,21 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
     let text;
     try {
       if (call.tool === 'ordo_note' && recordNote) text = await recordNote(call.arguments);
+      else if (call.tool === 'ordo_read_memory' && readMemory) text = await readMemory(call.arguments);
       else if (call.tool === 'ordo_update' && proposeUpdate) text = await proposeUpdate(call.arguments,()=>active===run && !run.cancelled && !run.finished);
       else if (call.tool === 'ordo_learning_target' && reportLearningTarget) text = await reportLearningTarget(call.arguments);
       else if (call.tool === 'ordo_load_skill' && loadSkill && typeof call.arguments?.id === 'string' &&
         Object.keys(call.arguments).length === 1) text = await loadSkill(call.arguments.id);
       else throw new Error('本轮没有此 Skill 调用。');
     } catch (error) {
-      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill','ordo_learning_target','ordo_update'].includes(call.tool))
+      if (run === active && !run.cancelled && ['ordo_note','ordo_load_skill','ordo_read_memory','ordo_learning_target','ordo_update'].includes(call.tool))
         run.onInput?.({kind:'tool',label:call.tool,text:error.message});
       throw error;
     }
     if (run === active && !run.cancelled) run.onInput?.({kind:'tool',label:call.tool,text});
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
-  const useSkill=Boolean(loadSkill), targetTools = [...(reportLearningTarget ? [learningTargetTool] : []),...(proposeUpdate ? [turnUpdateTool] : [])];
+  const useSkill=Boolean(loadSkill), targetTools = [...(readMemory ? [readMemoryTool] : []),...(reportLearningTarget ? [learningTargetTool] : []),...(proposeUpdate ? [turnUpdateTool] : [])];
   const rpc = await connect(directory, onEvent, (error) => active?.reject(error), useSkill ? tool : undefined);
   try {
     const opened = await rpc.request('thread/start', {
@@ -138,7 +139,6 @@ export async function openCodexSession({ directory, context, loadSkill, recordNo
     await rpc.close();
     throw error;
   }
-
   return {
     get settings() { return settings; },
     async models() { return { settings, models: await modelCatalog(rpc) }; },

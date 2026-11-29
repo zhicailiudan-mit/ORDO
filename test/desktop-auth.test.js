@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
-import { desktopAge, desktopSessions } from '../src/web/desktop-sessions.js';
+import { cookieName, desktopAge, desktopCookie, desktopSessions, phoneCookie } from '../src/web/desktop-sessions.js';
 
 test('限期桌面凭据：重载、轮换、到期拒绝，磁盘只留凭据摘要',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'resident');
@@ -32,10 +32,11 @@ test('限期桌面凭据：重载、轮换、到期拒绝，磁盘只留凭据�
 
 test('常驻宿主重开保留已授权桌面浏览器，不恢复一次性入口或备用配对',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'resident'), origin='https://fixture.test:43171';
-  let web, presenter;
+  let web, presenter, port=0;
   async function start(options={desktopAuthDir:directory}) {
     presenter=await createPresenter(workspace,{refreshEvery:0,connect:async()=>{throw Error('不应调用模型');}});
-    web=await openWeb(presenter,{workspace,port:0,origin,deviceTrust:async()=>undefined,...options});
+    web=await openWeb(presenter,{workspace,port,origin,deviceTrust:async()=>undefined,...options});
+    port=Number(new URL(web.url).port);
   }
   async function stop() { await web?.close(); await presenter?.shutdown(); }
   const state=(cookie='',headers={})=>new Promise((resolve,reject)=>{
@@ -51,7 +52,7 @@ test('常驻宿主重开保留已授权桌面浏览器，不恢复一次性入�
     await start();
     assert.equal((await state()).status,401);
     const response=await login(), cookie=response.headers.get('set-cookie').split(';')[0];
-    assert.equal(response.status,200); assert.match(cookie,/^ordo_desktop=/u);
+    assert.equal(response.status,200); assert.ok(cookie.startsWith('ordo_desktop_'+port+'='));
     assert.match(response.headers.get('set-cookie'),/HttpOnly; SameSite=Strict; Max-Age=2592000/u);
     const otherCookie=(await login()).headers.get('set-cookie').split(';')[0];
     const paired=(await post('/api/pair',{code:web.code})).headers.get('set-cookie').split(';')[0];
@@ -80,4 +81,34 @@ test('常驻宿主重开保留已授权桌面浏览器，不恢复一次性入�
     await stop(); await start({});
     assert.equal((await state(temporary)).status,401,'独立临时宿主的桌面授权只存在进程内');
   } finally { await stop(); }
+}));
+
+test('同主机默认与随机端口 Cookie 共存，只读取实际监听端口且不签发常驻 Cookie',()=>withWorkspace(async workspace=>{
+  const presenter=await createPresenter(workspace,{refreshEvery:0});
+  const web=await openWeb(presenter,{workspace,port:0,deviceTrust:async()=>undefined});
+  try {
+    const port=Number(new URL(web.url).port), a='a'.repeat(64),b='b'.repeat(64);
+    for(const kind of ['desktop','phone']) {
+      assert.equal(cookieName(kind,43171),'ordo_'+kind);
+      assert.equal(cookieName(kind,port),'ordo_'+kind+'_'+port);
+      const parse=kind==='desktop'?desktopCookie:phoneCookie;
+      const req={headers:{cookie:`ordo_${kind}=${a}; ordo_${kind}_${port}=${b}`}};
+      assert.equal(parse(req,43171),a);assert.equal(parse(req,port),b);
+      assert.equal(parse({headers:{cookie:`ordo_${kind}=${a}`}},port),undefined);
+      assert.equal(parse({headers:{cookie:`ordo_${kind}_${port}=${b}`}},43171),undefined);
+    }
+    const post=(path,data,cookie='')=>fetch(web.url+path,{method:'POST',headers:{origin:web.url,cookie,
+      'content-type':'application/json'},body:JSON.stringify(data)});
+    const login=await post('/api/desktop-login',{ticket:new URL(web.desktopURL()).hash.slice(1)},'ordo_desktop='+a);
+    const desktop=login.headers.get('set-cookie').split(';')[0];
+    assert.ok(desktop.startsWith('ordo_desktop_'+port+'='));assert.doesNotMatch(desktop,/^ordo_desktop=/u);
+    const phone=(await post('/api/pair',{code:web.code})).headers.get('set-cookie').split(';')[0];
+    assert.ok(phone.startsWith('ordo_phone_'+port+'='));assert.doesNotMatch(phone,/^ordo_phone=/u);
+    for(const own of [desktop,phone]) {
+      const mixed='ordo_desktop='+a+'; ordo_phone='+a+'; '+own;
+      assert.equal((await fetch(web.url+'/api/state',{headers:{cookie:mixed}})).status,200);
+      const legacy=own.replace('_'+port+'=','=');
+      assert.equal((await fetch(web.url+'/api/state',{headers:{cookie:legacy}})).status,401,'有效 token 也不能借默认端口名认证');
+    }
+  } finally {await web.close();await presenter.shutdown();}
 }));

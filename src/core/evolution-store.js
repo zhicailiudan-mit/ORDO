@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
-import { readArchiveFile, saveArchive } from './archive-files.js';
+import { join, resolve } from 'node:path';
+import { readArchiveFile, readGlobalArchiveFile, saveArchive } from './archive-files.js';
+import { locked } from './file-lock.js';
 
 const empty = () => ({ cursor: 0, pending: null, history: [], recent: [] });
 const info = async (path) => lstat(path).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+const workspaceOf = directory => resolve(directory,'../..');
+const isGlobal = c => c.scope==='global' && c.file==='global/memory.md';
+const readChange = (directory,c) => isGlobal(c) ? readGlobalArchiveFile(workspaceOf(directory),'memory.md') : readArchiveFile(directory,c.file);
+const changeLock = (directory,changes,run) => changes.some(isGlobal)
+  ? locked(join(workspaceOf(directory),'global'),'memory',run,true) : run();
 
 async function location(directory, create = false) {
   const root = join(directory, 'sessions');
@@ -42,30 +48,34 @@ async function write(directory, book) {
 // files are only partially published. Never overwrite a third (human-edited) value.
 async function finish(directory, previous, next, changes) {
   const outstanding = [];
-  for (const { file, before, after } of changes) {
-    const disk = await readArchiveFile(directory, file);
+  for (const change of changes) {
+    const { file, before, after } = change;
+    const disk = await readChange(directory,change);
     if (disk === after) continue;
     if (disk !== before) {
       await write(directory, previous);
       throw new Error(file + ' 已被编辑，保留磁盘原文；未推进本次复盘。');
     }
-    outstanding.push({ file, before, after });
+    outstanding.push(change);
   }
-  if (outstanding.length) await saveArchive({ directory, changes: outstanding, conflict: '复盘期间被编辑，保留磁盘原文。' });
+  if (outstanding.length) await saveArchive({ directory, workspace:workspaceOf(directory),
+    changes: outstanding.map(c=>isGlobal(c)?{...c,file:'memory.md'}:c), conflict: '复盘期间被编辑，保留磁盘原文。' });
   await write(directory, next);
   return next;
 }
 
 export async function recoverEvolution(directory) {
   const { applying, ...book } = await readEvolution(directory);
-  return applying ? finish(directory, book, applying.next, applying.changes) : book;
+  return applying ? changeLock(directory,applying.changes,()=>finish(directory, book, applying.next, applying.changes)) : book;
 }
 
 export async function commitEvolution(directory, previous, next, changes = []) {
   if (!changes.length) { await write(directory, next); return; }
-  for (const { file, before } of changes) {
-    if ((await readArchiveFile(directory, file)) !== before) throw new Error(file + ' 已被编辑，保留磁盘原文。');
-  }
-  await write(directory, { ...previous, applying: { next, changes } });
-  await finish(directory, previous, next, changes);
+  return changeLock(directory,changes,async()=>{
+    for (const change of changes) {
+      if ((await readChange(directory, change)) !== change.before) throw new Error(change.file + ' 已被编辑，保留磁盘原文。');
+    }
+    await write(directory, { ...previous, applying: { next, changes } });
+    await finish(directory, previous, next, changes);
+  });
 }

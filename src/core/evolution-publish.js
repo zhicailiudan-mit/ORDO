@@ -5,6 +5,7 @@ import { scanSkills, skillVersion } from './skills.js';
 import { autoChanges, buildPatch } from './evolution-evidence.js';
 import { methodView, pendingMemoryView, updatedAssets } from './change-view.js';
 import { consolidateMemory } from './dream-consolidation.js';
+import { archiveTopics } from './memory-topics.js';
 
 export async function evolutionSnapshot(workspace, directory) {
   const [state, memory, skills, config] = await Promise.all([
@@ -44,6 +45,11 @@ export async function planEvolution({ directory, raw, snapshot, turns, book, pri
   const dreaming=Boolean(raw.consolidation), memoryPending=book.pending?.file === 'memory.md';
   const changes = autoChanges(dreaming ? {...accepted,memories:[]} : accepted, state, memory, turns, fresh, memoryPending);
   const next = { ...book, history: [...book.history] };
+  if (phase !== 'turn') {
+    if(privateModule && raw.topicArchives?.length) throw Error('私人模块不启用工程主题档案。');
+    const topics=await archiveTopics(directory,raw.topicArchives ?? [],turns);
+    for(const {history,...change} of topics) {next.history.push(history);changes.push(change);}
+  }
   let consolidationError;
   if(dreaming && !memoryPending) {
     try {

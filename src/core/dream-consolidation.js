@@ -6,11 +6,13 @@ const array = (items,minItems,maxItems) => ({type:'array',items,minItems,maxItem
 const ref = object({turn:string(100),role:{type:'string',enum:['user','assistant']},quote:string(640)});
 export const consolidationSchema = object({
   reason:string(640),
-  axioms:array(object({when:string(160),structure:string(220),whenNot:string(160),evidence:array(ref,1,4)}),1,4),
-  guardrails:array(object({rule:string(200),evidence:array(ref,1,2)}),0,5),
+  axioms:array(object({when:string(160),structure:string(220),whenNot:string(160),evidence:array(ref,1,4)}),1,6),
+  guardrails:array(object({rule:string(200),evidence:array(ref,1,2)}),0,6),
+  graduated:array(object({oldClause:string(240),reason:string(360),evidence:array(ref,1,2)}),0,4),
   counterfactual:object({positive:object({turn:string(100),quote:string(640),action:string(240)}),
     negative:object({turn:string(100),quote:string(640),vetoed:string(240)})}),
 });
+consolidationSchema.required = consolidationSchema.required.filter(k=>k!=='graduated');
 
 // Never normalize or re-render a closed-book record, including its line endings.
 export function splitMemory(memory) {
@@ -49,6 +51,16 @@ const key = r=>JSON.stringify([r.turn,r.role,r.quote]);
 const ban = /禁止|严禁|不得|没让你|不用自写/u;
 const boundary = /不|勿|禁止|免|仅|除外|停止|不得|避免|不能|无需|别/u;
 const normalize = s=>s.replace(/^\s*(?:-\s*)?(?:When NOT[：:]\s*)?/u,'').replace(/[\s\p{P}]/gu,'');
+function explicitlyOverridden(quote,clause) {
+  const offset=quote.indexOf(clause);
+  if(offset>=0) {
+    const before=quote.slice(Math.max(0,offset-40),offset),after=quote.slice(offset+clause.length,offset+clause.length+40);
+    if(/(?:取消|解除|撤销|推翻)(?:这|条|个|旧|的|限制|禁令|要求|[：:“”「」"' \t]){0,16}$/u.test(before) ||
+      /^(?:这|条|个|旧|的|限制|禁令|要求|已经|现已|[。；:：”」"' \t]){0,16}(?:取消|解除|撤销|推翻)/u.test(after)) return true;
+  }
+  const tool=clause.match(/[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)+/giu) ?? [];
+  return tool.some(name=>quote.includes('现在允许使用 '+name) || quote.includes('现在允许调用 '+name));
+}
 
 export function consolidateMemory(draft,memory,turns,book) {
   if(memory===null) fail('尚无 memory.md 可归并，保留普通记忆追加入口。');
@@ -71,8 +83,8 @@ export function consolidateMemory(draft,memory,turns,book) {
     return items.map(e=>verify(e));
   }
   const reason=line(draft?.reason,640,'reason');
-  if(!Array.isArray(draft.axioms) || draft.axioms.length<1 || draft.axioms.length>4 ||
-    !Array.isArray(draft.guardrails) || draft.guardrails.length>5) fail('只允许 1～4 条公理和 0～5 条红线。');
+  if(!Array.isArray(draft.axioms) || draft.axioms.length<1 || draft.axioms.length>6 ||
+    !Array.isArray(draft.guardrails) || draft.guardrails.length>6) fail('只允许 1～6 条公理和 0～6 条红线。');
   const axioms=draft.axioms.map(a=>{
     const when=line(a.when,160,'when'),structure=line(a.structure,220,'structure'),whenNot=line(a.whenNot,160,'whenNot');
     if(!boundary.test(whenNot)) fail('When NOT 缺少明确否定或边界。');
@@ -89,8 +101,20 @@ export function consolidateMemory(draft,memory,turns,book) {
     proofs(g.evidence,2);return rule;
   });
   const preserved=[...guardrails,...axioms.map(a=>a.whenNot)].map(normalize);
+  if (!Array.isArray(draft.graduated ?? []) || draft.graduated?.length>4) fail('阶段毕业最多四条。');
+  const graduated=(draft.graduated ?? []).map(g=>{
+    const oldClause=line(g.oldClause,240,'graduated.oldClause'),reason=line(g.reason,360,'graduated.reason');
+    if(!ordinary.includes(oldClause)) fail('阶段毕业找不到旧限制原文。');
+    const evidence=proofs(g.evidence,2),fresh=evidence.filter(e=>turns.some(t=>t.id===e.turn && t[e.role]?.includes(e.quote)));
+    if(!fresh.length) fail('阶段毕业必须有本场真实新证据。');
+    const overridden=fresh.some(e=>e.role==='user' && explicitlyOverridden(e.quote,oldClause));
+    if(!overridden && (/answer-me-with-html|(?:禁止|严禁|不得).*(?:工具|调用|使用|运行|命令|浏览器|API)/u.test(oldClause) ||
+      !/阶段|目前|暂时|初级|入门|不用.*深入|先不|现阶段/u.test(oldClause))) fail('非阶段或工具级死禁令仅本人明确原话推翻才可毕业。');
+    return {oldClause,reason,evidence};
+  });
   for(const hard of ordinary.split(/[\r\n。；;！!？?]/u).filter(l=>ban.test(l)))
-    if(!preserved.some(r=>r.includes(normalize(hard)))) fail('已有硬禁令须逐字保留在 guardrails 或 When NOT，不能蒸发。');
+    if(!preserved.some(r=>r.includes(normalize(hard))) && !graduated.some(g=>normalize(g.oldClause).includes(normalize(hard))))
+      fail('未毕业的已有硬禁令须逐字保留在 guardrails 或 When NOT，不能蒸发。');
   const positive=draft.counterfactual?.positive,negative=draft.counterfactual?.negative;
   // Anchors have no role in the wire schema: resolve only against authentic sources.
   const anchor=a=>{
@@ -106,10 +130,11 @@ export function consolidateMemory(draft,memory,turns,book) {
   if(!hasFresh) fail('至少需要一条本场新证据。');
   const body=[...axioms.map(a=>`- When：${a.when}\n  Structure：${a.structure}\n  When NOT：${a.whenNot}`),
     ...(guardrails.length?[guardrails.map(g=>'- '+g).join('\n')]:[])].join('\n\n');
+  if(body.split('\n').filter(l=>l.trim() && !l.trim().startsWith('<!--')).length>32) fail('有效非注释内容最多32行。');
   const eol=memory?.includes('\r\n')?'\r\n':'\n';
   const after=body.replaceAll('\n',eol)+eol+(gaps.length?eol+gaps.map(g=>g.endsWith('\n')?g:g+eol).join(eol):'');
   const counterfactual={positive:{turn:pos.turn,quote:pos.quote,action},negative:{turn:neg.turn,quote:neg.quote,vetoed}};
   return {id:randomUUID(),file:'memory.md',kind:'consolidation',decision:'accepted',auto:true,before:memory,after,
     remove:memory,insert:after,reason,expected:'正向：'+action+'；负向拦截：'+vetoed,
-    evidence:verified,counterfactual,acceptedAt:new Date().toISOString()};
+    evidence:verified,counterfactual,graduated,acceptedAt:new Date().toISOString()};
 }

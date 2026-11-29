@@ -56,6 +56,6 @@ async function examPasses(directory,moduleId) {
 
 export async function moduleLedger({id,directory}) {
   const [book,passes,memory]=await Promise.all([readEvolution(directory),examPasses(directory,id),readArchiveFile(directory,'memory.md')]);
-  const changes=[...book.history,...(book.pending?[book.pending]:[])].filter(h=>h.file?.startsWith('skills/') || h.kind==='consolidation').slice(-12).reverse();
+  const changes=[...book.history,...(book.pending?[book.pending]:[])].filter(h=>h.file?.startsWith('skills/') || ['consolidation','global_promotion'].includes(h.kind)).slice(-12).reverse();
   return {methods:changes.map(methodView), evidence:[...passes,...gaps(memory)].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,20)};
 }

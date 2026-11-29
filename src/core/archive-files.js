@@ -3,6 +3,13 @@ import { join } from 'node:path';
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+export function topicFile(topic) {
+  if (typeof topic !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(topic) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/iu.test(topic))
+    throw Error('长期主题名无效。');
+  return 'memory/' + topic + '.md';
+}
+const topicPath = file => typeof file === 'string' && file.startsWith('memory/') && topicFile(file.slice(7,-3)) === file;
+
 async function info(path) {
   try {
     return await lstat(path);
@@ -13,7 +20,7 @@ async function info(path) {
 }
 
 export async function readArchiveFile(directory, file) {
-  if (file !== 'state.md' && file !== 'memory.md' && !(typeof file === 'string' && file.startsWith('skills/') &&
+  if (file !== 'state.md' && file !== 'memory.md' && !topicPath(file) && !(typeof file === 'string' && file.startsWith('skills/') &&
       /^skills\/(?!con[./]|prn[./]|aux[./]|nul[./]|(?:com|lpt)[1-9][./])[a-z0-9][a-z0-9-]{0,62}(?:\.md|\/SKILL\.md)$/iu.test(file))) {
     throw new Error('不允许归档到当前模块的状态、记忆或 Skill 以外的路径。');
   }
@@ -21,16 +28,17 @@ export async function readArchiveFile(directory, file) {
 }
 
 export function readGlobalArchiveFile(workspace, file) {
-  if (file !== 'hygiene.md' && file !== 'incidents.json') throw new Error('不允许归档此全局文件。');
+  if (!['hygiene.md','incidents.json','memory.md'].includes(file)) throw new Error('不允许归档此全局文件。');
   return readScopedFile(join(workspace, 'global'), file);
 }
 
 async function readScopedFile(directory, file) {
   if (!(await info(directory))?.isDirectory()) throw new Error('归档目标目录不可用。');
-  if (file.startsWith('skills/')) {
-    const parent = await info(join(directory, 'skills'));
+  if (file.startsWith('skills/') || file.startsWith('memory/')) {
+    const folder = file.split('/')[0];
+    const parent = await info(join(directory, folder));
     if (!parent) return null;
-    if (!parent.isDirectory()) throw new Error('skills 必须是模块内的普通目录。');
+    if (!parent.isDirectory()) throw new Error(folder + ' 必须是模块内的普通目录。');
     if (file.split('/').length === 3 && !(await info(join(directory, ...file.split('/').slice(0, 2))))?.isDirectory()) {
       throw new Error('目录式 Skill 必须使用已有的普通目录。');
     }
@@ -38,7 +46,7 @@ async function readScopedFile(directory, file) {
   const path = join(directory, file);
   const target = await info(path);
   if (!target) return null;
-  if (!target.isFile()) throw new Error(`${file} 不是普通文件，已阻止归档覆盖。`);
+  if (!target.isFile() || target.nlink !== 1) throw new Error(`${file} 不是独立普通文件，已阻止归档覆盖。`);
   const bytes = await readFile(path);
   try {
     return utf8.decode(bytes);
@@ -60,24 +68,26 @@ export async function saveArchive({ directory, workspace, changes, conflict = '�
   // Stage all writes and recovery copies on the same volume before publishing.
   const stage = await mkdtemp(join(directory, '.ordo-archive-'));
   const applied = [];
-  let skillDirCreated = false;
+  const created = [];
   let failure;
   let warning;
   try {
     for (const [i, entry] of ordered.entries()) {
-      await writeFile(join(stage, `${i}-new`), entry.after, { flag: 'wx' });
+      if (entry.after !== null) await writeFile(join(stage, `${i}-new`), entry.after, { flag: 'wx' });
       if (entry.before !== null) await writeFile(join(stage, `${i}-prior`), entry.before, { flag: 'wx' });
     }
-    const skills = join(directory, 'skills');
-    if (ordered.some(({ file }) => file.startsWith('skills/')) && !await info(skills)) {
-      await mkdir(skills);
-      skillDirCreated = true;
+    for (const folder of ['skills','memory']) {
+      const path = join(directory, folder);
+      if (ordered.some(({ file, scope }) => scope !== 'global' && file.startsWith(folder + '/')) && !await info(path)) {
+        await mkdir(path); created.push(path);
+      }
     }
     for (const [i, entry] of ordered.entries()) {
       await expect(entry, entry.before);
       const path = target(entry);
       const staged = join(stage, `${i}-new`);
-      if (entry.before === null) await link(staged, path);
+      if (entry.after === null) await unlink(path);
+      else if (entry.before === null) { await link(staged, path); applied.push(i); await unlink(staged); continue; }
       else await rename(staged, path);
       applied.push(i);
     }
@@ -95,12 +105,8 @@ export async function saveArchive({ directory, workspace, changes, conflict = '�
         recovery.push(file);
       }
     }
-    if (skillDirCreated) {
-      try {
-        await rmdir(join(directory, 'skills'));
-      } catch {
-        recovery.push('skills/');
-      }
+    for (const path of created.reverse()) {
+      try { await rmdir(path); } catch { recovery.push(path); }
     }
     failure = recovery.length
       ? new Error(`${error.message}；这些路径未能自动恢复：${recovery.join('、')}。恢复副本：${stage}`)

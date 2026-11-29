@@ -749,6 +749,31 @@ details.method-record.is-consolidation .ledger-state {
   background: var(--brass-bg);
 }
 
+details.method-record.is-global-promotion {
+  border-left: 2px solid var(--amber);
+  border-radius: 0 5px 5px 0;
+}
+
+details.method-record.is-global-promotion .ledger-state {
+  color: var(--amber);
+  border-color: var(--brass);
+  background: var(--brass-bg);
+}
+
+details.method-record.is-topic-archive {
+  border-left: 2px solid var(--sage);
+  border-radius: 0 5px 5px 0;
+}
+
+details.method-record.is-topic-archive .ledger-state {
+  color: var(--sage);
+  border-color: var(--sage);
+  background: var(--sage-bg);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 details.method-record > summary {
   list-style: none;
   min-height: 40px;
@@ -935,6 +960,7 @@ details.turn-change[open] .turn-change-hint {
   font-size: 11px;
   line-height: 1.4;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .turn-change-asset > .ledger-source.is-written {
@@ -1004,6 +1030,11 @@ details.turn-change[open] .turn-change-hint {
   background: var(--surface);
   color: var(--brass);
   white-space: nowrap;
+}
+
+.posture-record[data-posture-layer="concept"] .posture-layer {
+  border-color: var(--brass);
+  background: var(--brass-bg);
 }
 
 .posture-assumed {
@@ -1708,6 +1739,10 @@ details.learning-focus[open] .learning-focus-brief {
   .route-actions > button {
     flex: 1 1 auto;
     min-height: 38px;
+  }
+
+  details.method-record.ledger-record > summary {
+    flex-wrap: wrap;
   }
 }
 

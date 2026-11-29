@@ -69,7 +69,7 @@ test('原线程普通回合→书签→一次收尾归并→回执与台账→/e
 
 test('归并 Schema 有界可空；普通追加回执保持原格式，非尾部替换返回完整前后片段',()=>{
   const schema=reviewSchema.properties.consolidation.anyOf.find(s=>s.type==='object');
-  assert.equal(schema.properties.axioms.maxItems,4);assert.equal(schema.properties.guardrails.maxItems,5);
+  assert.equal(schema.properties.axioms.maxItems,6);assert.equal(schema.properties.guardrails.maxItems,6);
   assert.ok(reviewSchema.properties.consolidation.anyOf.some(s=>s.type==='null'));
   const raw=shape({memories:[{turn:current.id,quote:'新短句',conflictsWith:null}]});
   assert.deepEqual(updatedAssets([{file:'memory.md',before:'旧记录\n',after:'旧记录\n- 新短句\n'}],raw),
@@ -90,9 +90,9 @@ test('确定性门禁拒绝假大空、无边界、禁令蒸发、伪造引文�
     [c=>{c.counterfactual.negative={turn:current.id,quote:current.user,vetoed:'直接改代码'};},/双锚点/],
     [c=>{c.counterfactual.negative.vetoed=c.counterfactual.positive.action;},/动作相同/],
     [c=>{c.counterfactual.negative.quote='虚构的反例';},/逐字原话/],
-    [c=>{c.axioms=[];},/1～4/],
-    [c=>{c.axioms=Array(5).fill(c.axioms[0]);},/1～4/],
-    [c=>{c.guardrails=Array(6).fill(c.guardrails[0]);},/1～4/],
+    [c=>{c.axioms=[];},/1～6/],
+    [c=>{c.axioms=Array(7).fill(c.axioms[0]);},/1～6/],
+    [c=>{c.guardrails=Array(7).fill(c.guardrails[0]);},/1～6/],
     [c=>{c.axioms[0].when='多行\n情境';},/单行/],
     [c=>{c.reason='控制\u202e';},/单行/],
     [c=>{c.axioms[0].evidence=[existing('先看对象。')];c.counterfactual.positive={turn:'existing_memory',quote:'先看对象。',action:'先列对象'};},/本场新证据/],

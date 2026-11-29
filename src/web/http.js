@@ -4,7 +4,7 @@ import { bridge, invalid } from './bridge.js';
 import { openPhotos, photoLimit } from './photos.js';
 import { iphoneAccess } from './trusted-iphone.js';
 import { desktopPage, desktopRequest, desktopTickets } from './desktop-access.js';
-import { desktopAge, desktopCookie, desktopSessions } from './desktop-sessions.js';
+import { cookieName, desktopAge, desktopCookie, desktopSessions, phoneCookie } from './desktop-sessions.js';
 import { readShell } from './shell.js';
 
 const types = { html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
@@ -39,7 +39,7 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
     if (sessions.size >= 32) sessions.delete(sessions.values().next().value);
     const token = randomBytes(32).toString('hex');
     sessions.add(token);
-    res.setHeader('Set-Cookie','ordo_phone='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(secure ? '; Secure' : ''));
+    res.setHeader('Set-Cookie',cookieName('phone',server.address().port)+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(secure ? '; Secure' : ''));
     return json(res,200,{ok:true});
   }
   let attempts = 0, reset = 0, frame, local, activeUploads = 0;
@@ -99,8 +99,8 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       if (req.headers.origin !== local || !desktopRequest(req,local)) throw invalid(403,'需要从本机启动。');
       const {ticket} = await payload(req);
       if (!desktop.redeem(ticket)) throw invalid(401,'桌面入口已过期，请再次运行 ordo。');
-      const token = await desktopAuth.issue(desktopCookie(req));
-      res.setHeader('Set-Cookie','ordo_desktop='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+desktopAge);
+      const token = await desktopAuth.issue(desktopCookie(req,port));
+      res.setHeader('Set-Cookie',cookieName('desktop',port)+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+desktopAge);
       return json(res,200,{ok:true});
     }
     if (url === '/api/pair' && req.method === 'POST') {
@@ -110,8 +110,8 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       if (input.code !== code) { attempts++; throw invalid(401,'配对码不正确。'); }
       return grant(res,req.headers.origin === origin);
     }
-    const paired = /(?:^|;\s*)ordo_phone=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie || '')?.[1];
-    const localCookie = desktopRequest(req,local) && desktopCookie(req);
+    const paired = phoneCookie(req,port);
+    const localCookie = desktopRequest(req,local) && desktopCookie(req,port);
     const desktopToken = localCookie && await desktopAuth.has(localCookie) ? localCookie : undefined;
     const device = desktopToken || sessions.has(paired) ? undefined : await deviceTrust(req,origin);
     const token = desktopToken || device || (sessions.has(paired) && paired);
