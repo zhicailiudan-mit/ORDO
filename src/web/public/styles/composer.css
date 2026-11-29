@@ -1,0 +1,131 @@
+/* Elevated Composer Card, Inline Model Chip, Attachment Bar, Approval Bar, Jump Bottom */
+.composer-wrap {
+  flex: none;
+  padding: 6px max(20px, env(safe-area-inset-right, 0px)) max(14px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+  background: var(--bg);
+}
+
+.composer-inner { max-width: var(--col); margin: 0 auto; }
+
+.composer-card {
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  border-radius: 14px;
+  padding: 10px 10px 8px 14px;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+.composer-card:focus-within { border-color: var(--brass); box-shadow: 0 0 0 3px var(--brass-soft); }
+.app-shell.is-exam .composer-card:focus-within { border-color: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+
+.composer-input {
+  display: block;
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--t1);
+  font-size: 15.5px;
+  line-height: 1.6;
+  min-height: 26px;
+  max-height: 150px;
+  padding: 0;
+}
+.composer-input::placeholder { color: var(--t3); }
+.composer-input:focus-visible { outline: none; }
+
+.attachment-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--raise-2);
+  border: 1px solid var(--line);
+}
+.attachment-thumb { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; flex: none; background: var(--inset); }
+.attachment-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.attachment-name { font-size: 13px; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attachment-size { font-family: var(--mono); font-size: 11.5px; color: var(--t3); }
+.remove-btn { width: 26px; height: 26px; font-size: 16px; }
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  margin-left: -6px;
+}
+
+.model-chip {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--t3);
+  max-width: 240px;
+  transition: background 0.15s, color 0.15s;
+}
+.model-chip:hover:not(:disabled) { background: var(--raise-2); color: var(--t1); }
+.model-chip:disabled { opacity: 0.5; cursor: default; }
+.model-chip-value { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-chip-hint { font-size: 11px; flex: none; }
+
+.composer-hint { margin-right: 8px; font-size: 12px; color: var(--t3); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+.action-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  transition: background 0.15s, transform 0.1s, filter 0.15s;
+}
+.action-circle:active:not(:disabled) { transform: scale(0.94); }
+.action-circle svg { stroke-width: 2; }
+.action-circle.is-send { background: var(--brass); color: var(--brass-ink); }
+.action-circle.is-send:hover:not(:disabled) { filter: brightness(1.07); }
+.action-circle.is-send:disabled { background: var(--raise-2); color: var(--t3); cursor: default; }
+.app-shell.is-exam .action-circle.is-send:not(:disabled) { background: var(--amber); color: var(--brass-ink); }
+.action-circle.is-stop { background: var(--t1); color: var(--bg); }
+.action-circle.is-stop:disabled { opacity: 0.45; cursor: default; }
+
+/* Approval bar */
+.approval-bar {
+  border: 1px solid var(--brass);
+  background: var(--raise);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.approval-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.revise-panel { display: flex; flex-direction: column; gap: 10px; }
+.revise-panel .composer-input {
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.revise-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Jump to bottom */
+.jump-bottom {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--composer-height, 84px) + 14px);
+  transform: translateX(-50%);
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--raise-2);
+  border: 1px solid var(--line-2);
+  color: var(--t1);
+  font-size: 12.5px;
+  box-shadow: var(--shadow);
+  z-index: 12;
+}
+.jump-bottom:hover { border-color: var(--brass); }

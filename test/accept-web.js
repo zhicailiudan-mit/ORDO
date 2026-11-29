@@ -57,7 +57,7 @@ if (!globalThis.taskSpace) {
       await page.cdp('Emulation.setTouchEmulationEnabled',{enabled:true});
       await page.goto(web.url);
       await shows('#content','继续进程生命周期。');
-      await page.click('#model-btn',{label:'打开模型与强度'});await activate('[data-model-id="tutor"]');
+      await activate('#model-btn');await activate('[data-model-id="tutor"]');
       await activate('[data-effort="high"]');await page.waitForSelector('[data-effort="high"][aria-checked="true"]',{timeout:3000});
       await activate('#model-apply');await shows('#model-label','高');
       assert.deepEqual(web.desktop.snapshot().modelSettings,selection);
@@ -82,7 +82,7 @@ if (!globalThis.taskSpace) {
       await verifyDirectoryLayout(page);
       await web.desktop.submit('/use os');await shows('#scope-label','os');
       assert.equal(await page.evaluate(()=>document.querySelector('#message-input').value),'');
-      await activate('#back-btn');await shows('details.receipt-card','ORDO_M1_CONTEXT_OK');
+      await activate('#back-btn');await shows('.resume-card','保活中');await shows('.module-list','操作系统');
       await web.desktop.submit('/use ops');await shows('#scope-label','ops');
       assert.equal(await page.evaluate(()=>document.querySelector('#message-input').value),'ops 的另一份草稿');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

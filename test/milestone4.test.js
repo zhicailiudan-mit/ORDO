@@ -527,7 +527,8 @@ test('QUICK START 保留首问门槛，首问与 @直达各只发送一次；/br
     await presenter.submit('/list');
     await presenter.submit('@os 核对 swtch.S 的第二次调度');
     assert.equal(questions[2], '核对 swtch.S 的第二次调度');
-    assert.equal(presenter.snapshot().entries[0].text, questions[2]);
+    assert.equal(presenter.snapshot().entries.at(-2).text, questions[2]);
+    await presenter.submit('/use ops');
     await presenter.submit('/list');
     await presenter.submit('2');
     await presenter.quickKey('1');

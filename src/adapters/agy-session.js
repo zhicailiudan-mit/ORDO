@@ -3,6 +3,7 @@ import { extname } from 'node:path';
 import { openAgyRpc } from './agy-rpc.js';
 import { agyTools } from './agy-tools.js';
 import { turnInterrupted } from './codex-session.js';
+import { ORDO_VERSION } from '../core/version.js';
 
 export function agyCatalog({model,effort}) {
   return {settings:{model,effort},models:[{model,displayName:model.replace(/^gemini-/,'Gemini ').replace(/-/g,' '),
@@ -71,7 +72,7 @@ export async function openAgySession({foreground,context,loadSkill,recordNote,re
   }
   try {
     rpc=await makeRpc(event,permission,scoped.names);
-    initial=await rpc.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'ORDO',version:'0.1'}});
+    initial=await rpc.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'ORDO',version:ORDO_VERSION}});
     if(initial.protocolVersion!==1 || initial.agentInfo?.name!=='Antigravity ACP Server') throw Error('本机 agy ACP 不兼容。');
     // A cold isolated AGY home can spend tens of seconds initializing the account and its MCP transport.
     const session=await rpc.request('session/new',{cwd:rpc.cwd,mcpServers:scoped.servers},90_000);

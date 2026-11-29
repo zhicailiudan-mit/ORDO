@@ -2,7 +2,7 @@ import { stewardReply, targetReply } from './steward-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
@@ -10,6 +10,94 @@ import { openWeb } from '../src/web/http.js';
 import { createJournal } from '../src/core/session-log.js';
 import { bridge } from '../src/web/bridge.js';
 import { readEvolution, commitEvolution } from '../src/core/evolution-store.js';
+import { restartBlocker } from '../src/web/cli.js';
+
+test('暂离驻留保持双脑、历史、模型和重启门禁；编号与 @ 续接不重连，换模块才释放',()=>withWorkspace(async workspace=>{
+  const connections=[], preference={model:'kept',effort:'high'};
+  const p=await createPresenter(workspace,{initialModule:'os',initialPreference:preference,refreshEvery:0,connect:async options=>{
+    const connection={options,closed:0,sent:[]};connections.push(connection);
+    return {close(){connection.closed++;},refreshContext(){},steward:()=>stewardReply(),async send(text){connection.sent.push(text);return '同一热线程回答';}};
+  }});
+  const b=bridge(p);
+  try {
+    await p.submit('第一轮'); const history=p.snapshot().entries, key=p.snapshot().liveSessionId;
+    await p.submit('/list');
+    assert.equal(connections[0].closed,0);assert.equal(p.snapshot().mounted,undefined);
+    assert.equal(b.snapshot().module,null);assert.equal(p.snapshot().unsettledSession,true);
+    assert.equal(restartBlocker(p.snapshot(),false,false),'保留原会话，结束本次后更新');
+    assert.deepEqual([b.snapshot().resumeCard.moduleId,b.snapshot().resumeCard.live,b.snapshot().resumeCard.unsettledTurns],['os',true,1]);
+    assert.equal(b.snapshot().modules.find(m=>m.id==='os').live,true);
+    await writeFile(join(workspace,'modules/os/state.md'),'STATUS: 暂离期间有外部更新\n下一步：核对热同步。\n');
+    await p.submit('/use os');
+    assert.equal(connections.length,1);assert.equal(p.snapshot().liveSessionId,key);
+    assert.deepEqual(p.snapshot().entries,history);assert.deepEqual(p.snapshot().modelSettings,preference);
+    assert.equal(p.snapshot().mounted.status,'STATUS: 暂离期间有外部更新');
+    await p.submit('/list');await p.submit(String(p.snapshot().modules.findIndex(m=>m.id==='os')+1));
+    assert.equal(connections.length,1);assert.deepEqual(p.snapshot().entries,history);
+    await p.submit('/list');await p.submit('@os 第二个问题');
+    assert.equal(connections.length,1);assert.deepEqual(connections[0].sent,['第一轮','第二个问题']);
+    assert.equal(p.snapshot().entries.at(-2).text,'第二个问题');
+    await p.submit('/list');await p.submit('/use ops');
+    assert.equal(connections[0].closed,1);assert.equal(p.snapshot().unsettledSession,false);
+    await p.submit('新模块');assert.equal(connections.length,2);
+    await p.submit('/list');await p.submit('/quit');assert.equal(connections[1].closed,1);
+  } finally {b.dispose();await p.shutdown();}
+}));
+
+test('EXAM/待定范围不驻留；暂离前后 provider/profile 漂移均释放旧线程',()=>withWorkspace(async workspace=>{
+  await mkdir(join(workspace,'global/skills/active-gate'),{recursive:true});
+  await writeFile(join(workspace,'global/skills/active-gate/SKILL.md'),'独立作答');
+  const connections=[];
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async options=>{
+    const c={closed:0,provider:options.foreground?.provider};connections.push(c);
+    return {close(){c.closed++;},refreshContext(){},async send(){return '回答';}};
+  }});
+  try {
+    await p.submit('普通问题');await p.submit('/exam 1m');assert.ok(p.snapshot().examRequest);
+    await p.submit('/list');assert.equal(connections[0].closed,1);assert.equal(p.snapshot().liveModuleId,undefined);
+    await p.submit('/use os');await p.submit('/exam 1m 指定主题');assert.ok(p.snapshot().examRequest);
+    await p.submit('不考细节');assert.ok(p.snapshot().exam);
+    await p.submit('/list');assert.equal(connections[1].closed,1);assert.equal(p.snapshot().exam,undefined);
+    await p.submit('/use os');await p.submit('旧配置');await p.submit('/list');
+    await writeFile(join(workspace,'modules/os/module.yaml'),'name: 操作系统\nforeground: {provider: agy, model: fixture}\n');
+    await p.submit('/use os');assert.equal(connections[2].closed,1);await p.submit('新提供方');
+    assert.equal(connections[3].provider,'agy');
+    await p.submit('/list');
+    const profile=join(workspace,'profile.md');await writeFile(profile,'# 私人档案\n');
+    await writeFile(join(workspace,'modules/os/module.yaml'),`name: 操作系统\nprofile: '${profile}'\nforeground: {provider: agy, model: fixture}\n`);
+    await p.submit('/use os');assert.equal(connections[3].closed,1);
+    await p.submit('档案配置');
+    await writeFile(join(workspace,'modules/os/module.yaml'),'name: 操作系统\n');
+    await p.submit('/list');assert.equal(connections[4].closed,1);assert.equal(p.snapshot().liveModuleId,undefined);
+  } finally {await p.shutdown();}
+}));
+
+test('resumeCard 冷态选 active/state 最新工程模块，私域即使最新或正在访问也不泄露',()=>withWorkspace(async workspace=>{
+  const os=join(workspace,'modules/os'),ops=join(workspace,'modules/ops');
+  for(const [id,yaml] of [['private','name: 私人\nforeground: {provider: agy, model: fixture}\n'],['evolution','name: 演化\n']]) {
+    const dir=join(workspace,'modules',id);await mkdir(dir,{recursive:true});
+    await writeFile(join(dir,'module.yaml'),yaml);await writeFile(join(dir,'state.md'),'STATUS: PRIVATE_SECRET\n隐私断点');
+    await utimes(join(dir,'state.md'),9000,9000);
+  }
+  await mkdir(join(os,'sessions'),{recursive:true});await writeFile(join(os,'sessions/active.jsonl'),'');
+  await writeFile(join(os,'goal.md'),'# 目标\n<!-- ORDO:GOAL_DIGEST_START -->\n\n## 摘要\n- 能解释新机制\n<!-- ORDO:GOAL_DIGEST_END -->\n');
+  await utimes(join(os,'state.md'),1000,1000);await utimes(join(ops,'state.md'),2000,2000);
+  await utimes(join(os,'sessions/active.jsonl'),3000,3000);
+  const p=await createPresenter(workspace,{refreshEvery:0}),b=bridge(p);
+  try {
+    assert.deepEqual(b.snapshot().resumeCard,{moduleId:'os',name:'操作系统',status:'ORDO_M1_CONTEXT_OK',checkpoint:'下一步：查验状态交接。',
+      goal:'能解释新机制',hasGoal:true,canExam:true,live:false,unsettledTurns:0});
+    for(const id of ['private','evolution']) {
+      const m=b.snapshot().modules.find(m=>m.id===id);assert.equal(m.locked,true);assert.equal(m.status,'');assert.equal(m.live,false);
+      await p.submit('/use '+id);assert.equal(b.snapshot().resumeCard.moduleId,'os');assert.equal(b.snapshot().resumeCard.live,false);
+      await p.submit('/list');assert.equal(b.snapshot().resumeCard.moduleId,'os');
+    }
+    await utimes(join(ops,'state.md'),4000,4000);await p.submit('/list');
+    assert.equal(b.snapshot().resumeCard.moduleId,'ops');assert.equal(b.snapshot().resumeCard.canExam,false);
+    for(const id of ['os','ops'])await writeFile(join(workspace,'modules',id,'module.yaml'),'name: 私人\nforeground: {provider: agy, model: fixture}\n');
+    await p.submit('/list');assert.equal(b.snapshot().resumeCard,null);
+  } finally {b.dispose();await p.shutdown();}
+}));
 
 test('目标自测带三字段快照：不改变模块范围键，拒绝过时/伪造目标，独立考场不送旧讲解',()=>withWorkspace(async workspace=>{
   const ability={ability:'能判断锁交接时的执行者',criterion:'独立预测新情形中的持有者并解释依据',boundary:'不考汇编细节'};
@@ -41,6 +129,7 @@ test('目标自测带三字段快照：不改变模块范围键，拒绝过时/�
     assert.throws(()=>phone.act({...exam(followup,ability),text:'/exam 30m 其他主题'}),status(400));
     assert.throws(()=>phone.act(exam(followup,ability),'photo.png'),status(409));
     await phone.act(exam(followup,{...ability}));const locked=phone.snapshot();
+    assert.equal(locked.resumeCard,null);
     assert.ok(locked.exam);assert.equal(locked.learningTarget,null);
     assert.notEqual(locked.closeRevision,followup.closeRevision);
     assert.ok(Object.values(ability).every(x=>sent.at(-1).includes(x)));
@@ -381,10 +470,11 @@ test('真实轮次有独立投递回执、重挂后原样；考核不能回读�
     await b.act({action:'use',module:'os'});await b.ready();
     assert.deepEqual(b.snapshot().entries.at(-1).basis,answer.basis);
     assert.equal(b.snapshot().entries.at(-1).turnId,answer.turnId);
-    assert.throws(()=>b.turnInput('os',scope().closeRevision,answer.turnId),e=>e.status===404);
+    assert.equal(b.turnInput('os',scope().closeRevision,answer.turnId).events[0].text,'学一轮');
     const oldScope=scope();
     await send('/exam 1m 调度');
     assert.equal(b.snapshot().examRequest,true);
+    assert.equal(b.snapshot().resumeCard,null);
     assert.deepEqual(b.snapshot().entries,[]);
     assert.equal(b.snapshot().brief,null);
     assert.ok(b.snapshot().modules.every(m=>!m.status));

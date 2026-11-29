@@ -61,7 +61,7 @@ function createV2Fixture() {
 
 async function startV2Server() {
   const asset = await readShell(), sw = asset('sw.js').toString('utf8');
-  assert.ok(sw.includes("CACHE_PREFIX = 'ordo-shell-'") && sw.includes('v19'), 'sw.js 缓存名必须递增至 ordo-shell-v19');
+  assert.match(sw, /ordo-shell-0\.5\.0-[a-f0-9]{8}/u, 'sw.js 使用 SemVer 与自动内容哈希缓存');
   const fx = createV2Fixture(); let state = fx.base, force401 = false, sends = 0; const peers = new Set();
   const push = next => { state = next; const msg = 'event: state\ndata: ' + JSON.stringify(state) + '\n\n';
     for (const r of peers) if (!r.destroyed && !r.writableEnded) r.write(msg); };
@@ -114,27 +114,28 @@ export async function verifyV2EvolutionWeb(page, { shots = {} } = {}) {
     await setView(1280, 860, false); await page.goto(srv.url); await shows('#scope-label', 'os'); await shows('#content', '推演完全成立');
     assert.equal(await qLen('.posture-record'), 0, '未展开前对话流必须保持安静');
     await clickEl('.entry-assistant .basis-toggle', 0);
-    await showsAll('.entry-assistant:nth-of-type(1) .posture-record', ['全貌定位', '默认已知：无前置假设', 'Δ 错位转向']);
-    await shows('.entry-assistant:nth-of-type(1) .input-record', '没有可查看的输入原文');
+    await showsAll('#input-drawer .posture-record', ['全貌定位', '默认已知：无前置假设', 'Δ 错位转向']);
+    await shows('#input-drawer .input-record', '没有可查看的输入原文');
     await clickEl('.entry-assistant .basis-toggle', 1);
-    await showsAll('.entry-assistant:nth-of-type(2) .posture-record', ['机制流转', '默认已知：已理解进程切换时内核栈与 trapframe 的边界', '✦ 推演命中']);
-    await shows('.entry-assistant:nth-of-type(2) .input-record', '开场时发给 Agent 的上下文');
-    await showsAll('.entry-assistant:nth-of-type(2) .input-record .input-part.input-steer[data-event-kind="steer"]', ['带外校准提示', '直接给锁交接顺序']);
-    await shows('.entry-assistant:nth-of-type(2) .input-record .input-part.input-tool[data-event-kind="tool"]', 'ordo_read_memory');
-    assert.equal(await page.evaluate(() => { const rec = document.querySelectorAll('.entry-assistant .input-record')[1], t = rec?.querySelector('.available-tools pre')?.textContent || '';
+    await showsAll('#input-drawer .posture-record', ['机制流转', '默认已知：已理解进程切换时内核栈与 trapframe 的边界', '✦ 推演命中']);
+    await shows('#input-drawer .input-record', '开场时发给 Agent 的上下文');
+    await showsAll('#input-drawer .input-record .input-part.input-steer[data-event-kind="steer"]', ['带外校准提示', '直接给锁交接顺序']);
+    await shows('#input-drawer .input-record .input-part.input-tool[data-event-kind="tool"]', 'ordo_read_memory');
+    assert.equal(await page.evaluate(() => { const rec = document.querySelector('#input-drawer .input-record'), t = rec?.querySelector('.available-tools pre')?.textContent || '';
       return rec?.firstElementChild?.classList.contains('posture-record') && t.includes('ordo_read_memory') && !t.includes('ordo_propose_update'); }), true);
+    await clickEl('#input-drawer-close');
     for (const [id, head, parts] of [
       ['t-2', '已归并精炼记忆', ['本轮已归并 · memory.md（认知状态机）', '归并前', '归并后 · 状态机与红线', '支撑原话']],
       ['t-4', '本轮已记入新记忆', ['本轮已写入 · memory.md（新增记忆）', '新增记录']],
       ['t-6', '长期经验归档 · virtio-bio', ['memory/virtio-bio.md', '归档条目', '支撑原话', 'vdisk_lock']],
     ]) { const s = `details.turn-change[data-change-turn-id="${id}"]`; await shows(s, head); await clickEl(s + ' > summary'); await showsAll(s, parts); }
-    await clickEl('.entry-assistant .basis-toggle', 2); await showsAll('.entry-assistant:nth-of-type(3) .posture-record', ['局部深挖', '⇄ 当轮换挡']);
-    await clickEl('.entry-assistant .basis-toggle', 3); await shows('.entry-assistant:nth-of-type(4) .input-record', '没有可查看的输入原文');
-    assert.equal(await qLen('.entry-assistant:nth-of-type(4) .posture-record'), 0);
-    await clickEl('.entry-assistant .basis-toggle', 4); await shows('.entry-assistant:nth-of-type(5) .posture-record', '代码骨架');
-    assert.equal(await qLen('.entry-assistant:nth-of-type(5) .posture-episode'), 0);
-    await clickEl('.entry-assistant .basis-toggle', 5); await shows('.entry-assistant:nth-of-type(6) .posture-record[data-posture-layer="concept"]', '高维抽象');
-    await noOverflow(); await clickEl('#theme-btn'); await page.evaluate(() => document.querySelectorAll('.entry-assistant')[0].scrollIntoView({ block: 'start' }));
+    await clickEl('.entry-assistant .basis-toggle', 2); await showsAll('#input-drawer .posture-record', ['局部深挖', '⇄ 当轮换挡']);
+    await clickEl('.entry-assistant .basis-toggle', 3); await shows('#input-drawer .input-record', '没有可查看的输入原文');
+    assert.equal(await qLen('#input-drawer .posture-record'), 0);
+    await clickEl('.entry-assistant .basis-toggle', 4); await shows('#input-drawer .posture-record', '代码骨架');
+    assert.equal(await qLen('#input-drawer .posture-episode'), 0);
+    await clickEl('.entry-assistant .basis-toggle', 5); await shows('#input-drawer .posture-record[data-posture-layer="concept"]', '高维抽象');
+    await noOverflow(); await clickEl('#input-drawer-close'); await clickEl('#theme-btn'); await page.evaluate(() => document.querySelectorAll('.entry-assistant')[0].scrollIntoView({ block: 'start' }));
     await new Promise(r => setTimeout(r, 220)); await shot('desktopPostureAndCons', 1280, 860);
     await setView(680, 860, false); await clickEl('#latest-change');
     await showsAll('#method-view', ['全局核心记忆', '待征询 · 跨模块全局晋升', '建议升入全局', '决定是否采纳']);
@@ -166,9 +167,10 @@ export async function verifyV2EvolutionWeb(page, { shots = {} } = {}) {
     await noOverflow(); srv.push(srv.fx.biSettled);
     await page.waitForFunction(() => document.querySelector('.live-wrap')?.hidden === true, undefined, { timeout: 8000 });
     await shows('details.turn-change[data-change-turn-id="t-7"]', '本轮已记入新记忆'); await clickEl('.entry-assistant .basis-toggle', 6);
-    await showsAll('.entry-assistant:nth-of-type(7) .posture-record', ['高维抽象', '✦ 推演命中']);
-    await shows('.entry-assistant:nth-of-type(7) .input-part.input-steer', '带外校准提示');
-    await clickEl('#back-btn');
+    await showsAll('#input-drawer .posture-record', ['高维抽象', '✦ 推演命中']);
+    await shows('#input-drawer .input-part.input-steer', '带外校准提示');
+    await clickEl('#input-drawer-close');
+    await clickEl('#close-btn'); await clickEl('#close-confirm');
     await showsAll('.close-changes', ['本轮提出全局晋升建议（当时未写入）', '记忆归并压缩', '长期经验归档 · virtio-bio', '新记住的经验', '断点更新']);
     await clickEl('.close-changes details.is-global-promotion > summary'); await showsAll('.close-changes details.is-global-promotion', ['全局核心记忆', '当时建议升入全局']);
     assert.equal(await qLen('.close-changes details.is-global-promotion .change-before'), 0);
@@ -179,7 +181,7 @@ export async function verifyV2EvolutionWeb(page, { shots = {} } = {}) {
     await page.waitForFunction(() => !document.querySelector('#exam-strip').hidden, undefined, { timeout: 8000 }); assert.equal(await qLen('.posture-record, .basis-toggle, details.turn-change'), 0);
     srv.push({ ...srv.fx.base, provider: 'agy', entries: srv.fx.base.entries.map(({ basis, ...rest }) => rest), capabilities: { exam: false, profile: true, ledger: false, input: true, goalMap: false } });
     await page.waitForFunction(() => document.querySelector('#exam-strip').hidden, undefined, { timeout: 8000 });
-    await clickEl('.entry-assistant .basis-toggle', 0); await shows('.entry-assistant:nth-of-type(1) .input-record', '没有可查看的输入原文'); assert.equal(await qLen('.posture-record, details.turn-change'), 0);
+    await clickEl('.entry-assistant .basis-toggle', 0); await shows('#input-drawer .input-record', '没有可查看的输入原文'); assert.equal(await qLen('#input-drawer .posture-record, details.turn-change'), 0);
   } finally { await srv.close(); }
 }
 

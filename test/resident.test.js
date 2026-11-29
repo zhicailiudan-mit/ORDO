@@ -34,6 +34,24 @@ test('当前宿主固定自己启动时的页面与脚本，新宿主才切换�
   assert.equal(first('private.md'),undefined); assert.equal(first('../private.md'),undefined);
   assert.equal(String((await readShell(root))('index.html')),'页面二');
 }));
+
+test('静态缓存自动递归清单与 SemVer 内容哈希：子目录、模板、顶层内容变化均换缓存',()=>withWorkspace(async workspace=>{
+  const dir=join(workspace,'shell');await mkdir(join(dir,'styles'),{recursive:true});
+  const template=await readFile(new URL('../src/web/public/sw.js',import.meta.url),'utf8');
+  for(const [path,text] of Object.entries({'index.html':'入口','styles/test.css':'body {}','extra.css':'p {}','sw.js':template,'desktop-login.js':'登录'}))
+    await writeFile(join(dir,path),text);
+  const sw=async()=>String((await readShell(dir))('sw.js'));
+  const cache=text=>/const SHELL_CACHE = "([^"]+)";/u.exec(text)[1];
+  const first=await sw();assert.match(cache(first),/^ordo-shell-0\.5\.0-[a-f0-9]{8}$/u);
+  const assets=JSON.parse(/const SHELL_ASSETS = new Set\((\[[^;]+\])\);/u.exec(first)[1]);
+  assert.deepEqual(assets,['/','/extra.css','/index.html','/styles/test.css']);
+  assert.equal(cache(await sw()),cache(first),'相同输入稳定');
+  let previous=cache(first);
+  for(const file of ['styles/test.css','extra.css','sw.js','desktop-login.js']) {
+    await writeFile(join(dir,file),(await readFile(join(dir,file),'utf8'))+'\n/* changed */');
+    const next=cache(await sw());assert.notEqual(next,previous,file+' 参与摘要');previous=next;
+  }
+}));
 async function until(test) {
   for (let i=0;i<80;i++) { try { const result = await test(); if (result) return result; } catch {} await delay(140); }
   throw Error('未等到预期的宿主状态。');

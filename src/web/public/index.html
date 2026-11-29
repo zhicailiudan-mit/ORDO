@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111110">
+  <meta name="theme-color" content="#0f0f0e">
   <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,74 +12,77 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
-  <link rel="stylesheet" href="/app.css">
-  <link rel="stylesheet" href="/agency.css">
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/base.css">
+  <link rel="stylesheet" href="/styles/lobby.css">
+  <link rel="stylesheet" href="/styles/notebook.css">
+  <link rel="stylesheet" href="/styles/markdown.css">
+  <link rel="stylesheet" href="/styles/composer.css">
+  <link rel="stylesheet" href="/styles/overlays.css">
+  <link rel="stylesheet" href="/styles/views.css">
 </head>
 <body>
   <div id="app" class="app-shell">
-    <header id="topbar" class="topbar" aria-label="状态栏">
+    <header id="topbar" class="topbar" aria-label="顶栏">
       <div class="topbar-inner">
         <div class="topbar-left">
-          <button id="back-btn" class="icon-btn back-btn" type="button" hidden aria-label="返回大厅">‹ 大厅</button>
-          <span class="brand-mark">ORDO</span>
-          <span id="scope-label" class="scope-label"></span>
-        </div>
-        <div class="topbar-right">
-          <nav id="view-tabs" aria-label="工作台视图" hidden>
-            <button type="button" id="show-stream" aria-pressed="true">对话</button>
-            <button type="button" id="show-route" aria-pressed="false">学习路线</button>
-          </nav>
-          <span id="conn-pill" class="conn-pill" hidden></span>
-          <span id="hygiene-pill" class="hygiene-pill" hidden></span>
-          <button id="theme-btn" type="button" aria-label="切换浅色主题">白纸</button>
-        </div>
-      </div>
-      <div id="model-strip" class="model-strip" hidden>
-        <div class="model-strip-inner">
-          <button id="model-btn" class="model-trigger" type="button" aria-haspopup="dialog" aria-controls="model-dialog">
-            <span class="model-trigger-tag">模型</span>
-            <span id="model-label" class="model-trigger-value">跟随 Codex</span>
-            <span id="model-hint" class="model-trigger-hint" aria-hidden="true">▾</span>
+          <button id="back-btn" class="icon-btn back-btn" type="button" hidden aria-label="返回大厅（暂离不收尾）" title="返回大厅（不结束本次）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
           </button>
-          <div class="direct-actions">
-            <button id="exam-btn" type="button" aria-haspopup="dialog" hidden>闭卷自测</button>
-            <button id="profile-btn" type="button" hidden>个人近况</button>
-            <button id="methods-btn" type="button" hidden>方法变化</button>
+          <span id="brand-mark" class="brand-mark">ORDO</span>
+          <span id="scope-label" class="scope-label"></span>
+          <div id="exam-strip" class="exam-strip" hidden>
+            <span id="exam-label" class="exam-tag"></span>
+            <time id="exam-clock" class="exam-clock"></time>
           </div>
         </div>
+        <div class="topbar-right">
+          <nav id="view-tabs" class="seg-tabs" aria-label="工作台视图" hidden>
+            <button type="button" id="show-stream" aria-pressed="true">对话</button>
+            <button type="button" id="show-route" aria-pressed="false">路线</button>
+          </nav>
+          <span id="conn-pill" class="conn-pill" hidden></span>
+          <button id="hygiene-pill" class="hygiene-pill" type="button" hidden aria-label="查看工程卫生台账"></button>
+          <button id="profile-btn" class="ghost-btn desktop-only" type="button" hidden>个人近况</button>
+          <button id="methods-btn" class="ghost-btn desktop-only" type="button" hidden>方法变化</button>
+          <button id="exam-btn" class="ghost-btn" type="button" aria-haspopup="dialog" hidden>闭卷自测</button>
+          <button id="close-btn" class="ghost-btn desktop-only" type="button" hidden>收尾</button>
+          <button id="palette-btn" class="ghost-btn desktop-only" type="button" aria-label="打开命令面板">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+            <span class="kbd">Ctrl K</span>
+          </button>
+          <button id="theme-btn" class="icon-btn desktop-only" type="button" aria-label="切换浅色主题"></button>
+          <button id="more-btn" class="icon-btn mobile-only" type="button" aria-label="更多操作">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="8" r="1" fill="currentColor" stroke="none"/></svg>
+          </button>
+        </div>
       </div>
-      <div id="exam-strip" hidden><span id="exam-label"></span><time id="exam-clock"></time></div>
-      <nav id="turn-ruler" class="turn-ruler" aria-label="当前模块的对话轮次" hidden></nav>
-      <button type="button" id="latest-change" class="change-strip" hidden></button>
+      <div id="exam-line" class="exam-line" hidden></div>
     </header>
 
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
 
-    <main id="main" class="main-scroll" aria-live="polite">
-      <div id="content" class="container"></div>
-      <section id="method-view" class="container" aria-label="方法怎样改变" hidden></section>
-      <section id="route-view" class="container" aria-label="学习路线" hidden></section>
-    </main>
+    <div class="stage-wrap">
+      <main id="main" class="main-scroll" aria-live="polite">
+        <div class="change-host"><button type="button" id="latest-change" class="change-strip" hidden></button></div>
+        <div id="content" class="container"></div>
+        <section id="method-view" class="container view-col" aria-label="方法怎样改变" hidden></section>
+        <section id="route-view" class="container route-col" aria-label="学习路线" hidden></section>
+      </main>
+      <nav id="turn-ruler" class="turn-ruler" aria-label="当前模块的对话轮次" hidden></nav>
+      <div id="ruler-tip" class="ruler-tip" aria-hidden="true"></div>
+    </div>
 
     <button id="jump-bottom" class="jump-bottom" type="button" hidden aria-label="滚动到最新消息">↓ 最新</button>
 
     <footer id="composer-wrap" class="composer-wrap" hidden>
       <div class="composer-inner">
-        <div id="attachment-bar" class="attachment-bar" hidden>
-          <img id="attachment-thumb" class="attachment-thumb" alt="待发送图片预览">
-          <div class="attachment-meta">
-            <span id="attachment-name" class="attachment-name"></span>
-            <span id="attachment-size" class="attachment-size"></span>
-          </div>
-          <button id="attachment-remove" class="icon-btn remove-btn" type="button" aria-label="移除图片">×</button>
-        </div>
-
         <div id="approval-bar" class="approval-bar" hidden>
           <div id="revise-panel" class="revise-panel" hidden>
             <textarea id="revise-input" class="composer-input" rows="2" placeholder="输入修改要求…" enterkeyhint="send"></textarea>
             <div class="revise-actions">
               <button id="revise-cancel" class="btn btn-ghost" type="button">取消</button>
-              <button id="revise-submit" class="btn btn-amber" type="button">提交修改</button>
+              <button id="revise-submit" class="btn btn-brass" type="button">提交修改</button>
             </div>
           </div>
           <div id="approval-actions" class="approval-actions">
@@ -89,45 +92,112 @@
           </div>
         </div>
 
-        <form id="composer-form" class="composer-form" novalidate>
+        <form id="composer-form" class="composer-card" novalidate>
           <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/*" hidden>
-          <button id="pick-image-btn" class="icon-btn attach-btn" type="button" aria-label="从相册选择图片" title="从相册选择图片">
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>
-              <circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/>
-              <path d="M4 17l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-            </svg>
-          </button>
-          <textarea id="message-input" class="composer-input" rows="1" placeholder="输入消息…" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
-          <button id="cancel-btn" class="btn btn-danger" type="button" hidden>中止</button>
-          <button id="send-btn" class="btn btn-primary" type="submit" disabled>发送</button>
+          <div id="attachment-bar" class="attachment-bar" hidden>
+            <img id="attachment-thumb" class="attachment-thumb" alt="待发送图片预览">
+            <div class="attachment-meta">
+              <span id="attachment-name" class="attachment-name"></span>
+              <span id="attachment-size" class="attachment-size"></span>
+            </div>
+            <button id="attachment-remove" class="icon-btn remove-btn" type="button" aria-label="移除图片">×</button>
+          </div>
+          <textarea id="message-input" class="composer-input" rows="1" placeholder="接着问，或先说说你是怎么理解的…" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          <div class="composer-row">
+            <button id="pick-image-btn" class="icon-btn attach-btn" type="button" aria-label="从相册选择图片" title="添加图片">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l5.5-5.5a2.3 2.3 0 0 1 3.3 3.3L6.4 11.2a1.2 1.2 0 0 1-1.7-1.7L9.5 4.7"/></svg>
+            </button>
+            <button id="model-btn" class="model-chip" type="button" aria-haspopup="dialog" aria-controls="model-dialog" hidden>
+              <span id="model-label" class="model-chip-value">跟随 Codex</span>
+              <span id="model-hint" class="model-chip-hint" aria-hidden="true">▾</span>
+            </button>
+            <span class="spacer"></span>
+            <span class="composer-hint"><span class="kbd">↵</span>发送<span class="kbd">Shift ↵</span>换行</span>
+            <button id="cancel-btn" class="action-circle is-stop" type="button" hidden aria-label="中止生成" title="中止">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button id="send-btn" class="action-circle is-send" type="submit" disabled aria-label="发送">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
+            </button>
+          </div>
         </form>
       </div>
     </footer>
 
+    <div id="scrim" class="scrim" hidden></div>
+
+    <div id="palette-dialog" class="palette" role="dialog" aria-modal="true" aria-label="命令面板" hidden>
+      <div class="palette-search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+        <input id="palette-input" type="text" placeholder="搜索命令，或直接输入 /exam、/open state…" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="palette-list" class="palette-list"></div>
+      <div class="palette-foot">
+        <span><span class="kbd">↑↓</span>选择</span>
+        <span><span class="kbd">↵</span>执行</span>
+        <span><span class="kbd">Esc</span>关闭</span>
+      </div>
+    </div>
+
+    <div id="mobile-sheet" class="msheet" role="dialog" aria-modal="true" aria-label="更多操作" hidden>
+      <div class="mhandle" aria-hidden="true"></div>
+      <div id="mobile-sheet-body"></div>
+    </div>
+
+    <div id="close-dialog" class="confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="close-dialog-title" hidden>
+      <h3 id="close-dialog-title">收尾本次？</h3>
+      <p id="close-dialog-desc"></p>
+      <ul class="confirm-list">
+        <li>整理新的断点和下一步（写入 state.md）</li>
+        <li>沉淀值得长期记住的经验</li>
+        <li>如有新方法或冲突修订，会先征求你的同意</li>
+      </ul>
+      <p class="confirm-fine">原话已保存。只想暂时离开请选「只回大厅」，下次 0 秒续接。</p>
+      <div class="confirm-actions">
+        <button id="close-cancel" class="btn btn-ghost" type="button">取消</button>
+        <button id="close-leave" class="btn btn-ghost" type="button">只回大厅</button>
+        <button id="close-confirm" class="btn btn-brass" type="button">收尾并回大厅</button>
+      </div>
+    </div>
+
+    <aside id="input-drawer" class="input-drawer" role="dialog" aria-label="本轮输入" tabindex="-1" hidden>
+      <header class="drawer-head">
+        <h3 id="input-drawer-title">本轮输入</h3>
+        <button id="input-drawer-close" class="icon-btn" type="button" aria-label="关闭本轮输入">×</button>
+      </header>
+      <p class="drawer-sub">仅展示 ORDO 交给模型的内容，不代表模型已读取全部索引。</p>
+      <section id="input-drawer-body" class="input-record"></section>
+    </aside>
+
     <dialog id="exam-dialog" class="model-sheet" aria-labelledby="exam-title">
-      <div class="sheet-card"><header class="sheet-head"><h2 id="exam-title" class="sheet-title">闭卷自测</h2>
-        <button id="exam-close" class="icon-btn sheet-close" aria-label="关闭" type="button">×</button></header>
-        <div id="exam-body" class="sheet-body"></div></div>
+      <div class="sheet-card">
+        <header class="sheet-head">
+          <h2 id="exam-title" class="sheet-title">闭卷自测</h2>
+          <button id="exam-close" class="icon-btn sheet-close" aria-label="关闭" type="button">×</button>
+        </header>
+        <div id="exam-body" class="sheet-body"></div>
+      </div>
     </dialog>
+
     <dialog id="model-dialog" class="model-sheet" aria-labelledby="model-dialog-title">
       <div class="sheet-card">
         <header class="sheet-head">
           <h2 id="model-dialog-title" class="sheet-title">模型与推理强度</h2>
-          <button id="model-close" class="icon-btn sheet-close" type="button" aria-label="关闭">×</button>
+          <button id="model-close" class="icon-btn sheet-close" aria-label="关闭" type="button">×</button>
         </header>
         <div id="model-body" class="sheet-body"></div>
         <footer class="sheet-foot">
           <span id="model-foot-note" class="sheet-note">下次提问生效</span>
           <div class="sheet-actions">
             <button id="model-cancel" class="btn btn-ghost" type="button">取消</button>
-            <button id="model-apply" class="btn btn-primary" type="button" disabled>应用</button>
+            <button id="model-apply" class="btn btn-brass" type="button" disabled>应用</button>
           </div>
         </footer>
       </div>
     </dialog>
-  </div>
 
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

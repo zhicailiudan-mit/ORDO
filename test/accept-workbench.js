@@ -11,26 +11,31 @@ import { verifyLearningTargetExam } from './accept-exam-target.js';
 export { verifyLearningTargetExam };
 
 export async function verifyDirectoryLayout(page) {
-  // The old 820px column passed overflow checks even when it used a third of a desktop.
+  // v0.5.0 Precision Research Notebook: calm centered 720px lobby column across all viewports with zero overflow.
   for (const [width,height] of [[2560,1440],[1440,900],[680,860],[390,844]]) {
     const metrics={width,height,mobile:width===390,deviceScaleFactor:1};
     await page.cdp('Emulation.setDeviceMetricsOverride',metrics);
-    // Ego may use a non-default desktop zoom. Exercise CSS viewport widths without changing user preferences.
     const scale=width/await page.evaluate(()=>innerWidth);
     if (Math.abs(scale-1)>.01) await page.cdp('Emulation.setDeviceMetricsOverride',
       {...metrics,width:Math.round(width*scale),height:Math.round(height*scale)});
     const layout=await page.evaluate(()=>{
-      const card=document.querySelector('.module-card'), name=card.querySelector('.module-name'),
-        status=card.querySelector('.module-status'), n=name.getBoundingClientRect(), s=status.getBoundingClientRect();
-      return {width:card.offsetWidth, screen:innerWidth, stacked:s.top>=n.bottom-1, beside:s.left>=n.right,
-        size:parseFloat(getComputedStyle(status).fontSize), overflow:card.scrollWidth>card.clientWidth+1,
-        heading:document.querySelector('#content h1')?.textContent};
+      const wrap=document.querySelector('.lobby-wrap'), card=document.querySelector('.module-card');
+      const status=card.querySelector('.module-status');
+      return {
+        wrapWidth: wrap?.offsetWidth || 0,
+        cardWidth: card.offsetWidth,
+        screen: innerWidth,
+        size: parseFloat(getComputedStyle(status).fontSize),
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        label: document.querySelector('.lobby-section-label')?.textContent || '',
+      };
     });
-    assert.equal(layout.heading,'工作模块');
+    assert.ok(layout.label.includes('全部模块'));
     assert.ok(Math.abs(layout.screen-width)<=2);
-    assert.ok(layout.width>=width*.76 && !layout.overflow,'目录应利用窗口宽度且不截断');
-    assert.ok(width>=1000 ? layout.beside && layout.size>=18 : layout.stacked && layout.size>=16,
-      '大屏并排显示断点，小窗在模块名称下换行：'+JSON.stringify(layout));
+    assert.equal(layout.overflow, false, '大厅不能出现横向溢出：'+JSON.stringify(layout));
+    assert.ok(width>=1000 ? layout.wrapWidth<=740 && layout.wrapWidth>=560 : layout.cardWidth>=width*.78,
+      '桌面居中 720px 阅读列、窄屏铺满容器：'+JSON.stringify(layout));
+    assert.ok(layout.size>=13, '状态摘要字号可读：'+JSON.stringify(layout));
   }
 }
 
@@ -88,9 +93,9 @@ export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobil
       assert.equal(await page.evaluate(()=>document.querySelectorAll('.code-wrap')[1].querySelectorAll('.source-ref').length),0);
       // No snapshot was recorded for these historical rows.
       const old='.entry-assistant:first-of-type .basis-toggle';await click(old);
-      await text('.input-record','没有可查看的输入原文');
-      await click('.input-record summary');await text('.input-record','example-revision');await page.press(old,'Escape');
-      assert.equal(await page.evaluate(()=>document.activeElement.classList.contains('basis-toggle')),true);
+      await text('#input-drawer .input-record','没有可查看的输入原文');
+      await click('#input-drawer .input-record summary');await text('#input-drawer .input-record','example-revision');await page.press('#input-drawer-close','Escape');
+      assert.equal(await page.evaluate(()=>document.querySelector('#input-drawer').hidden && document.activeElement.classList.contains('basis-toggle')),true);
       await text('#latest-change','先说明状态交接');await click('#latest-change');
       await text('#method-view','请先讲交接');await text('#method-view','从状态归属开始');
       await click('#method-view .source-ref');await page.waitForFunction(()=>document.querySelector('#method-view').hidden);
@@ -107,14 +112,13 @@ export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobil
       assert.equal(sends,0,'选路线、标记暂放只准备草稿');
       await click('#send-btn');await text('#content','这轮答复已结束。');
       const newest='.entry-assistant:last-of-type .basis-toggle';await click(newest);
-      await text('.entry-assistant:last-of-type .input-record','用户输入');await text('.entry-assistant:last-of-type .input-record','全貌');
-      await text('.entry-assistant:last-of-type .input-record','先对照状态');
-      await text('.entry-assistant:last-of-type .input-context','测试规则');
+      await text('#input-drawer .input-record','用户输入');await text('#input-drawer .input-record','全貌');
+      await text('#input-drawer .input-record','先对照状态');
+      await text('#input-drawer .input-context','测试规则');
       if(inputPreview){
-        await page.evaluate(()=>document.querySelector('.entry-assistant:last-of-type .input-record').scrollIntoView({block:'start'}));
         const shot=await page.cdp('Page.captureScreenshot',{format:'png',clip:{x:0,y:0,width:680,height:860,scale:1},fromSurface:true});await writeFile(inputPreview,Buffer.from(shot.data,'base64'));
       }
-      await page.press(newest,'Escape');assert.equal(sends,1);
+      await page.press('#input-drawer-close','Escape');assert.equal(sends,1);
       await click('#show-route');await text('.route-phase:last-child','提问引用过');
       assert.equal(await page.evaluate(()=>document.querySelector('.route-phase:first-child').textContent.includes('提问引用过')),false);
       await click('.route-phase:first-child');
@@ -126,9 +130,12 @@ export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobil
       await page.cdp('Emulation.setTouchEmulationEnabled',{enabled:true});
       await click('.route-node:nth-of-type(3)');await text('.route-reader','文件表');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-      await click('#show-stream');await page.fill('#message-input','这份草稿留在学习会话');
+      await click('#more-btn');await page.evaluate(()=>[...document.querySelectorAll('#mobile-sheet button')].find(b=>b.textContent.trim()==='对话')?.click());
+      await page.waitForFunction(()=>document.querySelector('#route-view').hidden);
+      await page.fill('#message-input','这份草稿留在学习会话');
       await page.setInputFiles('#image-input',[fileURLToPath(new URL('../src/web/public/icon-180.png',import.meta.url))]);
-      await click('#exam-btn');await click('#exam-body [data-exam-action="custom"]');await page.fill('#exam-body input','状态迁移');await click('#exam-body [data-exam-action="start"]');
+      await click('#more-btn');await page.evaluate(()=>[...document.querySelectorAll('#mobile-sheet button')].find(b=>b.textContent.includes('闭卷自测'))?.click());
+      await click('#exam-body [data-exam-action="custom"]');await page.fill('#exam-body input','状态迁移');await click('#exam-body [data-exam-action="start"]');
       await text('#exam-strip','状态迁移');
       assert.deepEqual(await page.evaluate(()=>[document.querySelector('#message-input').value,document.querySelector('#attachment-bar').hidden,document.querySelector('#pick-image-btn').hidden]),['',true,true]);
       assert.equal(await page.evaluate(()=>!document.querySelector('.basis-toggle') && document.querySelector('#view-tabs').hidden && document.querySelector('#latest-change').hidden),true);

@@ -36,47 +36,95 @@ export function drawLearningFocus(node, state) {
 }
 
 export function drawBrief(section, state) {
-  const name = state.modules?.find(m => m.id === state.module)?.name;
   const brief = state.brief;
   section.hidden = !brief || state.exam || state.examRequest || state.mode === 'EXAM';
-  if (section.hidden) {section.replaceChildren(); section.dataset.key=''; return;}
-  const key = JSON.stringify([state.module,name,brief]);
-  if (key===section.dataset.key) return;
-  section.dataset.key=key; section.replaceChildren();
-  section.append(tag('span','intro-kicker','MODULE / ' + state.module),tag('h1','',name || state.module));
+  if (section.hidden) { section.replaceChildren(); section.dataset.key = ''; return; }
+  const key = JSON.stringify([state.module, brief.checkpoint, brief.status, brief.goal]);
+  if (key === section.dataset.key) return;
+  section.dataset.key = key;
+  section.replaceChildren();
+  const meta = tag('div', 'intro-meta');
   const seen = new Set();
-  for (const [label,value] of [['断点', brief.checkpoint],['状态', brief.status],['目标', brief.goal]]) {
-    if (!value || seen.has(value)) continue;
-    const row = tag('div','intro-row'); row.append(tag('span','intro-label',label),tag('span','',value)); section.append(row); seen.add(value);
+  for (const [label, value] of [['断点', brief.checkpoint], ['状态', brief.status], ['目标', brief.goal]]) {
+    const clean = String(value || '').replace(/^STATUS\s*:\s*/iu, '').trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    const item = tag('span');
+    item.append(tag('span', 'intro-label', label), document.createTextNode(clean));
+    meta.append(item);
+    if (seen.size >= 2) break;
   }
+  section.hidden = !seen.size;
+  if (seen.size) section.append(meta);
 }
 
-export function bindRuler(nav,main) {
-  const table = new Map(); let scope, ids='', queued=false;
-  function mark() {
-    queued=false;
-    const top=main.getBoundingClientRect().top+72; let selected;
-    for (const v of table.values()) { if (selected && v.node.getBoundingClientRect().top>top) break; selected=v; }
-    for(const v of table.values()) v.btn.setAttribute('aria-current',String(v===selected));
-    if (selected) {
-      const b=selected.btn,n=nav.getBoundingClientRect(), r=b.getBoundingClientRect();
-      if(r.left<n.left+10 || r.right>n.right-10) nav.scrollLeft += r.left-n.left-nav.clientWidth/3;
-    }
+function questionPreview(node) {
+  const text = (node.dataset.questionText || node.textContent || '').replace(/\s+/gu, ' ').trim();
+  return text.length > 26 ? text.slice(0, 26) + '…' : text;
+}
+
+export function bindRuler(nav, main, tipEl) {
+  const table = new Map();
+  let scope, ids = '', queued = false;
+
+  function hideTip() {
+    if (tipEl) tipEl.classList.remove('is-on');
   }
-  main.addEventListener('scroll',()=>{if(!nav.hidden&&!queued){queued=true;requestAnimationFrame(mark);}},{passive:true});
-  return (state, visible=true) => {
-    const turns=visible && state?.module ? [...main.querySelectorAll('.entry-user[data-turn-id]')] : [];
-    nav.hidden=!turns.length;
-    const signature=turns.map(n=>n.dataset.turnId).join('|');
-    if(scope!==state?.closeRevision || ids!==signature || (turns.length && table.values().next().value?.node!==turns[0])) {
-      scope=state?.closeRevision;ids=signature;table.clear();nav.replaceChildren();
-      for(const node of turns) {
-        const key=node.dataset.turnId, label=node.dataset.turnLabel;
-        const btn=tag('button','turn-tick',label);btn.type='button';btn.setAttribute('aria-label','转到第 '+label+' 轮');
-        btn.onclick=()=>{node.scrollIntoView({block:'start'});node.focus({preventScroll:true});mark();};
-        table.set(key,{node,btn});nav.append(btn);
-      }
+
+  function showTip(btn, label, preview) {
+    if (!tipEl) return;
+    tipEl.textContent = '';
+    tipEl.append(tag('span', 'ruler-tip-num', label), document.createTextNode(preview || `第 ${label} 轮`));
+    const stageRect = nav.parentElement.getBoundingClientRect();
+    const rect = btn.getBoundingClientRect();
+    tipEl.style.top = `${Math.round(rect.top - stageRect.top + rect.height / 2)}px`;
+    tipEl.classList.add('is-on');
+  }
+
+  function mark() {
+    queued = false;
+    const top = main.getBoundingClientRect().top + 88;
+    let selected = null;
+    for (const v of table.values()) {
+      if (selected && v.node.getBoundingClientRect().top > top) break;
+      selected = v;
     }
-    if(turns.length && !queued){queued=true;requestAnimationFrame(mark);}
+    if (main.scrollTop + main.clientHeight >= main.scrollHeight - 8 && table.size) {
+      selected = [...table.values()].at(-1);
+    }
+    for (const v of table.values()) v.btn.setAttribute('aria-current', String(v === selected));
+  }
+
+  main.addEventListener('scroll', () => {
+    if (!nav.hidden && !queued) { queued = true; requestAnimationFrame(mark); }
+  }, { passive: true });
+  nav.addEventListener('mouseleave', hideTip);
+
+  return (state, visible = true) => {
+    const turns = visible && state?.module ? [...main.querySelectorAll('.entry-user[data-turn-id]')] : [];
+    nav.hidden = !turns.length;
+    if (nav.hidden) hideTip();
+    const signature = turns.map(n => n.dataset.turnId).join('|');
+    if (scope !== state?.closeRevision || ids !== signature || (turns.length && table.values().next().value?.node !== turns[0])) {
+      scope = state?.closeRevision;
+      ids = signature;
+      table.clear();
+      nav.replaceChildren();
+      turns.forEach((node, idx) => {
+        const key = node.dataset.turnId;
+        const label = node.dataset.turnLabel || String(idx + 1).padStart(2, '0');
+        const preview = questionPreview(node);
+        const btn = tag('button', (idx + 1) % 5 === 0 ? 'turn-tick is-major' : 'turn-tick', label);
+        btn.type = 'button';
+        btn.setAttribute('aria-label', `转到第 ${label} 轮：${preview}`);
+        btn.onmouseenter = () => showTip(btn, label, preview);
+        btn.onfocus = () => showTip(btn, label, preview);
+        btn.onblur = hideTip;
+        btn.onclick = () => { node.scrollIntoView({ block: 'start', behavior: 'smooth' }); node.focus({ preventScroll: true }); mark(); };
+        table.set(key, { node, btn });
+        nav.append(btn);
+      });
+    }
+    if (turns.length && !queued) { queued = true; requestAnimationFrame(mark); }
   };
 }

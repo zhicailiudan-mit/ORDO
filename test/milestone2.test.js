@@ -170,9 +170,10 @@ test('直达提问、同模块多轮、切换与回大厅均保持会话边界�
   assert.doesNotMatch(sessions[1].context, /ORDO_M1_CONTEXT_OK|测试记忆/);
   assert.equal(sessions[1].directory, join(workspace, 'modules', 'ops'));
   await lobby.submit('/list');
-  assert.equal(sessions[1].closed, true);
+  assert.equal(sessions[1].closed, false);
   assert.match(lobby.snapshot().header, /MODULE: lobby/);
   await lobby.submit('/quit');
+  assert.equal(sessions[1].closed, true);
   assert.equal(lobby.snapshot().stopped, true);
   assert.equal(await readFile(statePath, 'utf8'), oldState);
   assert.equal(await readFile(incidentsPath, 'utf8'), oldIncidents);

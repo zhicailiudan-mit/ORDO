@@ -119,8 +119,9 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
       // 2. Authorized desktop normal close -> Lobby cleanly (no pairing form).
       await page.goto(web.desktopURL());
       await shows('#content', '这是已保存的对话内容。');
-      await page.click('#back-btn');
-      await shows('#content h1', '工作模块');
+      await page.click('#close-btn');
+      await page.click('#close-confirm');
+      await shows('.lobby-section-label', '全部模块');
       await shows('details.receipt-card', 'ORDO_M1_CONTEXT_OK');
       assert.equal(await page.evaluate(() => Boolean(document.querySelector('.pair-form'))), false);
       await shot('desktopCloseLobby', 1440, 900);
@@ -156,15 +157,16 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
       ]), ['重启期间必须保留的草稿', false, false], '宿主重启恢复后草稿与图片完整保留');
       assert.equal(sends, 0, '重连期间不能重发请求');
 
-      // 3b. Authorized desktop clicks 结束本次 right before safe host switch -> recovers straight to Lobby.
+      // 3b. Authorized desktop clicks 收尾 right before safe host switch -> recovers straight to Lobby.
       await page.click('#attachment-remove');
       await page.fill('#message-input', '');
-      await page.click('#back-btn');
-      await shows('#content h1', '工作模块');
+      await page.click('#close-btn');
+      await page.click('#close-confirm');
+      await shows('.lobby-section-label', '全部模块');
       web.drain();
       await stopHost();
       await startHost({ port, initialModule: null, desktopAuthDir: authDir });
-      await page.waitForFunction(() => document.querySelector('#content h1')?.textContent === '工作模块' && document.querySelector('#conn-pill').hidden, undefined, { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelector('.lobby-section-label')?.textContent.includes('全部模块') && document.querySelector('#conn-pill').hidden, undefined, { timeout: 8000 });
 
       // 4. Desktop REAL 401 (simulating old pre-upgrade credential / invalidated desktop cookie) -> desktop recovery prompt.
       await setView(680, 860, false);
@@ -184,9 +186,9 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
         const authPage = await task.newPage();
         try {
           await authPage.goto(web.desktopURL());
-          await authPage.waitForFunction(() => document.querySelector('#content h1')?.textContent === '工作模块', undefined, { timeout: 8000 });
+          await authPage.waitForFunction(() => document.querySelector('.lobby-section-label')?.textContent.includes('全部模块'), undefined, { timeout: 8000 });
           await page.click('[data-auth-action="recheck"]');
-          await shows('#content h1', '工作模块');
+          await shows('.lobby-section-label', '全部模块');
         } finally {
           await authPage.close?.().catch?.(() => {});
         }
@@ -206,7 +208,7 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
       await shows('.panel-error', '配对码不正确');
       await page.fill('.pair-form input', web.code);
       await page.click('.pair-form button[type="submit"]');
-      await shows('#content h1', '工作模块');
+      await shows('.lobby-section-label', '全部模块');
 
       // 6. Trusted iPhone over HTTPS -> passwordless entry + smooth reconnect across 503/502 host switch.
       await page.cdp('Network.clearBrowserCookies');

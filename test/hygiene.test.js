@@ -205,6 +205,7 @@ test('/close 全会话深审；拒绝无审批和预览后冲突，y 同批保�
       assert.match(lobby.snapshot().body, /incidents\.json 在归档期间已变化/);
       assert.equal(await readFile(index, 'utf8'), edited);
       assert.equal(await readFile(file, 'utf8'), revised);
+      await lobby.submit('/use ops');
       await lobby.submit('/list');
       continue;
     }

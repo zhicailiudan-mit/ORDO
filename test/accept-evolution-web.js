@@ -78,7 +78,9 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       const updated=await readFile(vault,'utf8');assert.ok(updated.startsWith(original));assert.ok(updated.includes(note));
       assert.ok(!updated.includes(answer),'模型的回答不能充当本人事实');
       await send('/profile');await shows('#banner',note);
-      await activate('#back-btn');
+      await activate('#more-btn');await page.waitForSelector('#mobile-sheet',{state:'visible'});
+      await page.evaluate(()=>[...document.querySelectorAll('#mobile-sheet button')].find(b=>b.textContent.includes('收尾本次'))?.click());
+      await activate('#close-confirm');
       await page.waitForFunction(()=>document.querySelector('#back-btn').disabled);
       closing.resolve();
       await page.waitForSelector('details.receipt-card',{state:'visible'});
@@ -89,7 +91,9 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       await assert.rejects(readFile(newFile),{code:'ENOENT'});
       await activate('[data-module-id="evolution"]');await shows('#scope-label','evolution');
       await page.fill('#message-input','/evolve');await activate('#send-btn');await shows('.approval-text','next-step.md');
-      await activate('#back-btn');await shows('.module-list','进化');
+      await activate('#more-btn');await page.waitForSelector('#mobile-sheet',{state:'visible'});
+      await page.evaluate(()=>[...document.querySelectorAll('#mobile-sheet button')].find(b=>b.textContent.includes('收尾本次'))?.click());
+      await activate('#close-confirm');await shows('.module-list','进化');
       assert.deepEqual(calls,[start,question,user,'close'],'搁置新方法、空收尾都不得再次推理');
       await assert.rejects(readFile(newFile),{code:'ENOENT'});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

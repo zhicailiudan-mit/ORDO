@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { recentJournal } from '../core/session-log.js';
-import { moduleLedger, turnBasis } from '../core/workbench.js';
-import { readGoalMap } from '../core/goal-map.js';
-import { readModule } from '../core/modules.js';
+import { turnBasis } from '../core/workbench.js';
+import { isPrivateModule } from '../core/modules.js';
+import { bridgeDetails } from './bridge-details.js';
 import { parseExamArgs } from '../core/exam.js';
 import { sameLearningTarget } from '../core/learning-target.js';
 export const invalid = (status, message) => Object.assign(new Error(message), { status });
@@ -41,8 +41,8 @@ export function bridge(presenter) {
   const unsubscribe = presenter.listen(changed); changed();
   const listen = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   function snapshot() {
-    const v = presenter.snapshot(), locked=Boolean(v.exam||v.examRequest), privateModule=v.mounted?.foreground?.provider==='agy';
-    const mod=v.modules.find(m=>m.id===selected);
+    const v = presenter.snapshot(), locked=Boolean(v.exam||v.examRequest), mod=v.modules.find(m=>m.id===selected);
+    const privateModule=Boolean(mod && isPrivateModule(mod));
     const entries = v.entries.filter(item=>['user','agent','notice','alert'].includes(item.type) &&
       (!locked || (v.exam && item.examAt===v.exam.startedAt)))
       .map(item=>({role:item.type === 'agent' ? 'assistant' : item.type === 'user' ? 'user' : 'notice', text:item.text ?? item.description ?? '',
@@ -67,47 +67,17 @@ export function bridge(presenter) {
       latestChange:!locked && !privateModule && mod ? v.latestChange ?? null : null, turnChange:!locked && !privateModule && !v.routingChanged && mod ? v.turnChange ?? null : null,
       receiptChange:receipt ? v.changeReceipt?.method ?? null : null, receiptUpdates:receipt ? v.changeReceipt?.assets ?? [] : [],
       brief:mod && !locked && !privateModule ? {status:v.cockpit?.statusLine ?? '',checkpoint:v.cockpit?.checkpoint ?? '',goal:v.mounted?.goalDigest?.split('\n').find(Boolean) ?? ''} : null,
-      checking: Boolean(!locked && v.waiting?.phase === 'checking'), busy: Boolean(v.busy || v.modelMenu), modules: v.modules.map(({ id,name,status }) => ({ id,name,status:locked?'':status.replace(/^STATUS:\s*/u,'') })),
+      checking: Boolean(!locked && v.waiting?.phase === 'checking'), busy: Boolean(v.busy || v.modelMenu),
+      modules: v.modules.map(m => ({ id:m.id,name:m.name,locked:isPrivateModule(m),live:!isPrivateModule(m) && v.liveModuleId===m.id,
+        status:locked || isPrivateModule(m) ? '' : m.status.replace(/^STATUS:\s*/u,'') })),
+      resumeCard:locked ? null : v.resumeCard ?? null,
       entries: visibleEntries, draftReply, pendingUser, approval: approvalText ? {text:approvalText,key:approvalKey,dismissible:['evolution','profile'].includes(v.approvalKind)} : null,
       modelSettings:selection(v.modelSettings),provider:v.mounted?.foreground?.provider ?? 'codex',
       waitingQuote:!locked && v.waitingQuote ? {text:v.waitingQuote.text,attribution:v.waitingQuote.attribution || ''} : null,
       notice: [historyError, !receipt && statusNotice, note, !locked && !privateModule && !entries.length && !v.home && !note && !v.notice && v.cockpit?.checkpoint].filter(Boolean)
         .filter((x,i,a)=>a.indexOf(x)===i).join('\n'), canCancel:Boolean(cancelKey), cancelKey };
   }
-  // Route by mounted module, never by a browser-supplied file path. Recheck across I/O.
-  function scope(id,rev,allowPrivate=false) {
-    const v=presenter.snapshot(), mod=v.modules.find(m=>m.id===id);
-    if (!mod || selected!==id || revision!==rev || v.routingChanged || v.exam || v.examRequest || (!allowPrivate && mod.foreground?.provider==='agy'))
-      throw invalid(409,'模块或考核状态已变化，请返回当前对话。');
-    return mod;
-  }
-  async function diskScope(id,rev) {
-    const mod=scope(id,rev), live=await readModule(mod.directory).catch(()=>null);
-    if (!live || live.profile!==mod.profile || JSON.stringify(live.foreground)!==JSON.stringify(mod.foreground))
-      throw invalid(409,'模块配置已改变，请重新进入。');
-    return scope(id,rev);
-  }
-  async function ledger(id,rev) {
-    const data=await moduleLedger(await diskScope(id,rev));
-    await diskScope(id,rev);return data;
-  }
-  async function goalMap(id,rev) {
-    const mod=await diskScope(id,rev), {cockpit,entries}=presenter.snapshot();
-    if (!presenter.snapshot().mounted?.hasGoal) throw invalid(404,'本模块还没有目标纲领。');
-    const {evidence}=await moduleLedger(mod);
-    const completed=new Set(entries.filter(e=>e.receipt?.completed && e.receipt.mode!=='EXAM').map(e=>e.turnId));
-    const current=entries.filter(e=>e.type==='user' && completed.has(e.turnId)).map(e=>({turnId:e.turnId,text:e.text}));
-    const discussions=[...new Map([...recentQuestions,...current].map(q=>[q.turnId,q])).values()].slice(-30);
-    scope(id,rev); const data=await readGoalMap(mod.directory,{checkpoint:cockpit?.checkpoint,status:cockpit?.statusLine,evidence,discussions});
-    await diskScope(id,rev); if(!data)throw invalid(404,'本模块还没有目标纲领。');
-    return data;
-  }
-  function turnInput(id,rev,turn) {
-    scope(id,rev,true);
-    const data=typeof turn==='string' && turn.length<=100 && presenter.turnInput?.(turn);
-    if(!data)throw invalid(404,'本轮的原始输入没有留存，无法逐字还原。');
-    return data;
-  }
+  const {ledger,goalMap,turnInput}=bridgeDetails(presenter,()=>({selected,revision,recentQuestions}),invalid);
   async function models() {
     const available = () => {
       const v = presenter.snapshot();
@@ -121,7 +91,7 @@ export function bridge(presenter) {
     }
     available(); return { ...catalog,current:selection(catalog.current) };
   }
-  function act(request, image) {
+  function act(request, image, {localDesktop=false} = {}) {
     const s = snapshot(), {action, text = '', module: id} = request;
     const hasTarget = Object.hasOwn(request, 'learningTarget');
     if (hasTarget && (action !== 'send' || image || !/^\/exam(?:\s|$)/u.test(text) ||
@@ -162,6 +132,14 @@ export function bridge(presenter) {
     if (decide && (action !== 'revise' || text.trim()))
       return presenter.submit(action === 'approve' ? 'y' : action === 'reject' ? 'n' : 'other ' + text.trim());
     if (action === 'send') {
+      const command = text.trim();
+      if (/^\/(?:incident|quote|open)(?:\s|$)/u.test(command)) {
+        if (/^\/open(?:\s|$)/u.test(command) && !localDesktop) throw invalid(403,'仅限本机桌面打开本地编辑器或文件。');
+        if (image) throw invalid(400,'命令不用发送照片。');
+        if ((id ?? null) !== s.module || (request.closeRevision !== undefined && request.closeRevision !== s.closeRevision))
+          throw invalid(409,'模块已改变，命令未执行。');
+        return presenter.submit(command);
+      }
       if (!s.module || id !== s.module || (request.closeRevision !== undefined && request.closeRevision !== s.closeRevision))
         throw invalid(409,'模块已改变，草稿未发送。');
       if (!text.trim() && !image) throw invalid(400,'请写点内容或选择照片。');

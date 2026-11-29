@@ -3,10 +3,44 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withWorkspace } from './workspace-fixture.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { cookieName, desktopAge, desktopCookie, desktopSessions, phoneCookie } from '../src/web/desktop-sessions.js';
+
+test('Ctrl K 命令贯通大厅与模块；仅本机桌面能 /open，手机拒绝后仍能普通对话',()=>withWorkspace(async workspace=>{
+  const opened=[],sent=[];
+  const p=await createPresenter(workspace,{refreshEvery:0,open:async target=>opened.push(target),connect:async()=>({
+    close(){},refreshContext(){},async send(text){sent.push(text);return '正常回复';},
+  })});
+  const w=await openWeb(p,{workspace,port:0,deviceTrust:async()=>undefined});
+  const post=(path,input,cookie='')=>fetch(w.url+path,{method:'POST',headers:{origin:w.url,'content-type':'application/json',cookie},body:JSON.stringify(input)});
+  let seq=0;
+  const action=async(cookie,text)=>{
+    const s=await (await fetch(w.url+'/api/state',{headers:{cookie}})).json();
+    const response=await post('/api/action',{action:'send',text,module:s.module,closeRevision:s.closeRevision,id:'cmd-'+(++seq),localDesktop:true},cookie);
+    for(let i=0;i<100 && p.snapshot().busy;i++)await delay(5);
+    return response.status;
+  };
+  try {
+    const desktop=(await post('/api/desktop-login',{ticket:new URL(w.desktopURL()).hash.slice(1)})).headers.get('set-cookie').split(';')[0];
+    const phone=(await post('/api/pair',{code:w.code})).headers.get('set-cookie').split(';')[0];
+    assert.equal(await action(desktop,'/open focus'),202);assert.equal(opened.length,1);
+    assert.equal(await action(desktop,'/incident list'),202);
+    assert.equal(await action(desktop,'/incident add 命令入口故障'),202);
+    assert.match(await readFile(join(workspace,'global/incidents.json'),'utf8'),/命令入口故障/u);
+    assert.equal(await action(desktop,'/quote add --global 大厅语录 | 出处'),202);
+    assert.match(await readFile(join(workspace,'global/quotes.md'),'utf8'),/大厅语录/u);
+    assert.equal(await action(phone,'/open hygiene'),403);assert.equal(opened.length,1);
+    assert.equal(await action(phone,'/incident list'),202);
+    await p.submit('/use os');
+    assert.equal(await action(desktop,'/open state'),202);assert.equal(opened.length,2);
+    assert.equal(await action(desktop,'/quote add 模块语录'),202);
+    assert.equal(await action(phone,'/open state'),403);assert.equal(opened.length,2);
+    assert.equal(await action(phone,'手机普通提问'),202);assert.deepEqual(sent,['手机普通提问']);
+  } finally {await w.close();await p.shutdown();}
+}));
 
 test('限期桌面凭据：重载、轮换、到期拒绝，磁盘只留凭据摘要',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'resident');

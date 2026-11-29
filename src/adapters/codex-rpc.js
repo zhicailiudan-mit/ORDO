@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { withCodexCommand } from './codex.js';
+import { ORDO_VERSION } from '../core/version.js';
 
 function launchPipe(directory) {
   const disabled = ['hooks', 'apps', 'plugins', 'memories'];
@@ -102,7 +103,7 @@ function connect(child, onEvent, onFailure, onTool) {
 export async function openCodexRpc(directory, onEvent = () => {}, onFailure = () => {}, onTool) {
   const rpc = connect(await launchPipe(directory), onEvent, onFailure, onTool);
   try {
-    await rpc.request('initialize', { clientInfo: { name: 'ordo', title: 'ORDO', version: '0.2.0' }, capabilities: { experimentalApi: true } });
+    await rpc.request('initialize', { clientInfo: { name: 'ordo', title: 'ORDO', version: ORDO_VERSION }, capabilities: { experimentalApi: true } });
     rpc.notify('initialized');
     return rpc;
   } catch (error) {

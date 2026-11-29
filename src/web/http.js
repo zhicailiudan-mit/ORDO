@@ -153,7 +153,7 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       if (!recent.has(key)) {
         if (input.imageId && input.action !== 'send') throw invalid(400,'照片只能随消息发送。');
         const path = input.imageId ? photos.get(input.imageId,token) : undefined;
-        const done = view.act(input,path);
+        const done = view.act(input,path,{localDesktop:Boolean(desktopToken)});
         recent.set(key,true);
         if (recent.size > 4096) recent.delete(recent.keys().next().value);
         if (path) photos.consume(input.imageId,done);

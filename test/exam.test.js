@@ -217,7 +217,7 @@ test('目标仅由成功的原模块轮次发布；暂停、换题、中断、�
     await writeFile(join(workspace,'modules/os/goal.md'),examGoal+'\n本场材料有变化。\n');
     await p.submit('/brief'); assert.equal(p.snapshot().learningTarget,null);
     await p.submit('继续'); await p.submit('/list'); await p.submit('/use os');
-    assert.equal(p.snapshot().learningTarget,null);
+    assert.deepEqual(p.snapshot().learningTarget,currentAbility,'同模块暂离保留原会话的目标');
     await p.submit('继续'); await p.submit('/use ops');
     assert.equal(p.snapshot().learningTarget,null);
   } finally { release.resolve(); await p.shutdown(); }

@@ -1,0 +1,102 @@
+/* ORDO v0.5.0 — Design Tokens (Precision Personal Research Notebook) */
+:root,
+html[data-theme="dark"] {
+  --bg: #0f0f0e;
+  --raise: #171715;
+  --raise-2: #201f1c;
+  --inset: #0b0b0a;
+  --line: #272724;
+  --line-2: #3a3934;
+
+  --t1: #eeece6;
+  --t2: #b9b6ae;
+  --t3: #85837b;
+
+  --brass: #cfae78;
+  --brass-ink: #1b1509;
+  --brass-soft: rgba(207, 174, 120, 0.12);
+  --sand: #ddc39a;
+  --red: #e2624f;
+  --red-soft: rgba(226, 98, 79, 0.13);
+  --amber: #dba24f;
+  --amber-soft: rgba(219, 162, 79, 0.13);
+  --green: #86ad8f;
+  --green-soft: rgba(134, 173, 143, 0.12);
+
+  --syn-kw: #eeece6;
+  --syn-type: #ddc39a;
+  --syn-call: #dbd9d1;
+  --syn-str: #8eb399;
+  --syn-num: #d8ac6c;
+  --syn-com: #7a7870;
+  --syn-dir: #cfae78;
+
+  --scrim: rgba(0, 0, 0, 0.56);
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.28);
+
+  --sans: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --col: 680px;
+  --lobby-col: 720px;
+  --route-col: 880px;
+  --bar-h: 52px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --vv-height: 100dvh;
+  --vv-top: 0px;
+  --composer-height: 0px;
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --bg: #f6f4ef;
+  --raise: #fffefb;
+  --raise-2: #efece4;
+  --inset: #f0ede5;
+  --line: #e4e0d6;
+  --line-2: #cfcabe;
+
+  --t1: #1b1a17;
+  --t2: #46443e;
+  --t3: #6f6c64;
+
+  --brass: #8d6a33;
+  --brass-ink: #fffaf0;
+  --brass-soft: rgba(141, 106, 51, 0.1);
+  --sand: #7a5a26;
+  --red: #b8412f;
+  --red-soft: rgba(184, 65, 47, 0.1);
+  --amber: #9a6418;
+  --amber-soft: rgba(154, 100, 24, 0.1);
+  --green: #2d6a47;
+  --green-soft: rgba(45, 106, 71, 0.1);
+
+  --syn-kw: #1b1a17;
+  --syn-type: #7a5a26;
+  --syn-call: #2f2e2a;
+  --syn-str: #2d6a47;
+  --syn-num: #9a6418;
+  --syn-com: #7d7b72;
+  --syn-dir: #8d6a33;
+
+  --scrim: rgba(30, 28, 24, 0.28);
+  --shadow: 0 18px 48px rgba(40, 34, 20, 0.16), 0 2px 6px rgba(40, 34, 20, 0.08);
+  color-scheme: light;
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,29 +1,6 @@
 const CACHE_PREFIX = 'ordo-shell-';
-const SHELL_CACHE = `${CACHE_PREFIX}v19`;
-const SHELL_ASSETS = new Set([
-  '/',
-  '/index.html',
-  '/app.css',
-  '/app.js',
-  '/api.js',
-  '/auth-ui.js',
-  '/markdown.js',
-  '/model-picker.js',
-  '/render.js',
-  '/workbench.js',
-  '/exam-sheet.js',
-  '/turn-details.js',
-  '/detail-ui.js',
-  '/input-panel.js',
-  '/change-record.js',
-  '/learning-route.js',
-  '/agency.css',
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/icon-180.png',
-  '/icon-192.png',
-  '/icon-512.png',
-]);
+const SHELL_CACHE = '__ORDO_SHELL_CACHE__';
+const SHELL_ASSETS = new Set(['__ORDO_SHELL_ASSETS__']);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -1,6 +1,6 @@
 import { stewardReply, targetReply } from './steward-fixture.js';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createJournal } from '../src/core/session-log.js';
@@ -21,13 +21,16 @@ const WRITING_TARGET_B = {
 
 async function verifyPwaShellAssets(baseUrl) {
   const pubDir = fileURLToPath(new URL('../src/web/public/', import.meta.url));
-  const sw = await readFile(join(pubDir, 'sw.js'), 'utf8');
-  const listed = new Set([...sw.matchAll(/'(\/[^']*)'/gu)].map(m => m[1]));
-  const files = (await readdir(pubDir, { withFileTypes: true })).filter(f => f.isFile()).map(f => f.name);
+  const sw = await (await fetch(baseUrl + '/sw.js')).text();
+  assert.match(sw, /ordo-shell-0\.5\.0-[a-f0-9]{8}/u);
+  const listed = new Set(JSON.parse(/const SHELL_ASSETS = new Set\((\[[^;]+\])\);/u.exec(sw)[1]));
+  const files = await readdir(pubDir, { recursive:true });
   for (const name of files) {
     if (name === 'sw.js' || name === 'desktop-login.js') continue;
-    assert.ok(listed.has('/' + name), 'PWA SHELL_ASSETS 缺少静态资源：/' + name);
-    assert.equal((await fetch(baseUrl + '/' + name)).status, 200, '静态资源无法读取：/' + name);
+    if (!(await stat(join(pubDir,name))).isFile()) continue;
+    const path = '/' + name.replaceAll('\\','/');
+    assert.ok(listed.has(path), 'PWA SHELL_ASSETS 缺少静态资源：' + path);
+    assert.equal((await fetch(baseUrl + path)).status, 200, '静态资源无法读取：' + path);
   }
 }
 
@@ -188,9 +191,14 @@ export function verifyLearningTargetExam(page, { splitFocusShot, mobileFocusShot
       }), { hidden: true, empty: true, draft: '先保留在正常对话里的草稿', imgHidden: false });
 
       // 4. 可选闭卷自测：过期 409 不静默改题、换个范围不带旧目标、确认目标开考、考中隔离且计时/取消/结案好找
+      const mobilePick = async label => {
+        await click('#more-btn');
+        await page.waitForSelector('#mobile-sheet', { state: 'visible' });
+        await page.evaluate(l => [...document.querySelectorAll('#mobile-sheet button')].find(b => b.textContent.includes(l))?.click(), label);
+      };
       mode = 'targetA'; await p.submit('回来继续练结论前置');
       await shows('details.learning-focus', WRITING_TARGET_A.ability);
-      await click('#exam-btn');
+      await mobilePick('闭卷自测');
       await shows('#exam-body', WRITING_TARGET_A.ability);
       mode = 'targetB'; await p.submit('把范围收窄到两句因果断言');
       await shows('#content', '把范围收窄到两句因果断言');
@@ -216,7 +224,7 @@ export function verifyLearningTargetExam(page, { splitFocusShot, mobileFocusShot
       // 路线次要入口「闭卷自测这点」仍可用，不混入无关 learningTarget
       mode = 'targetA'; await p.submit('再设一次当前目标');
       await shows('details.learning-focus', WRITING_TARGET_A.ability);
-      await click('#show-route');
+      await mobilePick('学习路线');
       await click('.route-node:nth-of-type(2)');
       await click('.route-foot .route-exam-link');
       await shows('#exam-body', '所选路线节点');
@@ -230,7 +238,7 @@ export function verifyLearningTargetExam(page, { splitFocusShot, mobileFocusShot
       // 确认目标开考：考中隐藏 .learning-focus 与旧内容，顶栏高亮「本场自测」与倒计时，可找到结案/放弃，退出后恢复草稿与图片
       mode = 'targetA'; await p.submit('确认后自愿开考');
       await shows('details.learning-focus', WRITING_TARGET_A.ability);
-      await click('#exam-btn');
+      await mobilePick('闭卷自测');
       await click('#exam-body [data-exam-action="start"]');
       await shows('#exam-strip', WRITING_TARGET_A.ability);
       await shows('#content', '新情境自测');
@@ -263,7 +271,7 @@ export function verifyLearningTargetExam(page, { splitFocusShot, mobileFocusShot
       mode = 'none'; await p.submit('移除目标后的普通提问');
       await shows('#content', '移除目标后的普通提问');
       assert.equal(await page.evaluate(() => document.querySelector('#show-route').hidden), true);
-      await click('#exam-btn');
+      await mobilePick('闭卷自测');
       await shows('#exam-body', '按当前断点自测');
       await shows('#exam-body', '确认本场范围后计时');
       await click('#exam-body [data-exam-action="start"]');
