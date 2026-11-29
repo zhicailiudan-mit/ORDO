@@ -738,6 +738,17 @@ details.method-record[open] {
   border-color: var(--rule-strong);
 }
 
+details.method-record.is-consolidation {
+  border-left: 2px solid var(--brass);
+  border-radius: 0 5px 5px 0;
+}
+
+details.method-record.is-consolidation .ledger-state {
+  color: var(--brass);
+  border-color: var(--brass);
+  background: var(--brass-bg);
+}
+
 details.method-record > summary {
   list-style: none;
   min-height: 40px;
@@ -946,11 +957,153 @@ details.turn-change[open] .turn-change-hint {
 }
 
 /* --------------------------------------------------------------------------
-   Turn Input Inspection (.input-record) & Structured Text Parts (.input-part)
+   Turn Input Inspection (.input-record), Cognitive Posture (.posture-record)
+   & Structured Text Parts (.input-part)
    -------------------------------------------------------------------------- */
 
 .input-record {
   gap: 9px;
+}
+
+.posture-record {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--inset);
+  min-width: 0;
+}
+
+.posture-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+
+.posture-kicker {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.posture-layer {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 1px 7px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--brass);
+  white-space: nowrap;
+}
+
+.posture-assumed {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.54;
+  color: var(--prose);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.posture-label {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.posture-value {
+  color: var(--ink);
+}
+
+.posture-value.is-none {
+  color: var(--muted);
+}
+
+.posture-episode {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 2px;
+  padding: 6px 8px 5px 9px;
+  border-top: 1px solid var(--rule);
+  border-left: 2px solid var(--rule-strong);
+  border-radius: 0 3px 3px 0;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.52;
+  min-width: 0;
+}
+
+.posture-episode.is-mismatch {
+  border-left-color: var(--amber);
+  background: var(--brass-bg);
+}
+
+.posture-episode.is-shift {
+  border-left-color: var(--rule-strong);
+  background: var(--surface-2);
+}
+
+.posture-episode.is-transfer {
+  border-left-color: var(--sage);
+  background: var(--sage-bg);
+}
+
+.posture-episode-tag {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--prose);
+}
+
+.posture-episode.is-mismatch .posture-episode-tag {
+  color: var(--amber);
+}
+
+.posture-episode.is-shift .posture-episode-tag {
+  color: var(--prose);
+}
+
+.posture-episode.is-transfer .posture-episode-tag {
+  color: var(--sage);
+}
+
+.posture-episode-reason {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--prose);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 720px) {
+  .posture-record {
+    padding: 9px 12px 10px;
+  }
+  .posture-assumed,
+  .posture-episode {
+    font-size: var(--label-size);
+  }
+  .posture-kicker,
+  .posture-layer,
+  .posture-label,
+  .posture-episode-tag {
+    font-size: calc(var(--label-size) * 0.88);
+  }
 }
 
 .input-record > p {

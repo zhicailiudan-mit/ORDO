@@ -63,6 +63,7 @@ export async function publishTurnUpdate({ directory, candidate, turn, privateMod
     if (!canApply()) throw Error('本轮已中断，未保存候选。');
     const receipt = { turnId: turn.id, ...plan.receipt };
     plan.next.turnUpdates = { ...book.turnUpdates, [turn.id]: { session: turn.session, seq: turn.seq,
+      evidence:[...candidate.raw.memories.map(m=>({turn:m.turn,role:'user',quote:m.quote})),...(candidate.raw.proposal?.evidence ?? [])],
       ...receipt, at: new Date().toISOString() } };
     await commitEvolution(directory, book, plan.next, plan.changes);
     return { receipt: privateModule ? null : receipt,

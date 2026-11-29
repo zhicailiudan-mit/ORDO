@@ -66,8 +66,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
     current.set(revision.path, revision);
     return `[${revision.path} · ${revision.version}]\n${loaded.content}`;
   }
-  let session;
-  let sentContext;
+  let session, sentContext;
   let closed = false;
 
   async function getSession() {
@@ -125,7 +124,7 @@ export function createDialogue({ workspace, directory, context, connect, foregro
       modelRun = undefined;
       transcript.push({ role: 'user', text, ...(attachments.length && { attachments }) });
       let stream = '';
-      let visible = '', completed = false, result;
+      let visible = '', completed = false, result, posture = {};
       try {
         currentConfig = await readFile(join(directory, 'module.yaml'), 'utf8');
         const active = await getSession();
@@ -140,6 +139,10 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         if (closed) return null;
         visible = filterHygieneReply(stream || final || '').text;
         completed = Boolean(visible.trim());
+        if (completed && mode !== 'EXAM' && foreground?.()?.provider !== 'agy') {
+          const {turnState, episode} = filterHygieneReply(typeof final === 'string' ? final : stream);
+          posture = {...(turnState && {turnState}), ...(episode && {episode})};
+        }
         if (visible) transcript.push({ role: 'assistant', text: visible });
         const { flags, reopens } = foreground?.()?.provider === 'agy' ? {flags:[],reopens:[]} : filterHygieneReply(typeof final === 'string' ? final : '');
         result = { text: visible, flags, reopens };
@@ -161,12 +164,12 @@ export function createDialogue({ workspace, directory, context, connect, foregro
         delivery = undefined;
         const delivered = [...skills.values()], note = completed && offered?.kind === 'method' ? offered.text : undefined;
         const seq = await log.finish(id, { text: completed ? visible : filterHygieneReply(stream, true).text,
-          interrupted: !completed, skills:delivered, modelRun, note, updateBasis:completed && candidate?.basis || undefined });
-        lastJournalTurn = { id, mode, completed, attachments, skills:delivered, index };
+          interrupted: !completed, skills:delivered, modelRun, note, updateBasis:completed && candidate?.basis || undefined, ...posture });
+        lastJournalTurn = { id, mode, completed, attachments, skills:delivered, index, ...posture };
         if (completed && mode !== 'EXAM') {
           target = targetDraft;
           const turn={id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,note,
-            ...(candidate && {updateBasis:candidate.basis})};
+            ...(candidate && {updateBasis:candidate.basis}), ...posture};
           completedTurns.push(turn);
           if (candidate && !closed) {
             try {

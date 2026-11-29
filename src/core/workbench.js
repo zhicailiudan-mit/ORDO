@@ -10,6 +10,8 @@ const clip = (value, limit = 360) => typeof value !== 'string' ? '' : value.leng
 export function turnBasis(turn) {
   const delivered = new Set((turn.skills ?? []).map(s=>s.path));
   return {
+    posture:turn.turnState ? {layer:clip(turn.turnState.layer,24),assumed:clip(turn.turnState.assumed,80),
+      ...(turn.episode && {episode:{kind:clip(turn.episode.kind,24),reason:clip(turn.episode.reason,120)}})} : null,
     skills:(turn.skills ?? []).map(s=>({id:clip(s.id,100),version:clip(s.version,80)})),
     attachments:(turn.attachments ?? []).map(a=>clip(a.ref,100)).filter(Boolean),
     context:Array.isArray(turn.index?.context) ? turn.index.context.map(s=>clip(s,150)) : null,
@@ -54,6 +56,6 @@ async function examPasses(directory,moduleId) {
 
 export async function moduleLedger({id,directory}) {
   const [book,passes,memory]=await Promise.all([readEvolution(directory),examPasses(directory,id),readArchiveFile(directory,'memory.md')]);
-  const changes=[...book.history,...(book.pending?[book.pending]:[])].filter(h=>h.file?.startsWith('skills/')).slice(-12).reverse();
+  const changes=[...book.history,...(book.pending?[book.pending]:[])].filter(h=>h.file?.startsWith('skills/') || h.kind==='consolidation').slice(-12).reverse();
   return {methods:changes.map(methodView), evidence:[...passes,...gaps(memory)].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,20)};
 }

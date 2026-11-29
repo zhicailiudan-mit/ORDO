@@ -11,9 +11,10 @@ import { bridge } from '../src/web/bridge.js';
 import { createTurnInputs } from '../src/core/turn-inputs.js';
 import { createDialogue } from '../src/core/dialogue.js';
 import { readEvolution } from '../src/core/evolution-store.js';
+import { reviewSchema } from '../src/core/evolution-evidence.js';
 
 const fixed={provider:'agy',model:'gemini-4-hydrogen-high',effort:'high'};
-const nil=JSON.stringify({state:null,memories:[],proposal:null,observations:[]});
+const nil=JSON.stringify({state:null,memories:[],proposal:null,consolidation:null,observations:[]});
 const schema={type:'object',properties:{ok:{type:'string'}},required:['ok'],additionalProperties:false};
 async function mcp(server,method,params) {
   const env={...process.env,...Object.fromEntries(server.env.map(x=>[x.name,x.value]))};
@@ -70,7 +71,7 @@ test('私域原 ACP 普通回合同样可修订本模块已加载方法，不自
     await d.speak(quote,()=>{});assert.equal(fake.requests.filter(([m])=>m==='session/prompt').length,1);
     assert.equal(await readFile(file,'utf8'),args.proposal.insert);assert.equal(await readFile(join(directory,'memory.md'),'utf8'),memory);
     assert.equal((await readEvolution(directory)).history.length,1);assert.equal(d.turnChange,null);
-    phase='close';await d.liveSession.send('收尾',undefined,{outputSchema:{type:'object',properties:{state:{type:'null'},memories:{type:'array',items:{type:'string'}},proposal:{type:'null'},observations:{type:'array',items:{type:'string'}}},required:['state','memories','proposal','observations'],additionalProperties:false},settling:true});
+    phase='close';await d.liveSession.send('收尾',undefined,{outputSchema:reviewSchema,settling:true});
   }finally{await d.close();}
 }));
 

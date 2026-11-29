@@ -7,6 +7,7 @@ import { buildPatch, applyObservations, clean, patchSchema, reviewSchema } from 
 import { commitEvolution, recoverEvolution } from './evolution-store.js';
 import { methodView } from './change-view.js';
 import { evolutionSnapshot, planEvolution } from './evolution-publish.js';
+import { splitMemory, verifiedHistory } from './dream-consolidation.js';
 export { readEvolution, recoverEvolution } from './evolution-store.js';
 
 const rules = [
@@ -22,6 +23,8 @@ const rules = [
   'modelRun 仅含本轮明确请求的模型/强度和服务端报告的改派目标；缺失表示未知，不能认作实测配置。模型变化和方法改动可能同时发生，不把变好的体验单独归因于 Skill。',
   '任何记录都不能把考核、卫生债、全局规则和模块目标当成本轮可写资产。',
   'applied 列出本场普通轮已核验发布的变化，沿用现有结果，仅补漏，不重提同一原话支持的相同改动。turns.updateBasis 为 execution_lapse/fact_correction/one_time 时只保留本次进度，不固化成偏好或新规则。',
+  'consolidation：普通经验较多（如≥5条）或错位/迁移书签可将散句升维时，给完整普通记忆区的归并，否则 null；非空时不再追加 memories。最多4条 When/Structure/When NOT 公理、5条 guardrails，均单行具体可行动；边界含明确否定，不写空泛口号。既有硬禁令逐字保留在 guardrails 或 whenNot，不能删。EXAM_GAP 已隔离，禁止改写或重建。',
+  '归并引文可用本场 turn/role 逐字原话、turn=existing_memory 且 role=user 的 memory 连续原文，或 verifiedEvidence 中已核验引文；至少一条来自本场。counterfactual 给不同的真实正反锚点：positive.action 是应做动作，negative.vetoed 是被某条 whenNot 一票否决的越界动作；不同锚点、不同动作。不借归并改全局或其他模块。',
 ].join('\n');
 
 async function snapshot(workspace, directory) {
@@ -45,9 +48,9 @@ function changedModelConditions(evidence, observation) {
 }
 
 export function evolutionStatus(book) {
-  const last = book.history.filter((h) => h.decision === 'accepted' && h.version && !h.undoneAt).slice(-3);
-  return last.map(({ file, evidence, observation:o, auto, reason, insert, remove },i) => {
-    const outcome=o ? statuses[o.status]+'：'+o.note+'（'+(o.role==='user'?'你':'Agent')+'：“'+o.quote+'”）'+changedModelConditions(evidence,o) : '已采纳，等待可比任务。';
+  const last = book.history.filter((h) => h.decision === 'accepted' && (h.version || h.kind==='consolidation') && !h.undoneAt).slice(-3);
+  return last.map(({ file, kind, evidence, observation:o, auto, reason, insert, remove },i) => {
+    const outcome=kind==='consolidation' ? '归并压缩 · 可撤回' : o ? statuses[o.status]+'：'+o.note+'（'+(o.role==='user'?'你':'Agent')+'：“'+o.quote+'”）'+changedModelConditions(evidence,o) : '已采纳，等待可比任务。';
     const summary=[file,auto && '自动更新（/evolve undo 可撤回最近一次）',outcome].filter(Boolean).join(' · ');
     return auto && i===last.length-1 ? [summary,'原因：'+reason,remove && '− '+remove,insert && '+ '+insert].filter(Boolean).join('\n') : summary;
   }).join('\n');
@@ -74,18 +77,19 @@ export async function reflectModule({ workspace, directory, turns, sessionId, as
   if (typeof ask !== 'function') throw Error('原会话已释放，原话已保存；未另开模型收尾。');
   const assets = await snapshot(workspace, directory), { state, memory, identities } = assets;
   const observe = [...new Map(previous.history.filter(h => h.decision === 'accepted' && h.version && !h.undoneAt).map(h => [h.file,h])).values()];
-  const index = {module:basename(directory), turns:freshTurns.map(({id,user,skills,modelRun,note,updateBasis})=>({id,start:user.slice(0,24),skills,modelRun,note,updateBasis})),
+  const index = {module:basename(directory), turns:freshTurns.map(({id,user,skills,modelRun,note,updateBasis,turnState,episode})=>({id,start:user.slice(0,24),skills,modelRun,note,updateBasis,turnState,episode})),
+    ...(!privateModule && {verifiedEvidence:verifiedHistory(previous)}),
     applied:Object.values(previous.turnUpdates ?? {}).filter(r=>r.session===sessionId),
     pending:previous.pending && {file:previous.pending.file,feedback:previous.pending.feedback}, observe:observe.map(({id,file,version,expected})=>({id,file,version,expected})),
     skills:[...identities.keys()].filter(k=>!privateModule || k.startsWith('skills/'))};
   // State/memory are the actual targets, not a copy of the transcript. Contents may
   // have changed in another editor since the last ordinary user turn.
-  const privateRule=privateModule ? '\n本模块资料经本人确认才保存：state 必须 null、memories 为空，不能替换 memory.md。可提炼非个人的谈话方法，不写人的病情、身份或原话进 Skill 正文。' : '';
-  const raw = parse(await ask(rules + privateRule + '\n' + JSON.stringify({...index,state,memory}), reviewSchema));
+  const privateRule=privateModule ? '\n本模块资料经本人确认才保存：state 和 consolidation 必须 null、memories 为空，不能替换 memory.md。可提炼非个人的谈话方法，不写人的病情、身份或原话进 Skill 正文。' : '';
+  const raw = parse(await ask(rules + privateRule + '\n' + JSON.stringify({...index,state,memory:splitMemory(memory).ordinary}), reviewSchema));
   return withModuleLock(directory, async () => {
     const book = await recoverEvolution(directory);
     if (occupied(book)) throw Error('本场已处理，不重复写入。');
-    const {next,changes,receipt}=await planEvolution({directory,raw,snapshot:assets,turns:freshTurns,book,privateModule,
+    const {next,changes,receipt,consolidationError}=await planEvolution({directory,raw,snapshot:assets,turns:freshTurns,book,privateModule,
       replacePending:Boolean(book.pending && book.pending.id===previous.pending?.id && book.pending.feedback && raw.proposal?.file===book.pending.file)});
     const revisions=applyObservations(observe,raw.observations,freshTurns);
     const byId=new Map(revisions.filter((h,i)=>h!==observe[i]).map(h=>[h.id,h]));
@@ -96,6 +100,7 @@ export async function reflectModule({ workspace, directory, turns, sessionId, as
     return {pending:next.pending,changes:privateModule ? null : {
       method:receipt.method ?? methodView([...byId.values()].at(-1)),assets:receipt.assets},
       notice:['原会话已收尾 · '+freshTurns.length+' 轮',changedFiles.length?'已更新 '+changedFiles.join('、'):'无需改动已保存的内容',
+      consolidationError && '记忆归并未写入：'+consolidationError,
       next.pending && '有待听取意见的提案，回到模块用 /evolve 查看。'].filter(Boolean).join('；')};
   });
 }
@@ -103,12 +108,12 @@ export async function reflectModule({ workspace, directory, turns, sessionId, as
 export async function undoEvolution(directory) {
   const book=await recoverEvolution(directory);
   const h=book.history.findLast(x=>x.auto && !x.undoneAt);
-  if (!h) return '没有可撤回的模块方法自动更新。';
+  if (!h) return '没有可撤回的方法或记忆自动更新。';
   const now=await readArchiveFile(directory,h.file);
-  if (now!==h.after) throw Error('方法已被其他改动修改，保留现有文件，没有撤回。');
+  if (now!==h.after) throw Error('资产已被其他改动修改，保留现有文件，没有撤回。');
   const history=book.history.map(x=>x===h?{...h,undoneAt:new Date().toISOString()}:x);
   await commitEvolution(directory,book,{...book,history},[{file:h.file,before:now,after:h.before}]);
-  return '已撤回自动更新 · '+h.file;
+  return (h.kind==='consolidation' ? '已撤回记忆归并 · ' : '已撤回自动更新 · ')+h.file;
 }
 
 export async function decideEvolution({ workspace, directory, id, decision, feedback, ask }) {

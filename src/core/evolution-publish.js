@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { scanSkills, skillVersion } from './skills.js';
 import { autoChanges, buildPatch } from './evolution-evidence.js';
 import { methodView, pendingMemoryView, updatedAssets } from './change-view.js';
+import { consolidateMemory } from './dream-consolidation.js';
 
 export async function evolutionSnapshot(workspace, directory) {
   const [state, memory, skills, config] = await Promise.all([
@@ -39,12 +40,25 @@ export async function planEvolution({ directory, raw, snapshot, turns, book, pri
     ...raw, memories: Array.isArray(raw.memories) && raw.memories.length<=4
       ? raw.memories.filter(m => !ephemeralTurns.has(m?.turn)) : raw.memories,
   };
-  const changes = autoChanges(accepted, state, memory, turns, fresh, book.pending?.file === 'memory.md');
+  if(privateModule && raw.consolidation) throw Error('私人模块 consolidation 必须为 null。');
+  const dreaming=Boolean(raw.consolidation), memoryPending=book.pending?.file === 'memory.md';
+  const changes = autoChanges(dreaming ? {...accepted,memories:[]} : accepted, state, memory, turns, fresh, memoryPending);
   const next = { ...book, history: [...book.history] };
+  let consolidationError;
+  if(dreaming && !memoryPending) {
+    try {
+      const h=consolidateMemory(raw.consolidation,memory,turns.filter(persistentTurn),book);
+      if(h.after!==memory) {next.history.push(h);changes.push({file:h.file,before:memory,after:h.after,consolidated:true,evidence:h.evidence});}
+    } catch(error) {
+      if(!accepted.state && !raw.proposal) throw error;
+      consolidationError=error.message;
+    }
+  }
   const mem = changes.find(c => c.file === 'memory.md');
   if (mem) files.set('memory.md', mem.after);
   let patch;
   if (raw.proposal !== null && !recorded(raw.proposal, book, turns)) {
+    if(dreaming && raw.proposal.file==='memory.md') throw Error('归并与记忆替换提案不能同时提交。');
     if (privateModule && raw.proposal.file === 'memory.md') throw Error('私人档案只按本人确认保存，不能替换记忆。');
     patch = buildPatch(raw.proposal, files, turns, durable, identities);
     if (patch.file.startsWith('skills/') && patch.before !== null) {
@@ -62,6 +76,6 @@ export async function planEvolution({ directory, raw, snapshot, turns, book, pri
     }
   }
   const pendingMemory = patch && next.pending === patch ? pendingMemoryView(patch) : null;
-  return { next, changes, receipt: { method: methodView(patch), assets: updatedAssets(changes, accepted),
+  return { next, changes, consolidationError, receipt: { method: methodView(patch), assets: updatedAssets(changes, accepted),
     ...(pendingMemory && {pendingMemory}) } };
 }

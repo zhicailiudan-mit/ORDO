@@ -4,8 +4,8 @@ const refs = items => (items ?? []).slice(0,6).map(e=>({turn:e.turn,role:e.role,
 
 // Only project evidence Core validated from the ordinary turn or origin review.
 export function methodView(change) {
-  if (!change?.file?.startsWith('skills/')) return null;
-  const status = change.undoneAt ? '已撤回' : change.decision==='accepted'
+  if (!change?.file?.startsWith('skills/') && change?.kind!=='consolidation') return null;
+  const status = change.undoneAt ? '已撤回' : change.kind==='consolidation' ? '归并压缩 · 可撤回' : change.decision==='accepted'
     ? [change.auto?'自动修订':'已采纳',statuses[change.observation?.status] ?? '待可比任务'].join(' · ')
     : change.decision==='rejected' ? '未采纳' : '待征询';
   return {id:change.id,file:clip(change.file,180),status,at:change.undoneAt ?? change.acceptedAt ?? '',
@@ -16,7 +16,7 @@ export function methodView(change) {
 }
 
 export function latestMethod(book) {
-  return book && (methodView(book.pending) ?? methodView(book.history.findLast(e=>e.file?.startsWith('skills/'))));
+  return book && (methodView(book.pending?.file?.startsWith('skills/') ? book.pending : null) ?? methodView(book.history.findLast(e=>e.file?.startsWith('skills/'))));
 }
 
 export function pendingMemoryView(change) {
@@ -27,6 +27,9 @@ export function pendingMemoryView(change) {
 export function updatedAssets(changes, raw) {
   return changes.filter(c=>c.file==='state.md'||c.file==='memory.md').map(c=>{
     if (c.file==='state.md') return {file:c.file,before:clip(c.before,550),after:clip(c.after,550),triggers:refs(raw.state?.evidence)};
+    if (c.consolidated || !c.after.startsWith(c.before ?? '')) return {file:c.file,consolidated:true,
+      before:clip(c.before,650),after:clip(c.after,650),triggers:refs(c.evidence ??
+        [...(raw.consolidation?.axioms ?? []),...(raw.consolidation?.guardrails ?? [])].flatMap(a=>a.evidence))};
     const appended=c.after.slice((c.before ?? '').length).trim();
     const lines=new Set(appended.split(/\r?\n/).map(l=>l.replace(/^- /,'')));
     return {file:c.file,before:'',after:clip(appended,650),triggers:refs((raw.memories??[]).filter(m=>lines.has(m.quote)).map(m=>({...m,role:'user'})))};

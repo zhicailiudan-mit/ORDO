@@ -14,12 +14,13 @@ export function createJournal(directory) {
       pending.set(id, start);
       return id;
     },
-    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note, updateBasis } = {}) {
+    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note, updateBasis, turnState, episode } = {}) {
       const start = pending.get(id);
       if (!start) throw new Error('不能重复结算或结算其他会话的输入。');
       pending.delete(id);
       try {
-        const range = await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun, note, updateBasis });
+        const range = await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun, note, updateBasis,
+          ...(!interrupted && turnState && {turnState}), ...(!interrupted && episode && {episode}) });
         return range[0] + range[1];
       } catch (error) { pending.set(id, start); throw error; }
     },
@@ -48,6 +49,7 @@ async function turn(file, event, seq, end) {
     assistant: kind === 'input' ? '' : event.text, attachments: input.attachments ?? [], ...(input.index && {index:input.index}),
     skills: event.skills ?? [], ...(event.note && {note:event.note}), ...(event.modelRun && { modelRun: event.modelRun }), status: kind === 'input' ? 'unfinished' : kind, seq,
     ...(event.updateBasis && {updateBasis:event.updateBasis}),
+    ...(event.turnState && {turnState:event.turnState}), ...(event.episode && {episode:event.episode}),
   };
 }
 

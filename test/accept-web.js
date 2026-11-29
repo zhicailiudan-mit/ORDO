@@ -13,6 +13,7 @@ import { verifyEvolutionWeb } from './accept-evolution-web.js';
 import { verifySessionAuth } from './accept-session-auth.js';
 import { verifyTurnChangeWeb } from './accept-turn-change.js';
 import { verifyConflictMemoryWeb } from './accept-conflict-memory.js';
+import { verifyV2EvolutionWeb } from './accept-v2-evolution.js';
 
 if (!globalThis.taskSpace) {
   const result=spawnSync('ego-browser',['nodejs','-e',`await import('${import.meta.url}')`],{stdio:'inherit',windowsHide:true});
@@ -94,6 +95,7 @@ if (!globalThis.taskSpace) {
   await verifySessionAuth(page,{task});
   await verifyTurnChangeWeb(page);
   await verifyConflictMemoryWeb(page);
+  await verifyV2EvolutionWeb(page);
   await task.finish({keep:[]});
   console.log('手机续读、换模型、重连中止、桌面授权/重连、回合进化回执、个人近况、按话题查档、确认写入及同会话收尾均通过。');
 }

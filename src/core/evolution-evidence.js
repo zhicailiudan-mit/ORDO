@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { stateSummary } from './modules.js';
+import { consolidationSchema } from './dream-consolidation.js';
 
 const string = { type: 'string' };
 const array = (items) => ({ type: 'array', items });
@@ -15,6 +16,7 @@ export const reviewSchema = object({
   state: optional(object({ text: string, evidence: citations })),
   memories: { ...array(object({ turn: string, quote: string, conflictsWith: optional(string) })), maxItems: 4 },
   proposal: optional(patchSchema),
+  consolidation: optional(consolidationSchema),
   observations: array(object({ id: string, turn: string,
     status: oneOf('not_loaded', 'recurred', 'behavior_changed', 'inconclusive'), note: string, evidence })),
 });
