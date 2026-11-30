@@ -159,3 +159,9 @@
   .confirm-actions { flex-direction: column-reverse; }
   .confirm-actions .btn { height: 42px; width: 100%; }
 }
+.local-confirm { width: min(calc(100% - 28px), 388px); padding: 22px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--raise); color: var(--t2); box-shadow: var(--shadow); }
+.local-confirm::backdrop { background: var(--scrim); }
+.local-confirm h2 { margin: 0; color: var(--t1); font-size: 19px; overflow-wrap: anywhere; }
+.local-confirm p { margin: 7px 0 0; }
+.local-confirm .panel-error:empty { display: none; }
+.local-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 21px; }

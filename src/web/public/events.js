@@ -34,23 +34,28 @@ export function bindAppEvents({
     inp.focus({ preventScroll: true });
   };
 
+  let sourceClick = 0;
   els.content.addEventListener('click', async e => {
     const refBtn = e.target.closest('button[data-source-ref]');
     if (!refBtn || !store.state?.module || store.authRequired || store.state.approval || store.state.mode === 'EXAM' || store.state.examRequest) return;
     const rawRef = refBtn.dataset.sourceRef;
+    const { module, closeRevision } = store.state, click = ++sourceClick;
+    const isCurrent = () => click === sourceClick && refBtn.isConnected && !els.content.hidden && !store.authRequired
+      && !store.state?.exam && !store.state?.examRequest && store.state?.mode !== 'EXAM'
+      && store.state?.module === module && store.state.closeRevision === closeRevision;
     const canResolveInPlace = Boolean(
       window.innerWidth >= 840 && store.state.clientRole !== 'phone' && store.state.capabilities?.readResources,
     );
     if (canResolveInPlace) {
       try {
-        const resolved = await resolveRef(store.state.module, rawRef);
-        await inspector.openResolvedRef(store.state.module, rawRef, resolved);
+        const resolved = await resolveRef(module, rawRef);
+        await inspector.openResolvedRef(module, rawRef, resolved, isCurrent);
         return;
       } catch {
         // Unregistered ref (404) or transient error: fall back cleanly to draft insertion.
       }
     }
-    insertSourceRefToDraft(rawRef);
+    if (isCurrent()) insertSourceRefToDraft(rawRef);
   });
 
   els.pickImageBtn.addEventListener('click', () => els.imageInput.click());

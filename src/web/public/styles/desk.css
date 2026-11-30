@@ -123,18 +123,20 @@
   gap: 12px;
 }
 
-.stage-tabs { display: inline-flex; gap: 4px; align-items: center; }
+.stage-tabs { display: inline-flex; align-items: stretch; align-self: stretch; gap: 4px; }
 .stage-tabs > button {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 7px;
+  position: relative;
+  margin-block: 4px;
+  padding: 0 11px;
+  border-radius: 5px;
   font-size: 13.5px;
   color: var(--t3);
   transition: background 0.14s, color 0.14s;
   white-space: nowrap;
 }
 .stage-tabs > button:hover { background: var(--raise-2); color: var(--t1); }
-.stage-tabs > button[aria-pressed="true"] { background: var(--raise-2); color: var(--t1); font-weight: 600; }
+.stage-tabs > button[aria-pressed="true"] { color: var(--t1); font-weight: 650; }
+.stage-tabs > button[aria-pressed="true"]::after { position: absolute; inset: auto 11px -4px; height: 2px; content: ''; background: var(--brass); border-radius: 1px; }
 
 .module-bar-right { display: flex; align-items: center; gap: 8px; }
 .module-pill {

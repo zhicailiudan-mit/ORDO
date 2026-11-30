@@ -5,7 +5,7 @@ import { appendNoOriginal, appendSnapshot } from './input-panel.js';
 import { drawRoute } from './learning-route.js';
 import { renderMemoryEditor } from './memory-editor.js';
 import { renderMethodStudio } from './method-studio.js';
-import { renderPinnedSource } from './reader-view.js';
+import { renderPinnedSource } from './reader-pin.js';
 
 const WIDTH_KEY = 'ordo.desk.inspWidth';
 const MIN_W = 360;
@@ -27,6 +27,7 @@ export function createInspector({
   let routeChoices = { stage: null, selected: null, here: null, parked: new Set() };
   let routeChoicesMod = null;
   let goalEditMode = false;
+  let moduleScope = null;
 
   try {
     const saved = Number(localStorage.getItem(WIDTH_KEY));
@@ -277,7 +278,8 @@ export function createInspector({
     showToast?.('已固定到右栏「对照」');
   }
 
-  async function openResolvedRef(moduleId, rawRef, resolved) {
+  async function openResolvedRef(moduleId, rawRef, resolved, isCurrent) {
+    if (!isCurrent()) return;
     if (resolved.kind === 'pdf') {
       pinnedSource = {
         moduleId, resourceId: resolved.resourceId, entry: resolved.entry || '',
@@ -291,6 +293,7 @@ export function createInspector({
     const endLine = resolved.endLine || targetLine;
     const startLine = Math.max(1, targetLine - 60);
     const page = await readTextPage(moduleId, resolved.resourceId, { entry: resolved.entry || '', startLine, limit: 240 });
+    if (!isCurrent()) return;
     pinnedSource = {
       moduleId, resourceId: resolved.resourceId, entry: resolved.entry || '',
       label: resolved.label || resolved.entry || rawRef,
@@ -327,10 +330,18 @@ export function createInspector({
     sync: () => {
       const s = getState();
       if (s?.exam || s?.examRequest || s?.mode === 'EXAM') return forceCloseForExam();
-      if (!getBrowseModuleId() && open) return close();
+      const mod = getBrowseModuleId();
+      if (mod !== moduleScope) {
+        moduleScope = mod;
+        pinnedSource = null;
+        clearActiveInputToggle();
+        inputState = null;
+        goalEditMode = false;
+        if (!mod && open) return close();
+        if (open) return renderCurrentTab();
+      }
       syncShell();
     },
-    refreshIfOpen: () => { if (open && !panelEl.hidden) renderCurrentTab(); },
     get isOpen() { return open && !panelEl.hidden; },
     get tab() { return tab; },
   };

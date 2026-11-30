@@ -1,170 +1,232 @@
 import { uid } from './api.js';
 import { createNote, deleteNote, editNote, listNotes } from './api-v1.js';
-import { el } from './detail-ui.js';
+import { button, confirmLocalAction, el, studioMenu } from './detail-ui.js';
 
 function anchorLabel(a) {
   if (!a) return '随手记';
-  if (a.kind === 'text') return `${a.entry || a.resourceId}:${a.startLine}${a.endLine && a.endLine !== a.startLine ? '-' + a.endLine : ''}`;
-  if (a.kind === 'pdf') return `${a.entry || a.resourceId} · 第 ${a.page} 页`;
-  if (a.kind === 'turn') return `对话摘录 · ${a.turnId}`;
-  return '摘录';
+  if (a.kind === 'text') return `${a.entry || '本地资料'}:${a.startLine}${a.endLine !== a.startLine ? '–' + a.endLine : ''}`;
+  if (a.kind === 'pdf') return `${a.entry || 'PDF'} · 第 ${a.page} 页`;
+  return a.kind === 'turn' ? '对话摘录' : '摘录';
 }
 
-export function renderNotesStudio(root, { moduleId, isPrivateLife = false, onJumpSource, showToast }) {
+const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+});
+const time = n => n.updatedAt || n.createdAt || '';
+const order = (a, b) => time(b).localeCompare(time(a));
+
+export function renderNotesStudio(root, { moduleId, isPrivateLife = false, initialNoteId, onJumpSource, showToast }) {
   const ctl = new AbortController();
   let version = null;
   let notes = [];
-  let editingId = null;
-  let editDraft = '';
-  let staleConflict = null; // { noteId, latestText, latestVersion }
+  let ready = false;
+  let saving = false;
+  let edit = null;
+  const pad = el('div', 'studio-pad notes-studio');
+  const head = el('header', 'studio-head notes-title');
+  const count = el('span', 'studio-sub');
+  head.append(el('h1', '', isPrivateLife ? '生活时间线' : '我的笔记'), count);
+  const layout = el('div', 'notes-layout');
+  const comp = el('section', 'note-composer');
+  const field = el('textarea', 'field-textarea');
+  field.id = 'notes-quick-judgment'; field.dataset.notesInput = 'quick-judgment';
+  field.placeholder = isPrivateLife ? '今天记下什么？' : '写下自己的判断或反例';
+  const label = el('label', 'notes-label', '新建速记'); label.htmlFor = field.id;
+  const feedback = el('div', 'notes-feedback'); feedback.setAttribute('role', 'status');
+  const add = button('保存笔记', addNote, 'btn btn-brass');
+  add.dataset.notesAction = 'add';
+  add.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
+  const foot = el('div', 'notes-compose-actions'); foot.append(add);
+  comp.append(label, field, feedback, foot);
 
-  root.textContent = '';
-  const pad = el('div', 'studio-pad');
-  root.append(pad);
+  const library = el('section', 'notes-library');
+  const search = el('input', 'text-field notes-search');
+  search.type = 'search'; search.placeholder = '搜索笔记'; search.setAttribute('aria-label', '搜索笔记');
+  const list = el('div', 'note-grid');
+  library.append(search, list);
+  layout.append(comp, library);
+  pad.append(head, layout);
+  root.replaceChildren(pad);
+
+  function syncSave() { add.disabled = !ready || saving || !field.value.trim(); }
+  field.oninput = () => { feedback.textContent = ''; syncSave(); };
+  field.onkeydown = e => {
+    if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !add.disabled) {
+      e.preventDefault(); void addNote();
+    }
+  };
+  search.oninput = draw;
+  syncSave();
 
   async function load() {
-    pad.textContent = '正在读取笔记…';
+    const data = await listNotes(moduleId, ctl.signal);
+    if (ctl.signal.aborted) return;
+    version = data.version;
+    notes = data.items.sort(order);
+    ready = true;
+    syncSave();
+    draw();
+  }
+
+  async function addNote() {
+    if (add.disabled) return;
+    const raw = field.value;
+    saving = true; syncSave(); feedback.textContent = '保存中…';
     try {
-      const data = await listNotes(moduleId, ctl.signal);
-      version = data.version ?? null;
-      notes = Array.isArray(data.items) ? data.items : [];
+      const res = await createNote(moduleId, { expectedVersion: version, id: uid(), anchor: null, quote: '', judgment: raw.trim() });
+      if (ctl.signal.aborted) return;
+      version = res.version;
+      notes.unshift(res.item);
+      if (field.value === raw) field.value = '';
+      search.value = '';
+      feedback.textContent = '已保存';
       draw();
+      field.focus();
     } catch (e) {
-      if (e.name !== 'AbortError') pad.replaceChildren(el('p', 'panel-error', e.message || '读取笔记失败'));
-    }
+      if (ctl.signal.aborted) return;
+      feedback.textContent = e.message || '保存失败。';
+      if (e.status === 409 && e.code === 'STALE') {
+        try { await load(); feedback.textContent = '笔记已更新，草稿仍在。请再保存一次。'; }
+        catch { feedback.textContent = '无法读取最新笔记，草稿仍在。'; }
+      }
+    } finally { saving = false; syncSave(); }
   }
 
   function draw() {
-    pad.textContent = '';
-    const head = el('div', 'studio-head');
-    head.append(
-      el('h1', '', isPrivateLife ? '生活时间线' : '我的笔记'),
-      el('span', 'studio-sub', `${notes.length} 条`),
-    );
-    pad.append(head);
-
-    // Offline pure note composer
-    const comp = el('div', 'note-composer');
-    const ta = el('textarea', 'field-textarea');
-    ta.style.minHeight = '76px';
-    ta.dataset.notesInput = 'quick-judgment';
-    ta.placeholder = isPrivateLife ? '记下今天的一件事…' : '写下自己的判断或反例…';
-    const foot = el('div', 'studio-bar');
-    foot.style.justifyContent = 'flex-end';
-    const addBtn = el('button', 'btn btn-brass', '保存笔记'); addBtn.type = 'button'; addBtn.dataset.notesAction = 'add';
-    addBtn.onclick = async () => {
-      const judgment = ta.value.trim();
-      if (!judgment) return;
-      addBtn.disabled = true;
-      try {
-        const res = await createNote(moduleId, {
-          expectedVersion: version, id: uid(), anchor: null, quote: '', judgment,
-        });
-        version = res.version ?? version;
-        ta.value = '';
-        showToast?.('已保存到笔记');
-        await load();
-      } catch (e) {
-        showToast?.(e.message || '保存失败');
-        if (e.status === 409) await load();
-      } finally { addBtn.disabled = false; }
-    };
-    foot.append(addBtn);
-    comp.append(ta, foot);
-    pad.append(comp);
-
-    if (!notes.length) {
-      pad.append(el('div', 'empty-state', '还没有笔记'));
-      return;
-    }
-
-    const list = el('div', 'note-grid');
+    count.textContent = `${notes.length} 条`;
+    const query = search.value.trim().toLowerCase();
+    list.replaceChildren();
     for (const n of notes) {
-      const card = el('article', 'note-card');
-      card.dataset.noteId = n.id;
-
-      const nh = el('div', 'note-head');
-      const left = el('div', 'studio-bar');
-      left.append(el('span', 'note-anchor', anchorLabel(n.anchor)));
-      if (n.sourceChanged || n.stale) left.append(el('span', 'note-stale', '来源已变'));
-      nh.append(left, el('span', '', (n.updatedAt || n.createdAt || '').slice(0, 16).replace('T', ' ')));
-      card.append(nh);
-
-      if (n.quote) card.append(el('blockquote', 'note-quote', n.quote));
-
-      if (editingId === n.id) {
-        if (staleConflict && staleConflict.noteId === n.id) {
-          const warn = el('div', 'stale-banner');
-          warn.append(
-            el('div', '', '检测到笔记文件已被外部修改（409 STALE），你的草稿已保留：'),
-            el('pre', 'diff-box', staleConflict.latestText || '（最新内容为空）'),
-          );
-          const sbar = el('div', 'studio-bar');
-          const ov = el('button', 'btn btn-brass', '以我的草稿覆盖保存'); ov.type = 'button';
-          ov.onclick = () => void saveEdit(n.id, staleConflict.latestVersion);
-          const rl = el('button', 'btn btn-ghost', '放弃草稿并加载最新'); rl.type = 'button';
-          rl.onclick = () => { editingId = null; staleConflict = null; void load(); };
-          sbar.append(ov, rl);
-          warn.append(sbar);
-          card.append(warn);
-        }
-        const eta = el('textarea', 'field-textarea');
-        eta.value = editDraft;
-        eta.oninput = () => { editDraft = eta.value; };
-        const ebar = el('div', 'note-actions');
-        const save = el('button', 'btn btn-brass', '保存修改'); save.type = 'button'; save.style.height = '30px';
-        save.onclick = () => void saveEdit(n.id, version);
-        const cancel = el('button', 'btn btn-ghost', '取消'); cancel.type = 'button'; cancel.style.height = '30px';
-        cancel.onclick = () => { editingId = null; staleConflict = null; draw(); };
-        ebar.append(save, cancel);
-        card.append(eta, ebar);
-      } else {
-        if (n.judgment) card.append(el('p', 'note-judgment', n.judgment));
-        const acts = el('div', 'note-actions');
-        if (n.anchor && onJumpSource) {
-          const jb = el('button', 'ghost-btn', '回到原文 ↗'); jb.type = 'button'; jb.dataset.noteAction = 'jump';
-          jb.onclick = () => onJumpSource(n.anchor);
-          acts.append(jb);
-        }
-        const eb = el('button', 'ghost-btn', '编辑'); eb.type = 'button'; eb.dataset.noteAction = 'edit';
-        eb.onclick = () => { editingId = n.id; editDraft = n.judgment || ''; staleConflict = null; draw(); };
-        const db = el('button', 'ghost-btn', '删除'); db.type = 'button'; db.dataset.noteAction = 'delete';
-        db.onclick = async () => {
-          db.disabled = true;
-          try {
-            const res = await deleteNote(moduleId, n.id, { expectedVersion: version });
-            version = res.version ?? version;
-            showToast?.('已删除笔记');
-            await load();
-          } catch (e) { showToast?.(e.message || '删除失败'); db.disabled = false; }
-        };
-        acts.append(eb, db);
-        card.append(acts);
+      if (edit?.id === n.id || [n.judgment, n.quote, anchorLabel(n.anchor)].some(s => s?.toLowerCase().includes(query))) {
+        list.append(drawCard(n));
       }
-      list.append(card);
     }
-    pad.append(list);
+    if (edit?.missing) {
+      const deleted = el('article', 'note-card');
+      deleted.append(el('p', 'panel-error', '这条笔记已被删除。复制草稿，或将它带到速记。'), drawEditor());
+      list.prepend(deleted);
+    }
+    if (!list.childElementCount) list.append(el('p', 'notes-list-status', query ? '没有匹配的笔记' : '还没有笔记'));
   }
 
-  async function saveEdit(noteId, expectedVersion) {
-    try {
-      const res = await editNote(moduleId, noteId, { expectedVersion, judgment: editDraft.trim() });
-      version = res.version ?? version;
-      editingId = null; staleConflict = null;
-      showToast?.('笔记已更新');
-      await load();
-    } catch (e) {
-      if (e.status === 409) {
-        const latest = await listNotes(moduleId, ctl.signal).catch(() => null);
-        const found = (latest?.items || []).find(x => x.id === noteId);
-        staleConflict = { noteId, latestText: found?.judgment || '', latestVersion: latest?.version ?? e.currentVersion ?? null };
+  function drawCard(n) {
+    const card = el('article', 'note-card');
+    card.dataset.noteId = n.id; card.tabIndex = -1;
+    const top = el('div', 'note-head');
+    const source = el('div', 'studio-bar');
+    source.append(el('span', 'note-anchor', anchorLabel(n.anchor)));
+    if (n.sourceChanged || n.stale) source.append(el('span', 'note-stale', '来源已变'));
+    const date = new Date(time(n));
+    const stamp = el('time', '', Number.isNaN(date.valueOf()) ? '' : dateFormat.format(date));
+    if (time(n)) stamp.dateTime = time(n);
+    top.append(source, stamp);
+    card.append(top);
+    if (n.quote) card.append(el('blockquote', 'note-quote', n.quote));
+    if (edit?.id === n.id) {
+      card.append(drawEditor());
+    } else {
+      if (n.judgment) card.append(el('p', 'note-judgment', n.judgment));
+      const actions = el('div', 'note-actions');
+      if (n.anchor && onJumpSource) {
+        const jump = button('回到原文 ↗', () => onJumpSource(n.anchor), 'ghost-btn note-source-action');
+        jump.dataset.noteAction = 'jump'; actions.append(jump);
+      }
+      const menu = el('div', 'studio-menu-items');
+      const more = studioMenu('更多', menu, 'note-menu');
+      const editBtn = button('编辑判断', () => {
+        edit = { id: n.id, draft: n.judgment || '', version, current: null };
         draw();
-      } else {
-        showToast?.(e.message || '更新笔记失败');
-      }
+        list.querySelector('.note-edit-input')?.focus();
+      });
+      editBtn.disabled = Boolean(edit);
+      editBtn.dataset.noteAction = 'edit';
+      const remove = button('删除笔记…', () => {
+        if (saving) return;
+        more.querySelector('summary').focus(); more.open = false;
+        const expectedVersion = version;
+        confirmLocalAction(pad, { title: '删除这条笔记？', description: '笔记会被移除，原文不受影响。', label: '删除笔记', run: async () => {
+          try {
+            const res = await deleteNote(moduleId, n.id, { expectedVersion });
+            if (ctl.signal.aborted) return;
+            version = res.version;
+            notes = notes.filter(x => x.id !== n.id);
+            draw(); showToast?.('笔记已删除');
+          } catch (e) {
+            if (e.status === 409 && e.code === 'STALE') {
+              await load();
+              throw new Error('笔记已更新。请关闭并确认最新内容后再删除。');
+            }
+            throw e;
+          }
+        } });
+      }, 'is-danger');
+      remove.dataset.noteAction = 'delete';
+      menu.append(editBtn, remove);
+      actions.append(more); card.append(actions);
     }
+    return card;
   }
 
-  void load();
-  return () => { ctl.abort(); root.textContent = ''; };
+  function drawEditor() {
+    const editor = el('div', 'note-edit');
+    const input = el('textarea', 'field-textarea note-edit-input');
+    input.setAttribute('aria-label', '我的判断');
+    input.value = edit.draft;
+    input.oninput = () => { edit.draft = input.value; };
+    if (edit.current !== null) {
+      const current = el('details', 'stale-banner'); current.open = true;
+      current.append(el('summary', '', '笔记已更新 · 当前版本'), el('p', 'note-judgment', edit.current || '没有判断'));
+      editor.append(current);
+    }
+    const actions = el('div', 'note-actions');
+    const error = el('span', 'panel-error'); error.setAttribute('role', 'status');
+    const cancel = button('取消', () => { edit = null; draw(); }, 'ghost-btn');
+    const save = button(edit.missing ? '带到速记' : edit.current !== null ? '用我的修改保存' : '保存修改', async () => {
+      if (saving) return;
+      if (edit.missing) {
+        field.value = [field.value, edit.draft].filter(Boolean).join('\n\n');
+        edit = null; draw(); syncSave(); field.focus();
+        return;
+      }
+      saving = save.disabled = cancel.disabled = input.disabled = search.disabled = true;
+      syncSave(); error.textContent = '';
+      try {
+        const res = await editNote(moduleId, edit.id, { expectedVersion: edit.version, judgment: edit.draft.trim() });
+        if (ctl.signal.aborted) return;
+        version = res.version;
+        notes = [{ ...notes.find(n => n.id === res.item.id), ...res.item }, ...notes.filter(n => n.id !== res.item.id)];
+        edit = null; draw(); showToast?.('笔记已更新');
+      } catch (e) {
+        if (e.status === 409 && e.code === 'STALE') {
+          try {
+            const data = await listNotes(moduleId, ctl.signal);
+            if (ctl.signal.aborted) return;
+            notes = data.items.sort(order); version = data.version;
+            const latest = notes.find(n => n.id === edit.id);
+            Object.assign(edit, { missing: !latest, current: latest?.judgment ?? null, version });
+            draw(); list.querySelector('.note-edit-input')?.focus();
+          } catch { error.textContent = '无法读取最新笔记，草稿仍在。'; }
+        } else { error.textContent = e.message || '更新笔记失败'; }
+      } finally { saving = save.disabled = cancel.disabled = input.disabled = search.disabled = false; syncSave(); }
+    }, 'btn btn-brass is-sm');
+    actions.append(save, cancel, error);
+    editor.append(input, actions);
+    return editor;
+  }
+
+  const initialLoad = async () => {
+    list.replaceChildren(el('p', 'notes-list-status', '读取笔记中…'));
+    try {
+      await load();
+      if (!initialNoteId || ctl.signal.aborted) return;
+      const card = list.querySelector(`[data-note-id="${CSS.escape(initialNoteId)}"]`);
+      if (card) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'nearest' }); }
+      else showToast?.('这条笔记已不存在');
+    } catch (e) {
+      if (!ctl.signal.aborted) list.replaceChildren(el('p', 'panel-error', e.message || '读取笔记失败'),
+        button('重试', initialLoad, 'ghost-btn'));
+    }
+  };
+  void initialLoad();
+  return () => { ctl.abort(); root.replaceChildren(); };
 }

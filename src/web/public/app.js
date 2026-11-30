@@ -33,7 +33,7 @@ const store = {
   loadError: '', localError: '', localNotice: '', pairError: '', pairBusy: false, actionBusy: false,
   reviseOpen: false, reviseTargetKey: null, composing: false, stickToBottom: true, activeModule: null,
   syncing: false, pendingExitCleanup: null, lobbyIndex: -1,
-  navView: 'home', browseModuleId: null, stageTab: 'discuss', readerJumpTarget: null,
+  navView: 'home', browseModuleId: null, stageTab: 'discuss', readerJumpTarget: null, noteJumpId: null,
 };
 
 let studioKey = '';
@@ -176,7 +176,7 @@ function goHome() {
 function openModuleView(moduleId, stage = 'discuss') {
   if (isExamLocked(store.state)) return;
   workbench.backToStream();
-  if (store.browseModuleId !== moduleId) { clearStudio(); inspector.refreshIfOpen(); }
+  if (store.browseModuleId !== moduleId) clearStudio();
   store.navView = 'module'; store.browseModuleId = moduleId; store.stageTab = stage;
   renderAll();
 }
@@ -451,6 +451,7 @@ function renderAll({ snapBottom = false } = {}) {
       enter: () => store.state.module === modId ? setStage('discuss') : actions.enterModule(modId),
       onStage: (stage, target) => {
         if (stage === 'read' && target) store.readerJumpTarget = target;
+        if (stage === 'notes' && target) store.noteJumpId = target.noteId;
         setStage(stage);
       },
       onExam: topic => actions.enterModule(modId, () => workbench.openExam(topic)),
@@ -481,14 +482,17 @@ function renderAll({ snapBottom = false } = {}) {
 
   if (store.stageTab === 'notes') {
     conversation.reset(); updateComposerControls(); updateJump();
+    const initialNoteId = store.noteJumpId; store.noteJumpId = null;
     return mountStudio(`notes:${modId}`, root => renderNotesStudio(root, {
-      moduleId: modId, isPrivateLife: modMeta?.recipe === 'private-life',
+      moduleId: modId, initialNoteId, isPrivateLife: modMeta?.recipe === 'private-life',
       onJumpSource: anchor => {
         if (anchor.kind === 'turn') {
+          if (store.state.module !== modId) return overlays.showToast('进入本模块讨论后可定位这轮对话');
           setStage('discuss');
           requestAnimationFrame(() => {
             const target = els.content.querySelector(`.entry-user[data-turn-id="${CSS.escape(anchor.turnId)}"]`);
             if (target) { target.scrollIntoView({ block: 'start', behavior: 'smooth' }); target.focus({ preventScroll: true }); }
+            else overlays.showToast('这轮对话不在当前记录中');
           });
         } else {
           store.readerJumpTarget = { resourceId: anchor.resourceId, entry: anchor.entry || '', startLine: anchor.startLine || 1, endLine: anchor.endLine || anchor.startLine || 1, page: anchor.page || 1 };

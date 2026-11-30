@@ -9,6 +9,22 @@ import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
 
+function twoPagePdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 260] /Resources << >> >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 260] /Resources << >> >>',
+  ];
+  let file = '%PDF-1.4\n';
+  const offsets = objects.map((obj, i) => {
+    const offset = file.length;
+    file += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+    return `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  return file + `xref\n0 5\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF\n`;
+}
+
 export async function verifyDeskV1Web(page, { shots = {} } = {}) {
   const shot = async (k, w, h) => {
     if (!shots[k]) return;
@@ -43,6 +59,7 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       return `// kernel/proc.c line ${n}`;
     }).join('\n') + '\n';
     await writeFile(join(extRoot, 'kernel/proc.c'), procLines);
+    await writeFile(join(extRoot, 'kernel/reference.pdf'), twoPagePdf());
 
     await writeFile(join(osDir, 'module.yaml'), [
       'name: 操作系统',
@@ -203,9 +220,18 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       // 3. Offline Notes CRUD
       await page.click('#stage-tabs button[data-stage="notes"]');
       await shows('#studio-view', '我的笔记');
+      await shows('.notes-list-status', '还没有笔记');
       await page.fill('[data-notes-input="quick-judgment"]', '离线速记：先画状态迁移再读源码');
-      await page.click('[data-notes-action="add"]');
+      await writeFile(join(workspace, 'modules/papers/notes.md'), '# 另一处保存的笔记\n');
+      await page.press('[data-notes-input="quick-judgment"]', 'Control+Enter');
+      await shows('.notes-feedback', '草稿仍在');
+      assert.equal(await page.evaluate(() => document.querySelector('[data-notes-input="quick-judgment"]').value), '离线速记：先画状态迁移再读源码');
+      await page.press('[data-notes-input="quick-judgment"]', 'Control+Enter');
       await shows('#studio-view .note-card', '离线速记：先画状态迁移再读源码');
+      await page.fill('.notes-search', '不存在的笔记');
+      await shows('.notes-list-status', '没有匹配的笔记');
+      await page.fill('.notes-search', '状态迁移');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.note-card').length), 1);
 
       // 4. Right Resizable Inspector: CodeMirror 6 Asset Editor + 409 STALE CM6 MergeView + Draft Preservation
       await page.click('#inspector-toggle');
@@ -266,7 +292,10 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
 
       // 7. Enter live os module -> Click in-answer citation -> Auto-open Right Inspector "对照" with CM6 target line highlight!
       await page.click('#desk-nav [data-nav-module="os"]');
+      await shows('#inspector-body', 'active-gate');
       await shows('.module-overview', '对比 swtch() 与 trapret');
+      await shows('.module-focus-panel h2', '对比 swtch() 与 trapret');
+      assert.equal(await page.evaluate(() => document.querySelector('.module-context').open), false);
       await shows('.module-gap-list', '调度锁交接');
       await shows('.module-holdings', 'xv6');
       await shot('deskOverview', 1920, 1080);
@@ -293,6 +322,53 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
         const hl = sr?.querySelector('.ordo-targetLine');
         return Boolean(hl && hl.textContent.includes('ORDO_TARGET_LINE_73'));
       }, undefined, { timeout: 8000 });
+      const readerTab = '#stage-tabs button[data-stage="read"]';
+      assert.match(await page.evaluate(() => document.querySelector('.reader-resource-select').selectedOptions[0].textContent), /xv6/u);
+      await page.press('.reader-manage summary', 'Enter');
+      await page.click('.reader-manage .is-danger');
+      await shows('.local-confirm', '保留原文件与已有笔记');
+      await page.press('.local-confirm button:first-child', 'Escape');
+      assert.equal(await page.evaluate(() => document.querySelector('.reader-resource-select').selectedOptions[0].textContent), 'xv6');
+      await page.click('[data-reader-action="open-note-tray"]');
+      await page.fill('[data-reader-input="note-judgment"]', '先持锁再发布 RUNNABLE');
+      await page.click('#theme-btn');
+      assert.equal(await page.evaluate(() => document.querySelector('[data-reader-input="note-judgment"]').value), '先持锁再发布 RUNNABLE');
+      await page.waitForFunction(() => Boolean(document.querySelector('.cm-viewer-host .ordo-codemirror')?.shadowRoot?.querySelector('.ordo-targetLine')), undefined, { timeout: 8000 });
+      await page.click('#theme-btn');
+      await noOverflow('1920-reader');
+      await shot('deskReader', 1920, 1080);
+      await page.click('[data-reader-action="save-note"]');
+      await shows('#toast', '已摘录');
+      await page.click('#stage-tabs button[data-stage="overview"]');
+      await shows('.module-holdings', '先持锁再发布 RUNNABLE');
+      await page.click('.module-holding-link:has-text("先持锁再发布 RUNNABLE")');
+      await page.waitForFunction(() => document.activeElement?.matches('.note-card'), undefined, { timeout: 8000 });
+      await shows('.note-card', 'ORDO_TARGET_LINE_73');
+      await shot('deskNotes', 1920, 1080);
+      await setView(960, 900, false);
+      await noOverflow('960-notes');
+      await setView(390, 844, true);
+      await noOverflow('390-notes');
+      await shot('deskMobileNotes', 390, 844);
+      await setView(1920, 1080, false);
+      await page.click('[data-note-action="jump"]');
+      await page.waitForFunction(() => Boolean(document.querySelector('.cm-viewer-host .ordo-codemirror')?.shadowRoot?.querySelector('.ordo-targetLine')), undefined, { timeout: 8000 });
+      assert.equal(await page.evaluate(sel => document.querySelector(sel).getAttribute('aria-pressed'), readerTab), 'true');
+      await page.click('[data-entry="kernel/reference.pdf"]');
+      await page.fill('.reader-pdf-page', '2');
+      await page.press('.reader-pdf-page', 'Enter');
+      const pdf = '.reader-pdf-frame';
+      assert.equal(await page.evaluate(sel => new URL(document.querySelector(sel).src).hash, pdf), '#page=2');
+      await page.fill('.reader-pdf-tray [aria-label="摘录原文"]', 'PDF p.2 摘录');
+      await page.click('.reader-pdf-tray .btn-ghost');
+      await shows('#toast', '已摘录');
+      await page.click('#stage-tabs button[data-stage="notes"]');
+      await shows('.note-grid', 'reference.pdf · 第 2 页');
+      const pdfNote = await page.evaluate(() => [...document.querySelectorAll('.note-card')]
+        .find(card => card.textContent.includes('PDF p.2 摘录'))?.dataset.noteId);
+      assert.ok(pdfNote);
+      await page.click(`[data-note-id="${pdfNote}"] [data-note-action="jump"]`);
+      await page.waitForFunction(sel => document.querySelector(sel)?.src.endsWith('#page=2'), pdf, { timeout: 8000 });
 
       // Switch back to discuss + check Route tab & Goal CM6 inline editor
       await page.click('#stage-tabs button[data-stage="discuss"]');
@@ -391,6 +467,9 @@ if ((process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
       deskSettings: join(dir, 'v1-1920-settings.png'),
       deskOverview: join(dir, 'v1-1920-overview.png'),
       desk1920Cm6Ref: join(dir, 'v1-1920-cm6-ref.png'),
+      deskReader: join(dir, 'v1-1920-reader.png'),
+      deskNotes: join(dir, 'v1-1920-notes.png'),
+      deskMobileNotes: join(dir, 'v1-390-notes.png'),
       desk1920ThreeCol: join(dir, 'v1-1920-three-col.png'),
       desk1920Weekly: join(dir, 'v1-1920-weekly.png'),
       desk960Split: join(dir, 'v1-960-split.png'),
