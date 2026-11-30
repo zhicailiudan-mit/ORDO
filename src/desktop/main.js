@@ -6,11 +6,31 @@ import { createWindow, connectWindow, showWindow } from './windows.js';
 import { desktopShortcuts } from './shortcuts.js';
 import { desktopTray, trayMenu } from './tray.js';
 import { nativeIPC } from './native-ipc.js';
+import { availableDesktopUpdate, checkDesktopUpdate } from './update.js';
 
 if (process.env.ORDO_DESKTOP_USER_DATA) app.setPath('userData', process.env.ORDO_DESKTOP_USER_DATA);
 const dir = process.env.ORDO_RESIDENT_DIR ?? residentDir;
 const workspace = process.env.ORDO_WORKSPACE ?? fileURLToPath(new URL('../../workspace', import.meta.url));
 let main, capture, tray, shortcuts, offIPC, status, connecting;
+
+const offerUpdate = checkDesktopUpdate({
+  check: () => status && main && availableDesktopUpdate(main, status.url),
+  confirm: async ({ version }) => {
+    const { response } = await dialog.showMessageBox(main, {
+      type: 'info', title: 'ORDO 更新', message: `ORDO ${version} 已就绪`,
+      detail: '请先保存未保存的草稿。重启只更新桌面，不结束讨论或手机连接。',
+      buttons: ['重启桌面', '稍后'], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    return response === 0;
+  },
+  relaunch: () => { app.relaunch(); app.quit(); },
+});
+
+function openMain() {
+  if (!main || main.isDestroyed()) return;
+  showWindow(main);
+  void offerUpdate().catch(error => console.error('ORDO 更新检查：' + error.message));
+}
 
 async function openCapture() {
   if (!status) return dialog.showMessageBox(main, { message: '请先连接本机宿主。' });
@@ -29,7 +49,7 @@ async function phonePairing() {
 }
 
 const trayOptions = {
-  open: () => showWindow(main), capture: () => void openCapture().catch(showError),
+  open: openMain, capture: () => void openCapture().catch(showError),
   phone: () => void phonePairing().catch(showError), quit: () => app.quit(),
   get phoneAvailable() { return Boolean(status?.phoneAvailable); },
 };
@@ -56,7 +76,7 @@ async function connect() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (main) showWindow(main); });
+  app.on('second-instance', openMain);
   app.on('window-all-closed', () => {});
   app.on('before-quit', () => { if (main) main.allowQuit = true; if (capture && !capture.isDestroyed()) capture.allowQuit = true; });
   app.on('will-quit', () => { shortcuts?.close(); tray?.destroy(); offIPC?.(); });

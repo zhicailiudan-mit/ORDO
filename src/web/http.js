@@ -74,6 +74,12 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       if (!desktopRequest(req,local)) throw invalid(403,'需要从本机启动。');
       res.writeHead(200,{'Content-Type':types.html}); res.end(desktopPage); return;
     }
+    if (url === '/' || url === '/index.html') {
+      if (req.method === 'HEAD' || req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': types.html, 'X-ORDO-Shell': asset.build });
+        return res.end(req.method === 'GET' ? asset('index.html') : undefined);
+      }
+    }
     if (req.method === 'GET' && !url.startsWith('/api/') && !['/capture','/capture.js'].includes(url)) {
       const name = url === '/' ? 'index.html' : url.slice(1);
       const bytes = asset(name);

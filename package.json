@@ -1,6 +1,6 @@
 {
   "name": "ordo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "bin": {
@@ -22,6 +22,7 @@
     "accept:m4": "npm test && node test/accept-m4.js",
     "start:desktop": "node src/desktop/launch.js",
     "ordo-desktop": "npm run start:desktop",
+    "release:local": "node scripts/release-local.js",
     "build:vendor": "node scripts/build-codemirror.mjs"
   },
   "dependencies": {

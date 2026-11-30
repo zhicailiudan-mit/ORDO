@@ -24,9 +24,11 @@ export async function readShell(root = new URL('./public/',import.meta.url)) {
   const paths = [...files.keys()].sort(), hash = createHash('sha256').update(ORDO_VERSION);
   for (const path of paths) hash.update('\0' + path + '\0').update(files.get(path));
   const cache = `ordo-shell-${ORDO_VERSION}-${hash.digest('hex').slice(0,8)}`;
+  files.set('index.html', Buffer.from(files.get('index.html').toString('utf8')
+    .replace('content="__ORDO_SHELL_CACHE__"', `content="${cache}"`)));
   const assets = ['/', ...paths.filter(path => !['sw.js','desktop-login.js'].includes(path)).map(path => '/' + path)];
   if (files.has('sw.js')) files.set('sw.js', Buffer.from(files.get('sw.js').toString('utf8')
     .replace("'__ORDO_SHELL_CACHE__'", JSON.stringify(cache))
     .replace("['__ORDO_SHELL_ASSETS__']", JSON.stringify(assets))));
-  return path=>files.get(path);
+  return Object.assign(path=>files.get(path), { build: cache });
 }

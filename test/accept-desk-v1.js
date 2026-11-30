@@ -179,6 +179,7 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await page.press('#nav-resizer', 'ArrowLeft');
       await page.click('[data-nav-global="settings"]');
       await shows('.settings-trail', '通用');
+      assert.match(await page.evaluate(() => document.querySelector('.settings-version')?.textContent), /^\d+\.\d+\.\d+ · [0-9a-f]{8}$/u);
       await page.fill('.settings-search', 'Claude');
       await page.press('.settings-search', 'Enter');
       await shows('#studio-view', 'Claude Code');

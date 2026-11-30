@@ -7,6 +7,8 @@ import {callHost} from '../src/web/resident-control.js';
 import {createWindow,connectWindow} from '../src/desktop/windows.js';
 import {nativeIPC} from '../src/desktop/native-ipc.js';
 import {desktopShortcuts} from '../src/desktop/shortcuts.js';
+import {availableDesktopUpdate,checkDesktopUpdate} from '../src/desktop/update.js';
+import {ORDO_VERSION} from '../src/core/version.js';
 const root=process.argv[2],dir=join(root,'control'),workspace=join(root,'workspace');
 app.setPath('userData',join(root,'shell'));
 app.on('window-all-closed',()=>{});
@@ -30,6 +32,26 @@ app.whenReady().then(async()=>{
     assert.equal(await main.webContents.executeJavaScript('window.ordoDesktop.apiVersion'),1);
     assert.equal(await main.webContents.executeJavaScript('window.ordoDesktop.windowKind'),'main');
     assert.equal(await main.webContents.executeJavaScript('typeof window.ordoDesktop.invoke'),'undefined');
+    const head=await fetch(status.url+'/',{method:'HEAD'});
+    assert.equal(head.status,200);
+    const build=head.headers.get('x-ordo-shell');
+    const docBuild='document.querySelector(\'meta[name="ordo-build"]\').content';
+    assert.equal(await main.webContents.executeJavaScript(docBuild),build);
+    assert.equal(await availableDesktopUpdate(main,status.url),null);
+    await main.webContents.executeJavaScript(`document.querySelector('meta[name="ordo-build"]').content = 'ordo-shell-0.0.0-00000000'`);
+    let offers=0, relaunches=0, accept=false;
+    const wake=checkDesktopUpdate({
+      check:()=>availableDesktopUpdate(main,status.url),
+      confirm:next=>{assert.deepEqual(next,{version:ORDO_VERSION,build});offers++;return accept;},
+      relaunch:()=>relaunches++,
+    });
+    await Promise.all([wake(),wake()]);
+    assert.equal(offers,1);
+    assert.equal(relaunches,0);
+    assert.equal(await main.webContents.executeJavaScript(docBuild),'ordo-shell-0.0.0-00000000');
+    accept=true;await wake();
+    assert.equal(relaunches,1);
+    assert.equal((await callHost(dir)).pid,status.pid,'桌面更新不停止宿主');
     const expectColors=async(color,symbolColor)=>{
       for(let i=0;i<40 && colors.at(-1)?.color!==color;i++)await delay(50);
       assert.deepEqual(colors.at(-1),{color,symbolColor});

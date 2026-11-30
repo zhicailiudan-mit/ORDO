@@ -1,7 +1,7 @@
 import { el, button } from './detail-ui.js';
 
 const entries = [
-  ['general', '通用', '外观 主题 深色 浅色 亮色'],
+  ['general', '通用', '外观 主题 深色 浅色 亮色 关于 版本 构建'],
   ['agents', 'Agent 配置', '本地推理引擎 Codex Claude AGY 登录'],
   ['shortcuts', '快捷键', '速记 全局 键盘'],
   ['phone', '手机伴侣', '私网 配对 连接 地址'],
@@ -100,6 +100,8 @@ export function renderSettingsStudio(root, { getTheme, onToggleTheme, showToast,
       selector.value = getTheme();
       selector.onchange = () => { if (getTheme() !== selector.value) onToggleTheme(); };
       items.append(row('主题', selector));
+      const loaded = /^ordo-shell-(.+)-([a-f0-9]{8})$/u.exec(document.querySelector('meta[name="ordo-build"]')?.content || '');
+      if (loaded) group('关于').append(row('当前版本', el('code', 'settings-version', `${loaded[1]} · ${loaded[2]}`)));
     } else if (selected === 'agents') {
       const items = group('本地推理引擎');
       const labels = { codex: 'Codex', claude: 'Claude Code', agy: 'AGY（私域）' };
