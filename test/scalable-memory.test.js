@@ -252,6 +252,20 @@ test('全局提案拒绝并发漂移，保留待审；拒绝不写盘，崩溃�
   assert.equal((await readEvolution(directory)).cursor,next.cursor);
 }));
 
+test('确认全局晋升前同侪撤权或引文已删除时不发布，仍可拒绝旧提案',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os');await put(workspace,'modules/ops/memory.md','- '+peer+'\n');
+  const {pending}=await settle(workspace,{globalPromotion:promotion()});
+  await put(workspace,'modules/ops/module.yaml','name: 私人\nprivate: true\n');
+  await assert.rejects(decideEvolution({workspace,directory,id:pending.id,decision:'y'}),/私域/);
+  await put(workspace,'modules/ops/module.yaml','name: 工程\n');
+  await put(workspace,'modules/ops/memory.md','- 本人已撤回原条目。\n');
+  await assert.rejects(decideEvolution({workspace,directory,id:pending.id,decision:'y'}),/来源已变化/);
+  await assert.rejects(readFile(join(workspace,'global/memory.md')),{code:'ENOENT'});
+  assert.equal((await readEvolution(directory)).pending.id,pending.id);
+  await decideEvolution({workspace,directory,id:pending.id,decision:'n'});
+  assert.equal((await readEvolution(directory)).pending,null);
+}));
+
 test('两个工程模块同时确认全局晋升，文件锁只允许一份旧全文提案写入',()=>withWorkspace(async workspace=>{
   await put(workspace,'modules/os/memory.md','- '+peer+'\n');await put(workspace,'modules/ops/memory.md','- '+peer+'\n');
   const first=(await settle(workspace,{globalPromotion:promotion()})).pending;
@@ -279,5 +293,7 @@ test('同侪参考剥离闭卷块、每模块24行、最多8模块；未注册�
   }
   const data=await globalReferences(workspace,join(workspace,'modules/os'));
   assert.equal(data.peerModules.length,8);assert.ok(data.peerModules.every(m=>m.memory.split('\n').length===24));
+  const next=await globalReferences(workspace,join(workspace,'modules/os'),{after:data.nextPeer});
+  assert.equal(new Set([...data.peerModules,...next.peerModules].filter(m=>m.id.startsWith('eng-')).map(m=>m.id)).size,10,'同侪分批轮转，不能永远只看按名称排列的前八个模块');
   assert.doesNotMatch(JSON.stringify(data),/SECRET|evolution|personal|not-registered/);
 }));

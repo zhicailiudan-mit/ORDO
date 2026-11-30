@@ -25,11 +25,12 @@ export async function moduleReview(workspace,directory) {
       const turns=current.completedTurns, sessionId=current.sessionId, thread=current.liveSession;
       if (!turns.length) return '';
       const attempt=randomUUID(), range={count:turns.length,through:turns.at(-1).seq};
-      async function record(status) {
+      async function record(status,issue) {
         return withModuleLock(directory,async()=>{
           const b=await recoverEvolution(directory), prior=b.closures?.[sessionId];
           if (prior && !(prior.status==='closing' && prior.attempt===attempt)) throw Error('本次已有收尾记录，不再重复。');
-          await commitEvolution(directory,b,{...b,closures:{...b.closures,[sessionId]:{status,attempt,...range}}});
+          await commitEvolution(directory,b,{...b,closures:{...b.closures,[sessionId]:{status,attempt,...range,
+            at:new Date().toISOString(),...(!privateModule && issue && {issue:String(issue).replace(/[\x00-\x1f]/gu,' ').slice(0,360)})}}});
         });
       }
       try {
@@ -51,7 +52,7 @@ export async function moduleReview(workspace,directory) {
         return privateModule ? '原会话已收尾 · '+range.count+' 轮。'+(result.pending?'有待听取意见的提案，回到模块用 /evolve 查看。':'') : result.notice;
       } catch(error) {
         let receipt='原话已保存，本次未完成收尾，不会自动重试。'+(privateModule?'':' '+error.message);
-        await record('incomplete').catch(()=>{receipt+='（请以最近的本地收尾回执为准。）';});
+        await record('incomplete',error.message).catch(()=>{receipt+='（请以最近的本地收尾回执为准。）';});
         return receipt;
       }
     },

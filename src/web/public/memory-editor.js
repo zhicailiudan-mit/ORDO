@@ -1,11 +1,13 @@
 import { getAsset, listAssets, loadCodeMirror, putAsset } from './api-v1.js';
 import { el } from './detail-ui.js';
+import { renderMemoryLens } from './memory-lens.js';
 
 const isDark = () => document.documentElement.dataset.theme !== 'light';
 
-export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
+export function renderMemoryEditor(root, { moduleId, onSaved, onReview, showToast, drafts = new Map() }) {
   const ctl = new AbortController();
-  let layer = 'state'; // 'state' | 'memory' | 'topics' | 'global'
+  let layer = 'lens';
+  let layerRun, cleanupLens = () => {};
   let topics = [];
   let activeTopic = '';
   let asset = null; // { exists, version, content, projection }
@@ -57,6 +59,7 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
   function renderTabs() {
     tabsEl.textContent = '';
     for (const [id, label] of [
+      ['lens', '工作集'],
       ['state', 'L0 断点'],
       ['memory', 'L1 热核'],
       ['topics', 'L3 专题'],
@@ -67,6 +70,7 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
       b.setAttribute('aria-pressed', String(layer === id));
       b.onclick = () => {
         if (layer === id) return;
+        rememberDraft();
         layer = id; staleLatest = null; dirty = false;
         renderTabs(); void loadLayer();
       };
@@ -75,34 +79,42 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
   }
 
   async function loadLayer() {
+    layerRun?.abort(); const signal=(layerRun=new AbortController()).signal;
+    cleanupLens(); cleanupLens=()=>{};
     destroyEditors();
     bodyEl.textContent = '正在读取记忆层…';
     staleLatest = null; dirty = false;
     try {
+      if(layer==='lens') {
+        asset=null;cleanupLens=renderMemoryLens(bodyEl,{moduleId,onReview,onLayer:id=>{layer=id;renderTabs();void loadLayer();}});return;
+      }
       if (layer === 'state') {
-        asset = await getAsset('module', 'state.md', moduleId, ctl.signal);
+        asset = await getAsset('module', 'state.md', moduleId, signal);
         const st = asset.projection || {};
         stateDraft = { title: st.title || '', summary: st.summary || '', nextAction: st.nextAction || '' };
         if (!stateDraft.title && asset.content) {
           const first = asset.content.split(/\r?\n/).find(l => l.trim()) || '';
           stateDraft.title = first.replace(/^STATUS\s*:\s*/iu, '').trim();
         }
-        drawStateForm();
+        restoreDraft();drawStateForm();
       } else if (layer === 'memory') {
-        asset = await getAsset('module', 'memory.md', moduleId, ctl.signal);
+        asset = await getAsset('module', 'memory.md', moduleId, signal);
         draftText = asset.content || '';
+        restoreDraft();
         drawMarkdownEditor('module', 'memory.md', 'L1 热核记忆（memory.md）', '注意：保留已有的闭卷盲区（EXAM_GAP）受保护区，问题未复验通过前不消红灯。');
       } else if (layer === 'global') {
-        asset = await getAsset('global', 'memory.md', null, ctl.signal);
+        asset = await getAsset('global', 'memory.md', null, signal);
         draftText = asset.content || '';
+        restoreDraft();
         drawMarkdownEditor('global', 'memory.md', '全局跨模块公理（global/memory.md）', '仅存放跨所有工程模块通用的第一性原则与约束；私域内容绝不入全局。');
       } else {
-        const list = await listAssets('module', moduleId, ctl.signal);
+        const list = await listAssets('module', moduleId, signal);
         topics = (list.items || []).filter(a => a.key.startsWith('memory/') && a.key.endsWith('.md'));
         if (!activeTopic || !topics.some(t => t.key === activeTopic)) activeTopic = topics[0]?.key || '';
         if (activeTopic) {
-          asset = await getAsset('module', activeTopic, moduleId, ctl.signal);
+          asset = await getAsset('module', activeTopic, moduleId, signal);
           draftText = asset.content || '';
+          restoreDraft();
         } else {
           asset = null; draftText = '';
         }
@@ -111,6 +123,14 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
     } catch (e) {
       if (e.name !== 'AbortError') bodyEl.replaceChildren(el('p', 'panel-error', e.message || '读取记忆失败'));
     }
+  }
+
+  function rememberDraft() {
+    if(asset && dirty)drafts.set(asset.scope+':'+asset.key,{asset,draftText,stateDraft:{...stateDraft},staleLatest});
+  }
+  function restoreDraft() {
+    const saved=drafts.get(asset.scope+':'+asset.key);if(!saved)return;
+    asset=saved.asset;draftText=saved.draftText;stateDraft={...saved.stateDraft};staleLatest=saved.staleLatest;dirty=true;
   }
 
   function drawStateForm() {
@@ -220,10 +240,7 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
         const b = el('button', 'sub-pill', t.key.replace(/^memory\//, '').replace(/\.md$/, ''));
         b.type = 'button'; b.setAttribute('aria-pressed', String(t.key === activeTopic));
         b.onclick = async () => {
-          activeTopic = t.key; staleLatest = null; dirty = false;
-          asset = await getAsset('module', activeTopic, moduleId, ctl.signal);
-          draftText = asset.content || '';
-          drawTopicsView();
+          rememberDraft();activeTopic=t.key;await loadLayer();
         };
         pills.append(b);
       }
@@ -272,7 +289,7 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
       void commitSave(scope, key, staleLatest.exists ? staleLatest.version : null, payload);
     };
     const reload = el('button', 'btn btn-ghost', '放弃草稿并加载最新'); reload.type = 'button'; reload.dataset.staleAction = 'reload';
-    reload.onclick = () => void loadLayer();
+    reload.onclick = () => {drafts.delete(scope+':'+key);void loadLayer();};
     bar.append(force, reload);
     warn.append(bar);
     return warn;
@@ -290,28 +307,39 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
   }
 
   async function commitSave(scope, key, expectedVersion, payload) {
+    const cacheKey=scope+':'+key;
+    const isHere=()=>asset?.scope===scope && asset?.key===key && !ctl.signal.aborted;
+    const unchanged=value=>payload.mode==='state'
+      ? value.stateDraft.title.trim()===payload.title && value.stateDraft.summary.trim()===payload.summary && (value.stateDraft.nextAction.trim()||null)===payload.nextAction
+      : value.draftText===payload.content;
     try {
       const res = await putAsset(scope, key, { expectedVersion, ...payload }, scope === 'module' ? moduleId : null);
-      asset = { ...asset, exists: true, version: res.version ?? asset?.version, content: payload.content ?? asset?.content };
-      staleLatest = null; dirty = false;
+      const saved=drafts.get(cacheKey);
+      if(saved) {if(unchanged(saved))drafts.delete(cacheKey);else drafts.set(cacheKey,{...saved,asset:res,staleLatest:null});}
       showToast?.('记忆已保存');
       onSaved?.();
-      await loadLayer();
+      if(isHere()) {
+        const same=unchanged({stateDraft,draftText});asset=res;staleLatest=null;dirty=!same;
+        if(same)await loadLayer();else {rememberDraft();redrawCurrent();}
+      }
     } catch (e) {
       if (e.status === 409) {
-        staleLatest = await getAsset(scope, key, scope === 'module' ? moduleId : null, ctl.signal).catch(() => ({
+        const latest = await getAsset(scope, key, scope === 'module' ? moduleId : null).catch(() => ({
           exists: true, version: e.currentVersion ?? null, content: '',
         }));
-        redrawCurrent();
+        if(isHere()){staleLatest=latest;rememberDraft();redrawCurrent();}
+        else if(drafts.has(cacheKey))drafts.set(cacheKey,{...drafts.get(cacheKey),staleLatest:latest});
       } else {
         showToast?.(e.message || '保存失败');
       }
     }
   }
 
-  window.addEventListener('ordo:theme', () => { if (editorHandle || mergeHandle) redrawCurrent(); }, { signal: ctl.signal });
+  window.addEventListener('ordo:theme', () => {
+    editorHandle?.setTheme(isDark());mergeHandle?.setTheme(isDark());
+  }, { signal: ctl.signal });
 
   renderTabs();
   void loadLayer();
-  return () => { ctl.abort(); destroyEditors(); root.textContent = ''; };
+  return () => { rememberDraft();ctl.abort();layerRun?.abort();cleanupLens();destroyEditors();root.textContent=''; };
 }

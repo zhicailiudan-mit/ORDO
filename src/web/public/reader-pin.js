@@ -1,15 +1,16 @@
-import { loadCodeMirror, pdfResourceUrl } from './api-v1.js';
 import { isLocalDesktopOrigin } from './auth-ui.js';
 import { el } from './detail-ui.js';
+import { renderTextDocument } from './reader-text.js';
+import { renderPdfDoc } from './reader-pdf.js';
 
-export function renderPinnedSource(container, pin, { onClear, onJumpReader, onInsertDraft, onExternalOpen } = {}) {
+export function renderPinnedSource(container, pin, { onClear, onJumpReader, onInsertDraft, onExternalOpen, getCloseRevision, onSendExcerpt, showToast } = {}) {
   container.textContent = '';
   if (!pin) {
     container.append(el('p', 'basis-empty', '还没有固定的对照资料'));
     return () => {};
   }
   const ctl = new AbortController();
-  let viewer = null;
+  pin.position ??= {};
 
   const head = el('div', 'studio-head');
   const titleWrap = el('div');
@@ -19,13 +20,13 @@ export function renderPinnedSource(container, pin, { onClear, onJumpReader, onIn
     : (Array.isArray(pin.highlightLines)
       ? `定位第 ${pin.highlightLines[0]}${pin.highlightLines[1] !== pin.highlightLines[0] ? '–' + pin.highlightLines[1] : ''} 行`
       : (pin.startLine ? `第 ${pin.startLine} 行起` : '文本节选'));
-  titleWrap.append(el('p', 'studio-sub', rangeText));
+  const positionLabel=el('p','studio-sub',rangeText);titleWrap.append(positionLabel);
   head.append(titleWrap);
 
   const bar = el('div', 'studio-bar');
   if (onJumpReader) {
     const jb = el('button', 'ghost-btn', '转到主阅读区'); jb.type = 'button'; jb.dataset.pinAction = 'jump-reader';
-    jb.onclick = () => onJumpReader(pin);
+    jb.onclick = () => onJumpReader({...pin,...pin.position});
     bar.append(jb);
   }
   if (pin.rawRef && onInsertDraft) {
@@ -43,34 +44,18 @@ export function renderPinnedSource(container, pin, { onClear, onJumpReader, onIn
   bar.append(cb);
   container.append(head, bar);
 
-  if (pin.kind === 'pdf') {
-    const frame = document.createElement('iframe');
-    frame.className = 'pdf-frame pinned-pdf-frame';
-    frame.title = pin.label || '对照 PDF';
-    frame.style.minHeight = '440px';
-    frame.src = pdfResourceUrl(pin.moduleId, pin.resourceId, pin.entry || '', pin.page || 1);
-    container.append(frame);
-    return () => { ctl.abort(); };
-  }
-
-  const host = el('div', 'cm-inspector-viewer');
-  host.dataset.pinnedViewer = 'cm6';
+  const host = el('div', 'pinned-document');
   container.append(host);
-
-  const mountViewer = () => {
-    loadCodeMirror().then(({ createCodeViewer }) => {
-      if (ctl.signal.aborted || !host.isConnected) return;
-      viewer?.destroy();
-      viewer = createCodeViewer(host, {
-        doc: pin.doc ?? pin.quote ?? '',
-        filename: pin.filename || pin.entry || pin.label || '',
-        startLine: pin.startLine || 1,
-        highlightLines: pin.highlightLines || undefined,
-        dark: document.documentElement.dataset.theme !== 'light',
-      });
-    }).catch(() => {});
-  };
-  mountViewer();
-  window.addEventListener('ordo:theme', mountViewer, { signal: ctl.signal });
-  return () => { ctl.abort(); viewer?.destroy(); viewer = null; };
+  const common={moduleId:pin.moduleId,entry:pin.entry || '',state:pin.position,getCloseRevision,onSendExcerpt,showToast};
+  if(pin.kind==='pdf') {
+    const cleanup=renderPdfDoc(host,{...common,res:{id:pin.resourceId},targetName:pin.label,page:pin.position.page || pin.page || 1,
+      signal:ctl.signal,isCurrent:()=>!ctl.signal.aborted,onState:position=>{
+        Object.assign(pin.position,position);positionLabel.textContent=`PDF · 第 ${position.page} 页`;
+      }});
+    return ()=>{cleanup();ctl.abort();};
+  }
+  const cleanup=renderTextDocument(host,{...common,resourceId:pin.resourceId,filename:pin.filename || pin.entry || pin.label,
+    startLine:pin.position.startLine || pin.startLine || 1,highlightLines:pin.position.highlightLines || pin.highlightLines,compact:true,
+    onState:position=>{positionLabel.textContent=position.highlightLines?`定位第 ${position.highlightLines[0]} 行`:`第 ${position.startLine} 行起`;}});
+  return ()=>{ctl.abort();cleanup();};
 }

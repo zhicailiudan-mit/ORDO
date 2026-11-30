@@ -1,6 +1,7 @@
 import { fetchWeeklyReview, fetchWeeklyNote, saveWeeklyNote } from './api-v1.js';
 import { el, button } from './detail-ui.js';
 import { showReviewSource } from './review-dialog.js';
+import { renderWeekTimeline } from './weekly-timeline.js';
 
 const drafts = new Map();
 const sections = [['work', '进度与记录'], ['ability', '能力检验'], ['methods', '方法变化']];
@@ -17,8 +18,8 @@ function shift(day, count) {
 }
 const titleFor = item => names[item.kind] || '记录';
 
-export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
-  let run, data, selected = null, category = 'work', editorCtl;
+export function renderWeeklyStudio(root, { getModules, onJumpModule, onOpenReference }) {
+  let run, data, selected = null, category = 'work', editorCtl, timelineCtl;
   const pad = el('div', 'studio-pad weekly-view');
   const head = el('div', 'studio-head weekly-head');
   head.append(el('h1', '', '本周回顾'));
@@ -34,7 +35,7 @@ export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
   root.replaceChildren(pad);
 
   async function load(weekOf = null) {
-    editorCtl?.abort(); run?.abort();
+    editorCtl?.abort(); timelineCtl?.abort(); run?.abort();
     const ctl = (run = new AbortController());
     body.replaceChildren(el('p', 'studio-sub', '读取周记录中…'));
     prev.disabled = next.disabled = current.disabled = true;
@@ -63,7 +64,7 @@ export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
     const form = el('form', 'weekly-note-form');
     const input = el('textarea', 'weekly-note-input');
     input.rows = 5;
-    input.placeholder = '这周改变了什么判断？下一次具体做什么？';
+    input.placeholder = '原先的判断 → 哪条证据改变了它 → 下次遇到相似问题，我会怎样做？';
     input.setAttribute('aria-label', '我的复盘');
     input.maxLength = 4000;
     const feedback = el('div', 'studio-sub');
@@ -134,8 +135,14 @@ export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
 
   function draw() {
     editorCtl?.abort();
+    timelineCtl?.abort();
     body.replaceChildren();
-    const byModule = new Map(getModules().map(m => [m.id, { ...m, count: 0 }]));
+    timelineCtl=new AbortController();
+    renderWeekTimeline(body,data,timelineCtl.signal,{onOpenReference});
+    const records=el('section','week-records');
+    records.append(el('h2','','回到模块，写下自己的复盘'));
+    body.append(records);
+    const byModule = new Map([...getModules(),...data.timeline.modules].map(m => [m.id, { ...m, count: 0 }]));
     for (const [section] of sections) for (const item of data[section] ?? []) {
       const m = byModule.get(item.moduleId);
       if (m) m.count++;
@@ -160,7 +167,7 @@ export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
     };
     label.append(select);
     picker.append(label, button('打开模块', () => onJumpModule(module.id, 'overview'), 'btn btn-ghost is-sm'));
-    body.append(picker);
+    records.append(picker);
     const grid = el('div', 'weekly-grid');
     const ledger = el('section', 'weekly-ledger');
     const tabs = el('nav', 'weekly-tabs');
@@ -185,11 +192,12 @@ export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
       ledger.append(row);
     }
     const editor = el('aside', 'weekly-reflection');
-    makeEditor(module, editor);
+    if(!module.archivedAt)makeEditor(module, editor);
+    else editor.append(el('p','studio-sub','此模块已归档，记录仍保留。恢复模块后可写复盘。'));
     grid.append(ledger, editor);
-    body.append(grid);
+    records.append(grid);
   }
 
   void load();
-  return () => { run?.abort(); editorCtl?.abort(); root.replaceChildren(); };
+  return () => { run?.abort(); editorCtl?.abort(); timelineCtl?.abort(); root.replaceChildren(); };
 }

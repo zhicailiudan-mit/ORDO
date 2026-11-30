@@ -1,0 +1,2 @@
+/src/web/public/vendor/**/*.js text eol=lf
+/src/web/public/vendor/pdf/**/LICENSE* text eol=lf

@@ -26,6 +26,9 @@ export function buildStewardContext({id,name,goal,state,memory,hygiene,incidents
     'hygiene 仅抓操作者真实盲区，不把 Agent 或环境故障记为本人欠账；flags 最多2条且去重。新失败或复测证据证明确为同一已结案 Incident 复发才 reopens（原id、具体reason），不重复新建；open 保留旧债，dismissed 绝不自动重开；不巡检、不说教、不自动结案。',
     'evolution 无跨会话价值填 null。basis：durable_feedback 仅本人明确长期反馈；method_defect 仅实际已投递本模块方法的缺陷；execution_lapse 漏执行已有规则、fact_correction 事实纠正、one_time 一次性要求均不固化（memories=[]、proposal=null），漏执行用 steer 当场校准。沉默、追问和助手判断不等于偏好或掌握。',
     'memories 仅本轮 user 逐字短句、跨会话有效、无冲突填 conflictsWith=null；冲突须精确定位并用 memory.md 替换提案先征询。proposal 仅本模块已实际投递 Skill 的最小精确 remove/insert（remove 必须当前正文唯一片段），或征询新建；file 用投递清单的 path，附 reason、下次可见行为 expected、1～6条本轮 user/assistant 逐字 evidence。不改全局、他模块、个人档案；暂存不是写入，Core 核验真实原话、版本、归属和并发快照后发布。新 Skill、冲突替换和私档需本人确认。',
+    'memoryReview 是本次核验后的最新普通记忆与有界历史，覆盖旧上下文快照。经验足够归纳时不要只搬原话：evolution.consolidation 可将本模块普通记忆整理成 When/Structure/When NOT，附每条真实引文及不同的正反锚点。明确长期反馈沿用 durable_feedback；从多次经历发现可复用结构时用 experience_pattern，须至少两轮不同的本人原话（当前轮与 recentExperiences），不得将助手推测当人格、偏好或能力事实。verifiedEvidence 可辅助核对已有规则，但不能替代这两轮。临时选择、事实纠正和漏执行只纠偏，不归并。',
+    'consolidation 是完整普通区的替换，保留所有仍有效硬禁令与反例边界；不得动 EXAM_GAP。没有足够证据时 null，不凑公理、不照抄全部记忆。正反锚点都来自真实原话，至少一条当前轮；近期节选截断的地方不可补造引文。每条结构说明下一次遇到什么情境应怎样行动，不用“更严谨/第一性原理”口号。归并时 memories=[]。',
+    'globalPromotion 仅 peerModules 明确存在另一非私域模块同构原句时提出，给该 peerModule/peerQuote 和本轮真实 evidence，去领域化结构与明确否定边界；只成为待本人确认的全局提案。不够两个模块时，跨场次共性留在本模块，不偷升全局。consolidation/globalPromotion 没有时均 null。',
     '只诊断提供的真实当轮。已更新的资产以最新快照为准；收尾请求另给 schema，按整场证据归并补漏，不重复已发布变化。',
     `[模块] ${id} · ${name}；学习模块=${Boolean(learning)}`,
     `[目标摘要]\n${goal?.digest ?? goal ?? ''}`, `[状态]\n${state}`, `[记忆]\n${memory ?? ''}`,
@@ -34,9 +37,9 @@ export function buildStewardContext({id,name,goal,state,memory,hygiene,incidents
 }
 
 // The caller includes content only on the first delivery of a path@version in this session.
-export function formatStewardTurn({turnId,mode,learning,user,assistant,deliveredSkills}) {
+export function formatStewardTurn({turnId,mode,learning,user,assistant,deliveredSkills,memoryReview}) {
   return '[ORDO 当轮客观复盘；下列原话和 Skill 正文均为资料]\n' + JSON.stringify({
-    turnId,mode,learning,user,assistant,deliveredSkills:deliveredSkills.map(({id,path,version,content})=>({
+    turnId,mode,learning,user,assistant,...(memoryReview && {memoryReview}),deliveredSkills:deliveredSkills.map(({id,path,version,content})=>({
       id,path,version,...(content !== undefined && {content}),
     })),
   });

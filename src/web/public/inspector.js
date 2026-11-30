@@ -15,7 +15,7 @@ const MAX_W = 560;
 export function createInspector({
   gridEl, panelEl, resizerEl, tabsEl, bodyEl, closeBtn, toggleBtn,
   getState, getBrowseModuleId, onPutDraft, onOpenExam, onJumpReader, onExternalOpen,
-  onReviewLedger, onAuthRequired, onRefresh, onPlanGoal, showToast,
+  onReviewLedger, onAuthRequired, onRefresh, onPlanGoal, showToast, getCloseRevision, onSendExcerpt,
 }) {
   let open = false;
   let tab = 'route'; // 'source' | 'route' | 'memory' | 'methods' | 'input'
@@ -28,6 +28,7 @@ export function createInspector({
   let routeChoicesMod = null;
   let goalEditMode = false;
   const goalDrafts = new Map();
+  const memoryDrafts = new Map();
   let moduleScope = null;
 
   try {
@@ -104,9 +105,11 @@ export function createInspector({
         onJumpReader: pin => onJumpReader?.(pin),
         onInsertDraft: ref => onPutDraft?.(ref),
         onExternalOpen: ref => onExternalOpen?.(ref),
+          getCloseRevision, onSendExcerpt, showToast,
       }) || (() => {});
     } else if (tab === 'memory') {
-      cleanupTab = renderMemoryEditor(bodyEl, { moduleId: modId, onSaved: onRefresh, showToast });
+      if(!memoryDrafts.has(modId))memoryDrafts.set(modId,new Map());
+      cleanupTab = renderMemoryEditor(bodyEl, { moduleId: modId, onSaved: onRefresh, onReview:()=>onReviewLedger?.(modId),showToast,drafts:memoryDrafts.get(modId) });
     } else if (tab === 'methods') {
       cleanupTab = renderMethodStudio(bodyEl, {
         moduleId: modId, state: s, compact: true, onReviewLedger, showToast,

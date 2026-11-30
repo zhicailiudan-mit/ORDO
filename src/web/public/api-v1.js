@@ -14,6 +14,8 @@ export const getModuleDetail = (m, signal) =>
   apiRequest('GET', `/api/modules/${enc(m)}`, { signal, fallback: '读取模块详情失败' });
 export const getModuleGoalMap = (m, signal) =>
   apiRequest('GET', `/api/modules/${enc(m)}/goal-map`, { signal, fallback: '读取学习路线失败' });
+export const getMemoryWorkbench = (m, signal) =>
+  apiRequest('GET', `/api/modules/${enc(m)}/memory-workbench`, { signal, fallback: '读取记忆工作集失败' });
 export const previewGoalMap = (m, content, signal) =>
   apiRequest('POST', `/api/modules/${enc(m)}/goal-preview`, { body: { content }, signal, fallback: '预览学习路线失败' });
 export const renameModule = (m, body) =>

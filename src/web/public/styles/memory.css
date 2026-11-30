@@ -1,0 +1,28 @@
+/* Memory is a readable working contract, with evidence one disclosure away. */
+.memory-lens-head h2 { font-size: 19px; line-height: 1.4; color: var(--t1); margin: 7px 0 16px; font-weight: 600; }
+.memory-index { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-block: 1px solid var(--line); margin-bottom: 24px; }
+.memory-index button { display: flex; flex-direction: column; align-items: start; gap: 3px; padding: 12px 6px; text-align: start; border-radius: 4px; min-width: 0; }
+.memory-index button:hover { background: var(--raise-2); }
+.memory-index strong { font-size: 13px; color: var(--t1); font-weight: 600; }
+.memory-index small { font-size: 10.5px; color: var(--t3); }
+.memory-rule-group { margin-bottom: 24px; }
+.memory-rule-group .studio-head { border-bottom: 1px solid var(--line); padding-bottom: 9px; }
+.memory-rule-group h3 { font-size: 13px; font-weight: 600; color: var(--t2); margin: 0; }
+.memory-rule { position: relative; padding: 14px 0 16px 30px; border-bottom: 1px solid var(--line); }
+.memory-rule-number { position: absolute; inset: 17px auto auto 0; font: 11px var(--mono); color: var(--t3); }
+.memory-when { font-size: 12px; color: var(--t3); margin: 0 0 5px; }
+.memory-structure { font-size: 14.5px; line-height: 1.8; color: var(--t1); margin: 0 0 8px; }
+.memory-boundary { font-size: 12.5px; color: var(--t2); padding-left: 10px; border-left: 2px solid var(--line-2); margin: 0 0 10px; }
+.memory-evidence, .memory-raw, .memory-status { font-size: 12px; color: var(--t3); }
+.memory-evidence summary, .memory-raw summary, .memory-status summary { cursor: pointer; }
+.memory-evidence blockquote { margin: 12px 0; border-left: 1px solid var(--line-2); padding-left: 12px; }
+.memory-evidence p, .memory-status p { color: var(--t2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.memory-evidence small { font-size: 11px; }
+.memory-raw { margin-top: 14px; }
+.memory-raw ul { margin-block: 10px; padding-left: 18px; color: var(--t2); }
+.memory-raw li + li { margin-top: 9px; }
+.memory-pending { margin-bottom: 20px; padding: 12px 0 14px 12px; border-left: 2px solid var(--amber); }
+.memory-label { font-size: 11px; color: var(--amber); }
+.memory-pending p { font-size: 13px; color: var(--t1); margin-block: 5px 10px; }
+.memory-note { font-size: 12px; color: var(--t3); line-height: 1.7; }
+.memory-status { border-top: 1px solid var(--line); padding-top: 12px; }

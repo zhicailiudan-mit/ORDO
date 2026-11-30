@@ -14,7 +14,7 @@ export async function readShell(root = new URL('./public/',import.meta.url)) {
       const {name} = file, path = prefix + name;
       if (file.isDirectory()) {
         await collect(new URL(name+'/',dir),path+'/');
-      } else if (file.isFile() && /^[\w.-]+\.(?:html|css|js|svg|png|webmanifest|ico|jpg|jpeg|webp|gif|woff2?|ttf|otf)$/u.test(name)) {
+      } else if (file.isFile() && (/^[\w.-]+\.(?:html|css|js|svg|png|webmanifest|ico|jpg|jpeg|webp|gif|woff2?|ttf|otf|pfb|bcmap|txt)$/u.test(name) || /^LICENSE(?:_[A-Z]+)?$/u.test(name))) {
         files.set(path,await readFile(new URL(name,dir)));
       }
     }

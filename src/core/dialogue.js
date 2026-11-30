@@ -10,6 +10,7 @@ import { stageTurnUpdate, publishTurnUpdate } from './turn-update.js';
 import { privateDirectory, readMemoryTopic } from './memory-topics.js';
 import { attachmentPrompt } from './dialogue-input.js';
 import { formatStewardTurn, parseStewardTurn, stewardTurnSchema } from './steward.js';
+import { prepareMemoryReview } from './memory-review.js';
 
 const authorization = module => JSON.stringify({
   engine: engineOf(module), private: isPrivateModule(module), recipe: module.recipe,
@@ -148,8 +149,9 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
               const {content,...revision}=s;
               return {...revision,...(!stewardSkills.has(s.path+'@'+s.version) && content!==undefined && {content})};
             });
+            const memoryReview=await prepareMemoryReview(workspace,directory);
             const raw = await active.steward(formatStewardTurn({turnId:id,mode,learning:{enabled:learning,target:targetDraft},
-              user:text,assistant:visible,deliveredSkills}),{outputSchema:stewardTurnSchema});
+              user:text,assistant:visible,deliveredSkills,memoryReview:memoryReview.wire}),{outputSchema:stewardTurnSchema});
             for (const s of deliveredSkills) if (s.content!==undefined) stewardSkills.add(s.path+'@'+s.version);
             if (!closed) {
               const parsed=parseStewardTurn(raw,{learning});
@@ -160,12 +162,13 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
                 try {
                   if (await readFile(join(directory,'module.yaml'),'utf8')!==currentConfig) throw Error('本轮模块配置已改变，未接收旧会话候选。');
                   const prepared=await stageTurnUpdate({workspace,directory,args:parsed.evolution,id,
-                    privateModule:foreground?.()?.provider==='agy' || await privateDirectory(directory)});
+                    privateModule:foreground?.()?.provider==='agy' || await privateDirectory(directory),memoryReview});
                   if (await readFile(join(directory,'module.yaml'),'utf8')!==currentConfig ||
                       prepared.snapshot && prepared.snapshot.config!==currentConfig) throw Error('本轮模块配置已改变，未接收旧会话候选。');
                   candidate=prepared;
                 } catch(error) { result.notice='答复已保留，本轮改进未暂存：'+error.message; }
-              }
+              } else candidate={workspace,basis:null,memoryReview,snapshot:memoryReview.snapshot,
+                raw:{state:null,memories:[],proposal:null,observations:[],consolidation:null,globalPromotion:null}};
               if (parsed.steer) await Promise.resolve().then(()=>active.steer?.(parsed.steer)).catch(()=>{});
             }
           } catch(error) { result.notice='答复已保留，带外校准未完成：'+error.message; }

@@ -34,6 +34,7 @@ if (!globalThis.taskSpace) {
     stage = 'edit'; await page.evaluate(() => editor.view.focus()); await page.keyboard.press('Control+End'); await page.keyboard.insertText('offline edit');
     await page.waitForFunction(() => editor.getValue().endsWith('offline edit'));
     assert.ok((await page.evaluate(() => editChanges)).length > 0);
+      await page.evaluate(()=>{editor.setTheme(false);reader.setTheme(false);merge.setTheme(false);});
     await page.keyboard.press('Control+z'); assert.equal(await page.evaluate(() => editor.getValue()), '# A note\n\n');
     await page.keyboard.press('Control+y'); assert.ok((await page.evaluate(() => editor.getValue())).endsWith('offline edit'));
     const reset = await page.evaluate(() => { const count = editChanges.length; editor.setValue('another asset'); return editChanges.length === count; });

@@ -44,4 +44,6 @@ export async function buildCodeMirror({ check = false } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   if (process.argv.slice(2).some(argument => argument !== '--check')) throw Error('Usage: npm run build:vendor [-- --check]');
   console.log(JSON.stringify(await buildCodeMirror({ check: process.argv.includes('--check') })));
+  const {buildPdf}=await import('./build-pdf.mjs');
+  console.log(JSON.stringify(await buildPdf({check:process.argv.includes('--check')})));
 }

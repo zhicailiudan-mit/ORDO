@@ -1,5 +1,5 @@
 import { uid, isTransientError } from './api.js';
-import { createNote, listNotes } from './api-v1.js';
+import { createNote, listNotes, resolveRef } from './api-v1.js';
 import { isLocalDesktopOrigin, renderAuthPanel, renderConnectionState } from './auth-ui.js';
 import { el } from './detail-ui.js';
 import { createModelPicker, formatModelSummary } from './model-picker.js';
@@ -26,6 +26,7 @@ import { renderModuleOverview } from './module-overview.js';
 import { createGoalPlanner } from './goal-planner.js';
 
 const els = queryEls();
+const readerPositions = new Map();
 const STICK_THRESHOLD = 72;
 const store = {
   state: null, hasConnectedOnce: false, authRequired: false, authExpired: false, authRecheckBusy: false,
@@ -101,7 +102,21 @@ const inspector = createInspector({
     clearStudio(); setStage('read');
   },
   onExternalOpen: ref => { if (ref) void actions.sendCommand(`/open ${ref}`); },
-  onReviewLedger: () => { if (!workbench.gate?.()) actions.sendCommand('/evolve'); },
+  getCloseRevision: async moduleId => {
+    if(store.state?.module!==moduleId)await actions.enterModule(moduleId);
+    return store.state?.closeRevision;
+  },
+  onSendExcerpt: async excerpt => {
+    drafts.setExcerpt(excerpt);
+    if(store.state?.module!==excerpt.moduleId)await actions.enterModule(excerpt.moduleId);
+    setStage('discuss');
+    requestAnimationFrame(()=>els.messageInput.focus());
+  },
+  onReviewLedger: async moduleId => {
+    if(workbench.gate?.())return;
+    if(moduleId && store.state.module!==moduleId)await actions.enterModule(moduleId);
+    if(!moduleId || store.state.module===moduleId)void actions.sendCommand('/evolve');
+  },
   onAuthRequired: msg => conn.enterAuthRequired(msg),
   onRefresh: () => void conn.refreshStateNow(),
   onPlanGoal: (id, content) => openGoalPlanner(id, content),
@@ -415,6 +430,14 @@ function renderAll({ snapBottom = false } = {}) {
     return mountStudio('global:weekly:' + moduleScope, root => renderWeeklyStudio(root, {
       getModules: () => (store.state?.modules ?? []).filter(m => !m.locked),
       onJumpModule: (id, stage) => openModuleView(id, stage),
+      onOpenReference: async (moduleId,ref) => {
+        try {
+          const result=await resolveRef(moduleId,ref);
+          if(isExamLocked(store.state) || store.navView!=='weekly')return;
+          store.readerJumpTarget={resourceId:result.resourceId,entry:result.entry,startLine:result.line || 1,endLine:result.endLine || result.line || 1,page:result.page || 1};
+          openModuleView(moduleId,'read');
+        }catch(error){overlays.showToast(error.status===404?'此引用未登记为本地资料':error.message);}
+      },
     }));
   }
   if (store.navView === 'settings') {
@@ -473,8 +496,10 @@ function renderAll({ snapBottom = false } = {}) {
   if (store.stageTab === 'read') {
     conversation.reset(); updateComposerControls(); updateJump();
     const jump = store.readerJumpTarget; store.readerJumpTarget = null;
+    if(!readerPositions.has(modId))readerPositions.set(modId,{});
     return mountStudio(`read:${modId}`, root => renderReaderStudio(root, {
       moduleId: modId, canManage: Boolean(store.state.capabilities?.manage), initialTarget: jump,
+      readingState: readerPositions.get(modId),
       getCloseRevision: async targetMod => {
         if (store.state?.module !== targetMod) await actions.enterModule(targetMod);
         return store.state?.closeRevision;
@@ -532,9 +557,11 @@ function renderAll({ snapBottom = false } = {}) {
 }
 
 function applyServerState(next) {
+  const assetsChanged=store.state?.workspaceRevision!==next?.workspaceRevision;
   const pastScope = draftScope(store.state), prevMod = store.state?.module ?? null, prevRev = store.state?.closeRevision;
   const prevApp = store.state?.approval?.key ?? null, nextApp = next?.approval?.key ?? null;
   store.state = next; store.authRequired = false; store.loadError = '';
+  if(assetsChanged)document.dispatchEvent(new Event('ordo:assets-changed'));
 
   // Sync Desk Navigation with server live module transitions without hijacking offline studio browsing
   if (next.module && next.module !== prevMod) {

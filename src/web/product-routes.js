@@ -17,6 +17,7 @@ import { profileMarker } from '../core/profile.js';
 import { resolveResourceReference } from '../core/resource-reference.js';
 import { buildGoalMap, readGoalMap } from '../core/goal-map.js';
 import { moduleLedger } from '../core/workbench.js';
+import { memoryWorkbench } from '../core/memory-workbench.js';
 
 const routes = JSON.parse(readFileSync(new URL('./route-contracts.json', import.meta.url)));
 const invalid = message => failure(400, 'INVALID', message);
@@ -232,6 +233,7 @@ export function productRoutes(workspace, presenter, view) {
       return { modules: capture ? details.map(module => ({ ...module, checkpoint: null })) : details, problems: capture ? [] : modules.problems };
     }
     const module = await findModule(workspace, segments[1]), operation = segments[2];
+    if (operation === 'memory-workbench') return memoryWorkbench(workspace,module.id);
     if (operation === 'goal-map' || operation === 'goal-preview') {
       const allowed = current => {
         if (isPrivateModule(current)) throw failure(404, 'NOT_FOUND', '此模块不提供学习路线。');

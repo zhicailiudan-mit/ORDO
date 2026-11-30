@@ -95,6 +95,8 @@ export function renderGoalEditor(root, { moduleId, draft, onDraft, onSaved, show
       if (draft?.preview) await showPreview();
     } catch (e) { if (!ctl.signal.aborted) status.textContent = e.message; }
   })();
-  window.addEventListener('ordo:theme', () => { if (base) void mount(); }, { signal: ctl.signal });
+  window.addEventListener('ordo:theme', () => {
+    const dark=document.documentElement.dataset.theme!=='light';editor?.setTheme(dark);merge?.setTheme(dark);
+  }, { signal: ctl.signal });
   return () => { ctl.abort(); editor?.destroy(); merge?.destroy(); releaseRoute(); };
 }

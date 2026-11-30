@@ -15,6 +15,22 @@ import { localDay } from '../src/core/persona.js';
 import { initializeWorkspace } from '../src/web/resident-headless.js';
 import { readSkillByName } from '../src/core/skills.js';
 
+test('记忆工作集分开规则、边界、原话与来源，手机/私域不能读取',()=>fixture(async({workspace,request,phone})=>{
+  await request('/api/modules','POST',{id:'memory-test',name:'记忆测试',recipe:'study'});
+  const dir=join(workspace,'modules/memory-test');
+  const content='- When：进入陌生机制时\r\n  Structure：先定位对象与状态交接，再选择路径。\r\n  When NOT：局部追问不重画全景。\r\n\r\n- 旧的原话条目\r\n';
+  await writeFile(join(dir,'memory.md'),content);await mkdir(join(dir,'sessions'),{recursive:true});
+  const ref={turn:'old-turn',role:'user',quote:'先给对象关系'};
+  await writeFile(join(dir,'sessions/evolution.json'),JSON.stringify({cursor:0,pending:null,recent:[],history:[{id:'c-memory',kind:'consolidation',file:'memory.md',decision:'accepted',after:content,evidence:[ref],axioms:[{when:'进入陌生机制时',structure:'先定位对象与状态交接，再选择路径。',whenNot:'局部追问不重画全景。',evidence:[ref]}]}]}));
+  const url='/api/modules/memory-test/memory-workbench',r=await request(url);
+  assert.equal(r.status,200);validate('MemoryWorkbench',r.data);
+  const layer=r.data.layers[0];assert.equal(layer.rules.length,1);assert.equal(layer.rules[0].provenance,'linked');
+  assert.equal(layer.rules[0].evidence[0].turnId,'old-turn');assert.equal(layer.rawNotes[0].text,'旧的原话条目');
+  assert.equal((await request(url,'GET',undefined,phone)).status,403);
+  await request('/api/modules','POST',{id:'memory-private',name:'私域',recipe:'private-life'});
+  assert.equal((await request('/api/modules/memory-private/memory-workbench')).status,404);
+}));
+
 test('未挂载模块也可本地画路线；草案预览不写目标、不挂载、不调用模型', () => fixture(async ({ workspace, request, phone, p }) => {
   const content = '# 网络分析\n## Phase 1：解释连接\n### 学习任务\n- 画出链路\n### 验收标准\n- 独立解释超时反例\n';
   await request('/api/modules', 'POST', { id: 'network', name: '网络', recipe: 'study', goalText: content });

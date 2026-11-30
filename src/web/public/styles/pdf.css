@@ -1,0 +1,16 @@
+/* PDF.js text geometry, adapted from Mozilla PDF.js (Apache-2.0). */
+.pdf-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--inset); }
+.pdf-viewer-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.pdf-viewer-toolbar .field-select { width: auto; max-width: 42%; height: 28px; font-size: 12px; }
+.pdf-viewer-toolbar .studio-sub { font-variant-numeric: tabular-nums; font-size: 12px; }
+.pdf-page-viewport { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.pdf-sheet { position: relative; margin: 0 auto; background: white; box-shadow: 0 3px 12px #0003; color-scheme: only light; }
+.pdf-sheet canvas { display: block; }
+.pdf-password { display: flex; flex-direction: column; gap: 12px; padding: 20px; max-width: 320px; }
+.textLayer { position: absolute; inset: 0; overflow: clip; opacity: 1; line-height: 1; letter-spacing: normal; word-spacing: normal; text-align: initial; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: CanvasText; z-index: 0; }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0 0; user-select: text; }
+.textLayer { --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer span[role="img"] { user-select: none; cursor: default; }
+.textLayer ::selection { background: #3879b54d; }

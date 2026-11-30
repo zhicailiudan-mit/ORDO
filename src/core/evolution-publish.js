@@ -33,7 +33,7 @@ function recorded(p, book, turns) {
 
 // Shared by successful ordinary turns and the origin-thread close. Caller holds
 // the module lock and publishes this plan through the existing recovery journal.
-export async function planEvolution({ directory, raw, snapshot, turns, book, privateModule, replacePending = false, phase }) {
+export async function planEvolution({ directory, raw, snapshot, turns, book, privateModule, replacePending = false, phase, historyTurns = [] }) {
   const { state, memory, identities } = snapshot, files = new Map(snapshot.files);
   const fresh = new Set(turns.map(t => t.id)), durable = new Set(turns.filter(persistentTurn).map(t => t.id));
   const ephemeralTurns = new Set(turns.filter(t=>!persistentTurn(t)).map(t=>t.id));
@@ -53,7 +53,7 @@ export async function planEvolution({ directory, raw, snapshot, turns, book, pri
   let consolidationError;
   if(dreaming && !memoryPending) {
     try {
-      const h=consolidateMemory(raw.consolidation,memory,turns.filter(persistentTurn),book);
+      const h=consolidateMemory(raw.consolidation,memory,turns.filter(persistentTurn),book,{historyTurns,allowEmpty:phase==='turn'});
       if(h.after!==memory) {next.history.push(h);changes.push({file:h.file,before:memory,after:h.after,consolidated:true,evidence:h.evidence});}
     } catch(error) {
       if(!accepted.state && !raw.proposal) throw error;

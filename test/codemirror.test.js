@@ -46,3 +46,15 @@ test('shell 递归收录 vendor/codemirror.js 并纳入缓存版本与离线清�
     assert.notEqual(/const SHELL_CACHE = "([^"]+)"/u.exec(before)[1], /const SHELL_CACHE = "([^"]+)"/u.exec(after)[1]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('离线 PDF 在干净 Electron 中翻页、渲染与选区定位，零外网与 CSP 错误', {skip:process.platform!=='win32',timeout:25000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ordo-pdf-native-'));
+  try {
+    const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
+    const {stdout,stderr}=await promisify(execFile)(createRequire(import.meta.url)('electron'),['test/pdf-native.js',root],{env,windowsHide:true,timeout:20000});
+    assert.match(stdout,/PDF_NATIVE_OK/u,stderr);
+    const shell=await readShell();assert.ok(shell('vendor/pdf/worker.js'));
+    assert.ok(shell('vendor/pdf/standard_fonts/FoxitSerif.pfb'));
+    assert.ok(shell('vendor/pdf/cmaps/UniGB-UCS2-H.bcmap'));
+  } finally {await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+});

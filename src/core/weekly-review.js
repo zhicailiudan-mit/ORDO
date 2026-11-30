@@ -5,6 +5,7 @@ import { readNotes } from './notes.js';
 import { examPasses } from './workbench.js';
 import { methodView } from './change-view.js';
 import { localDay } from './persona.js';
+import { weeklyTimeline } from './weekly-timeline.js';
 import { snapshotFile, readScopedText, versionOf, failure, casEdit } from './cas-store.js';
 import { reviewTurns } from './session-log.js';
 import { readEvolution } from './evolution-store.js';
@@ -61,7 +62,8 @@ async function moduleItems(module, range) {
   const items = [];
   function add(kind, at, label, source, evidenceLevel, text) {
     if (!at || Number.isNaN(Date.parse(at))) return;
-    items.push({ moduleId: module.id, kind, at: new Date(at).toISOString(), label, source, evidenceLevel, text });
+    const item={ moduleId: module.id, kind, at: new Date(at).toISOString(), label, source, evidenceLevel, text };
+    items.push(item);return item;
   }
   for (const note of notes.items) {
     if (/^review-\d{4}-\d\d-\d\d$/u.test(note.id)) continue;
@@ -83,8 +85,9 @@ async function moduleItems(module, range) {
   }
   for (const turn of turns) {
     const question = turn.user.trim();
-    add('discussion', turn.at, question.replace(/\s+/gu, ' ').slice(0, 100) || '附件讨论',
+    const item=add('discussion', turn.at, question.replace(/\s+/gu, ' ').slice(0, 100) || '附件讨论',
       { key: 'sessions/active.jsonl', id: turn.id }, 'recorded', [question, turn.assistant].join('\n\n'));
+    if(item)item.turn={sessionId:turn.session,startedAt:turn.startedAt || turn.at,question,answer:turn.assistant};
     for (const skill of turn.skills ?? []) {
       add('delivery', turn.at, skill.path + ' · ' + skill.version, { key: skill.path, id: turn.id },
         'notApplicable', '实际投递：' + skill.path + ' @ ' + skill.version);
@@ -108,12 +111,14 @@ async function moduleItems(module, range) {
     const date = /^\d{4}-\d\d-\d\d/u.exec(entry.name)?.[0];
     add('artifact', date ? midnight(date) : info.mtime.toISOString(), entry.name, { key, id: null }, 'recorded', file.content ?? '');
   }
-  return items;
+  return {items,book};
 }
 
 async function reviewItems(workspace, range) {
-  const modules = (await scanModules(workspace)).filter(module => !isPrivateModule(module));
-  return (await Promise.all(modules.map(module => moduleItems(module, range)))).flat();
+  const modules = (await scanModules(workspace,{includeArchived:true})).filter(module => !isPrivateModule(module));
+  const rows=await Promise.all(modules.map(async module => ({module,...await moduleItems(module,range)})));
+  const current=(await scanModules(workspace,{includeArchived:true})).filter(module=>!isPrivateModule(module));
+  return rows.filter(row=>current.some(m=>m.id===row.module.id));
 }
 
 export async function weeklyReview(workspace, { weekOf = localDay() } = {}) {
@@ -123,10 +128,13 @@ export async function weeklyReview(workspace, { weekOf = localDay() } = {}) {
   end.setDate(end.getDate() + 7);
   const result = { weekStart: localDay(start), weekEndExclusive: localDay(end),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, work: [], methods: [], ability: [] };
-  const items = (await reviewItems(workspace, { start: start.toISOString(), end: end.toISOString() }))
+  const range={start:start.toISOString(),end:end.toISOString()},rows=await reviewItems(workspace,range);
+  const global=(await snapshotFile(join(workspace,'global'),'memory.md')).content || '';
+  result.timeline=weeklyTimeline(rows,range,global);
+  const items = rows.flatMap(r=>r.items)
     .filter(item => Date.parse(item.at) >= start && Date.parse(item.at) < end)
     .sort((a, b) => b.at.localeCompare(a.at));
-  for (const { text, ...item } of items) {
+  for (const { text, turn, ...item } of items) {
     const section = ['pass', 'gap'].includes(item.kind) ? 'ability' : ['method', 'delivery', 'observation'].includes(item.kind) ? 'methods' : 'work';
     result[section].push(item);
   }
@@ -136,8 +144,10 @@ export async function weeklyReview(workspace, { weekOf = localDay() } = {}) {
 export async function reviewSource(workspace, moduleId, { key, id }) {
   const module = await findModule(workspace, moduleId);
   const range = key === 'sessions/active.jsonl' ? { id } : { skipTurns: key !== 'sessions/evolution.json' && !key.startsWith('skills/') };
-  const item = !isPrivateModule(module) && (await moduleItems(module, range))
+  const item = !isPrivateModule(module) && (await moduleItems(module, range)).items
     .find(entry => entry.source.key === key && entry.source.id === (id ?? null));
   if (!item) throw failure(404, 'NOT_FOUND', '此回顾来源不存在。');
-  return { moduleId, key, id: id ?? null, label: item.label, text: item.text.slice(0, 8192), line: null, truncated: item.text.length > 8192 };
+  if(isPrivateModule(await readModule(module.directory)))throw failure(404,'NOT_FOUND','此回顾来源不存在。');
+  return { moduleId, key, id: id ?? null, label: item.label, text: item.text.slice(0, 8192), line: null, truncated: item.text.length > 8192,
+    ...(item.turn && {question:item.turn.question.slice(0,8192),answer:item.turn.answer.slice(0,16384),sessionId:item.turn.sessionId}) };
 }

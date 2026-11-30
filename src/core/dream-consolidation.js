@@ -62,8 +62,8 @@ function explicitlyOverridden(quote,clause) {
   return tool.some(name=>quote.includes('现在允许使用 '+name) || quote.includes('现在允许调用 '+name));
 }
 
-export function consolidateMemory(draft,memory,turns,book) {
-  if(memory===null) fail('尚无 memory.md 可归并，保留普通记忆追加入口。');
+export function consolidateMemory(draft,memory,turns,book,{historyTurns=[],allowEmpty=false}={}) {
+  if(memory===null && !allowEmpty) fail('尚无 memory.md 可归并，保留普通记忆追加入口。');
   const {ordinary,gaps}=splitMemory(memory), history=verifiedHistory(book), verified=[];
   let hasFresh=false;
   function verify(raw,role=raw?.role) {
@@ -71,10 +71,11 @@ export function consolidateMemory(draft,memory,turns,book) {
     if(!['user','assistant'].includes(role)) fail('引文角色必须为 user 或 assistant。');
     const current=turns.find(t=>t.id===turn && t[role]?.includes(quote));
     const old=history.find(e=>e.turn===turn && e.role===role && e.quote.includes(quote));
-    if(!current && !(turn==='existing_memory' && role==='user' && ordinary.includes(quote)) && !old)
+    const prior=historyTurns.find(t=>t.id===turn && t[role]?.includes(quote));
+    if(!current && !prior && !(turn==='existing_memory' && role==='user' && ordinary.includes(quote)) && !old)
       fail('找不到指定轮次与角色的逐字原话引文。');
     hasFresh ||= Boolean(current);
-    const r={turn,role,quote,...((current?.modelRun ?? old?.modelRun) && {modelRun:current?.modelRun ?? old.modelRun})};
+    const r={turn,role,quote,...((current?.modelRun ?? prior?.modelRun ?? old?.modelRun) && {modelRun:current?.modelRun ?? prior?.modelRun ?? old.modelRun})};
     if(!verified.some(e=>key(e)===key(r))) verified.push(r);
     return r;
   }
@@ -92,8 +93,8 @@ export function consolidateMemory(draft,memory,turns,book) {
     if(concrete.length<4 || /第一性原理|系统性?思维/u.test(structure) &&
       !/对象|状态|调用|路径|输入|输出|队列|线程|进程|锁|接口|结构|锚点|边界|参数|证据|源码|函数|数据|条件|步骤|因果/u.test(concrete))
       fail('核心结构不能只是空泛口号，须给具体对象与动作。');
-    proofs(a.evidence,4);
-    return {when,structure,whenNot};
+    const evidence=proofs(a.evidence,4);
+    return {when,structure,whenNot,evidence};
   });
   const guardrails=draft.guardrails.map(g=>{
     const rule=line(g.rule,200,'rule');
@@ -119,13 +120,14 @@ export function consolidateMemory(draft,memory,turns,book) {
   // Anchors have no role in the wire schema: resolve only against authentic sources.
   const anchor=a=>{
     const role=turns.some(t=>t.id===a?.turn && t.user?.includes(a?.quote)) || a?.turn==='existing_memory' ? 'user'
+      : historyTurns.some(t=>t.id===a?.turn && t.user?.includes(a?.quote)) ? 'user'
       : history.find(e=>e.turn===a?.turn && e.quote.includes(a?.quote))?.role ?? 'assistant';
     return verify(a,role);
   };
   const pos=anchor(positive),neg=anchor(negative);
   const action=line(positive.action,240,'positive.action'),vetoed=line(negative.vetoed,240,'negative.vetoed');
   const sources=new Set([...turns.flatMap(t=>['user','assistant'].filter(r=>t[r]?.trim()).map(r=>t.id+':'+r)),
-    ...history.map(r=>r.turn+':'+r.role),...(ordinary.trim()?['existing_memory:user']:[])]);
+    ...history.map(r=>r.turn+':'+r.role),...historyTurns.map(t=>t.id+':user'),...(ordinary.trim()?['existing_memory:user']:[])]);
   if((sources.size>=2 && key(pos)===key(neg)) || action===vetoed) fail('双锚点或动作相同，无法验证负向拦截。');
   if(!hasFresh) fail('至少需要一条本场新证据。');
   const body=[...axioms.map(a=>`- When：${a.when}\n  Structure：${a.structure}\n  When NOT：${a.whenNot}`),
@@ -136,5 +138,5 @@ export function consolidateMemory(draft,memory,turns,book) {
   const counterfactual={positive:{turn:pos.turn,quote:pos.quote,action},negative:{turn:neg.turn,quote:neg.quote,vetoed}};
   return {id:randomUUID(),file:'memory.md',kind:'consolidation',decision:'accepted',auto:true,before:memory,after,
     remove:memory,insert:after,reason,expected:'正向：'+action+'；负向拦截：'+vetoed,
-    evidence:verified,counterfactual,graduated,acceptedAt:new Date().toISOString()};
+    evidence:verified,axioms,counterfactual,graduated,acceptedAt:new Date().toISOString()};
 }

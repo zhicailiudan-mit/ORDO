@@ -1,5 +1,5 @@
 import { basicSetup, minimalSetup } from 'codemirror';
-import { EditorState, StateField } from '@codemirror/state';
+import { Compartment, EditorState, StateField } from '@codemirror/state';
 import { EditorView, Decoration, keymap, lineNumbers, placeholder as placeholderText } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -80,15 +80,17 @@ const readerSetup = [minimalSetup, lineNumbers(), foldGutter(), bracketMatching(
   keymap.of([...searchKeymap, ...foldKeymap])];
 const isDark = (parent, option) => option ?? parent.ownerDocument.documentElement.dataset.theme !== 'light';
 
-function editorHandle(view, scope, extensions, afterSet = () => {}) {
-  let destroyed = false;
+function editorHandle(view, scope, extensions, afterSet = () => {}, palette) {
+  let destroyed = false, currentTheme;
+  const setTheme = dark => { currentTheme=dark;if(!destroyed && palette)view.dispatch({effects:palette.reconfigure(theme(dark))}); };
   return {
-    view, host: scope.host,
+    view, host: scope.host, setTheme,
     getValue: () => view.state.doc.toString(),
     // Loading another asset resets undo and is deliberately silent (not a user edit/autosave).
     setValue(doc) {
       if (destroyed) throw Error('CodeMirror view has been destroyed.');
       view.setState(EditorState.create({ doc, extensions }));
+      if(currentTheme!==undefined)setTheme(currentTheme);
       afterSet();
     },
     destroy() { if (!destroyed) { destroyed = true; view.destroy(); scope.host.remove(); } },
@@ -121,7 +123,8 @@ function selected(view, startLine) {
 /** highlightLines uses absolute, inclusive source line numbers; startLine labels a loaded fragment. */
 export function createCodeViewer(parent, { doc = '', filename = '', startLine = 1, highlightLines, dark, onSelection } = {}) {
   if (!Number.isSafeInteger(startLine) || startLine < 1) throw RangeError('startLine must be positive.');
-  const extensions = [readerSetup, readonly, language(filename), theme(isDark(parent, dark)),
+  const palette=new Compartment();
+  const extensions = [readerSetup, readonly, language(filename), palette.of(theme(isDark(parent, dark))),
     lineNumbers({ formatNumber: line => String(line + startLine - 1) }), targetLines(highlightLines, startLine),
     EditorView.updateListener.of(update => { if (update.selectionSet || update.docChanged) onSelection?.(selected(update.view, startLine)); })];
   const scope = mount(parent), view = new EditorView({ parent: scope.root, root: scope.root, doc, extensions });
@@ -132,22 +135,29 @@ export function createCodeViewer(parent, { doc = '', filename = '', startLine = 
     return true;
   }
   const initialLine = Array.isArray(highlightLines) ? highlightLines[0] : highlightLines;
-  const handle = editorHandle(view, scope, extensions, () => { onSelection?.(selected(view, startLine)); if (initialLine) scrollToLine(initialLine); });
+  const handle = editorHandle(view, scope, extensions, () => { onSelection?.(selected(view, startLine)); if (initialLine) scrollToLine(initialLine); },palette);
   if (initialLine) scrollToLine(initialLine);
   return { ...handle, scrollToLine };
 }
 
 export function createCodeEditor(parent, { doc = '', filename = '', dark, placeholder = '', onChange } = {}) {
-  const extensions = [basicSetup, language(filename), theme(isDark(parent, dark)), placeholderText(placeholder),
+  const palette=new Compartment();
+  const extensions = [basicSetup, language(filename), palette.of(theme(isDark(parent, dark))), placeholderText(placeholder),
     keymap.of([indentWithTab]), EditorView.updateListener.of(update => { if (update.docChanged) onChange?.(update.state.doc.toString()); })];
   const scope = mount(parent), view = new EditorView({ parent: scope.root, root: scope.root, doc, extensions });
-  return editorHandle(view, scope, extensions);
+  return editorHandle(view, scope, extensions,undefined,palette);
 }
 
 /** Both sides are read-only. Switch layout without losing either source: setLayout('unified' | 'split'). */
 export function createMergeViewer(parent, { before = '', after = '', filename = '', dark, layout = 'split' } = {}) {
-  const scope = mount(parent), extensions = [readerSetup, readonly, language(filename), theme(isDark(parent, dark))];
+  const palette=new Compartment();let darkMode=isDark(parent,dark);
+  const scope = mount(parent), extensions = [readerSetup, readonly, language(filename), palette.of(theme(darkMode))];
   let current, mode, destroyed = false;
+  function setTheme(value) {
+    darkMode=value;
+    const views=mode==='split'?[current.a,current.b]:[current];
+    for(const view of views)view.dispatch({effects:palette.reconfigure(theme(value))});
+  }
   function setLayout(next) {
     if (!['unified', 'split'].includes(next)) throw RangeError('Merge layout must be split or unified.');
     if (destroyed) throw Error('Merge view has been destroyed.');
@@ -158,8 +168,9 @@ export function createMergeViewer(parent, { before = '', after = '', filename = 
         extensions: [...extensions, unifiedMergeView({ original: before, mergeControls: false })] })
       : new MergeView({ parent: scope.root, root: scope.root, a: { doc: before, extensions }, b: { doc: after, extensions },
         highlightChanges: true, gutter: true });
+    setTheme(darkMode);
   }
   setLayout(layout);
   return { host: scope.host, get view() { return current; }, get layout() { return mode; }, setLayout,
-    destroy() { if (!destroyed) { destroyed = true; current.destroy(); scope.host.remove(); } } };
+    setTheme, destroy() { if (!destroyed) { destroyed = true; current.destroy(); scope.host.remove(); } } };
 }

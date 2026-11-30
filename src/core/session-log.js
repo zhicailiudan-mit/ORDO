@@ -79,7 +79,7 @@ export function reviewTurns(directory, { start = '', end = '', id, datesOnly = f
       if (event.kind !== 'complete' || (id && event.id !== id)) continue;
       if (start && event.at < start || end && event.at >= end) continue;
       const record = await turn(file, checked(event), seq, through);
-      if (record.mode !== 'EXAM') result.push(datesOnly ? event.at : { ...record, at: event.at });
+      if (record.mode !== 'EXAM') result.push(datesOnly ? event.at : { ...record, startedAt:record.at, at: event.at });
       if (id) break;
     }
     return result;

@@ -12,7 +12,8 @@ import { cookieName, desktopAge, desktopCookie, desktopSessions, phoneCookie } f
 import { readShell } from './shell.js';
 
 const types = { html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
-  webmanifest:'application/manifest+json',svg:'image/svg+xml',png:'image/png' };
+  webmanifest:'application/manifest+json',svg:'image/svg+xml',png:'image/png',
+  ttf:'font/ttf',woff:'font/woff',woff2:'font/woff2',txt:'text/plain; charset=utf-8',pfb:'application/octet-stream',bcmap:'application/octet-stream' };
 export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust=iphoneAccess(),desktopAuthDir}) {
   // A private HTTPS reverse proxy is optional. Its public origin must be pinned, never taken from forwarded headers.
   if (origin && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/iu.test(origin)) throw Error('外部地址应为没有路径的 HTTPS 地址。');
@@ -84,7 +85,7 @@ export async function openWeb(presenter,{workspace,port=43171,origin,deviceTrust
       const name = url === '/' ? 'index.html' : url.slice(1);
       const bytes = asset(name);
       if (!bytes) throw invalid(404,'找不到资源。');
-      res.writeHead(200,{'Content-Type':types[name.split('.').at(-1)]}); res.end(bytes); return;
+      res.writeHead(200,{'Content-Type':types[name.split('.').at(-1)] ?? 'application/octet-stream'}); res.end(bytes); return;
     }
     if (['POST','PUT','PATCH','DELETE'].includes(req.method) && !origins.includes(req.headers.origin)) throw invalid(403,'需要同源请求。');
     if (url === '/api/desktop-login' && req.method === 'POST') {

@@ -31,19 +31,28 @@ async function peerMemory(workspace,id,current) {
   if(!await readModule(directory)) throw Error('全局晋升同侪不是已登记工程模块。');
   return splitMemory(await readArchiveFile(directory,'memory.md')).ordinary;
 }
-export async function globalReferences(workspace,directory) {
+export async function globalReferences(workspace,directory,{after}={}) {
   if(await privateDirectory(directory)) return {peerModules:[],globalMemory:null};
   const peerModules=[];
-  for(const entry of (await readdir(join(workspace,'modules'),{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))) {
+  const sorted=(await readdir(join(workspace,'modules'),{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name));
+  const position=after ? sorted.findIndex(e=>e.name===after)+1 : 0;
+  const ordered=position>0 ? [...sorted.slice(position),...sorted.slice(0,position)] : sorted;
+  let nextPeer=after ?? null;
+  for(const entry of ordered) {
     if(!entry.isDirectory() || entry.name===basename(directory) || entry.name==='evolution') continue;
     try {
       const ordinary=await peerMemory(workspace,entry.name,basename(directory));
       const memory=lines(ordinary).slice(0,24).join('\n');
-      if(memory) peerModules.push({id:entry.name,memory});
+      if(memory) {peerModules.push({id:entry.name,memory});nextPeer=entry.name;}
       if(peerModules.length===8) break;
-    } catch(error) {if(error.code==='ENOENT' || /私域|另一非私域/u.test(error.message)) continue;throw error;}
+    } catch { continue; } // An unreadable peer is excluded, never a reason to fail the current module.
   }
-  return {peerModules,globalMemory:await readGlobalArchiveFile(workspace,'memory.md')};
+  return {peerModules,globalMemory:await readGlobalArchiveFile(workspace,'memory.md'),nextPeer};
+}
+export async function verifyGlobalSource(workspace,directory,proposal) {
+  if(await privateDirectory(directory))throw Error('原模块已转为私域，全局提案不可再发布。');
+  const source=await peerMemory(workspace,proposal.peerModule,basename(directory));
+  if(!source.includes(proposal.peerQuote))throw Error('同侪来源已变化，请重新核对全局提案。');
 }
 export function appendGlobal(before,block) {
   const ordinary=before ?? '';

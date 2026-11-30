@@ -43,6 +43,21 @@
 .pinned-pdf-frame { min-height: 440px; }
 .reader-pdf-jump { display: inline-flex; align-items: center; }
 .reader-pdf-page.text-field { flex: none; width: 66px; height: 29px; }
+.text-document { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.pinned-document { height: min(76dvh, 760px); min-height: 360px; display: flex; flex-direction: column; overflow: hidden; }
+.pinned-document .cm-inspector-viewer { height: 100%; min-height: 180px; border: 0; border-radius: 0; flex: 1; }
+.pinned-document .reader-doc-bar, .pinned-document .excerpt-tray { padding-inline: 0; }
+.reader-line-jump { display: inline-flex; gap: 5px; align-items: center; }
+.reader-line-jump .text-field { width: 72px; flex: none; height: 28px; padding: 3px 7px; font-size: 12px; }
+.reader-doc-bar [aria-pressed="true"] { color: var(--t1); text-decoration: underline; text-underline-offset: 6px; }
+.reader-canvas.is-markdown { overflow: auto; display: block; }
+.reader-markdown { margin: 0 auto; padding: 24px clamp(16px, 4vw, 50px); max-width: 86ch; }
+.pinned-document .reader-markdown { padding: 18px 4px; }
+.reader-judgment.text-field, .reader-pdf-quote.text-field { height: auto; min-height: 64px; width: 100%; resize: vertical; padding: 9px 10px; line-height: 1.6; }
+.reader-pdf-tray .excerpt-tray-row { align-items: start; }
+.reader-pdf-help { font-size: 12px; color: var(--t3); }
+.reader-pdf-help summary { cursor: pointer; }
+.reader-pdf-help p { margin: 5px 0 0; }
 
 .excerpt-tray { flex: none; border-top: 1px solid var(--line); background: var(--raise); padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; }
 .excerpt-tray-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

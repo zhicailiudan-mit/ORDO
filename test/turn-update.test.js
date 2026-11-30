@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createPresenter } from '../src/tui/presenter.js';
 import { createDialogue } from '../src/core/dialogue.js';
 import { readEvolution } from '../src/core/evolution-store.js';
-import { readJournal } from '../src/core/session-log.js';
+import { readJournal, createJournal } from '../src/core/session-log.js';
 import { skillVersion } from '../src/core/skills.js';
 import { turnInterrupted } from '../src/adapters/codex-session.js';
 import { bridge } from '../src/web/bridge.js';
@@ -19,6 +19,88 @@ const candidate=(basis='durable_feedback',target=file)=>({basis,
   memories:basis==='durable_feedback'?[{quote:preference,conflictsWith:null}]:[],
   proposal:{file:target,remove:before,insert:after,reason:'原方法要求通读，缺少按需要选点。',expected:'下一次先给整体关系，再按需要选点。',
     evidence:[{role:'user',quote:preference}]}});
+
+test('普通轮直接提炼两段真实经历，不等收尾；保留逐条来源、边界与无损撤回',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'),memory='- 先看对象和状态。\n';
+  await writeFile(join(directory,'memory.md'),memory);
+  const journal=createJournal(directory),prior='新机制先给我对象关系，不要一上来列全部函数。';
+  await journal.finish(await journal.begin({text:prior}),{text:'先建立对象与状态地图。'});
+  let mode='pattern',right=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async()=>({close(){},refreshContext(){},
+    send(_t,emit){emit('局部疑问直接解释，不重复全景。');return '局部疑问直接解释，不重复全景。';},
+    steward(text){
+      right++;const t=JSON.parse(text.slice(text.indexOf('\n')+1)),old=t.memoryReview.recentExperiences.find(x=>x.user===prior);
+      assert.ok(old);assert.equal(t.memoryReview.memory,memory);
+      const ref=(turn,quote)=>({turn,role:'user',quote});
+      const refs=[ref(t.turnId,t.user),...(mode==='pattern'?[ref(old.id,prior)]:[])];
+      return stewardReply({evolution:{basis:'experience_pattern',memories:[],proposal:null,globalPromotion:null,consolidation:{
+        reason:'两次真实反馈界定何时建立地图、何时直答。',
+        axioms:[{when:'进入陌生机制且尚未建立整体关系时',structure:'先标出对象、状态与交接，再选择当前需要的一条路径。',
+          whenNot:'仅追问一个局部分支时，不重画完整地图。',evidence:refs}],guardrails:[],
+        counterfactual:{positive:{turn:old.id,quote:prior,action:'先画对象和状态关系'},
+          negative:{turn:t.turnId,quote:t.user,vetoed:'对局部分支重复全景'}}}}});
+    }} )});
+  try {
+    await p.submit('这次只是问一个分支，不用重新讲全景。');
+    const book=await readEvolution(directory),h=book.history.find(x=>x.kind==='consolidation');
+    assert.ok(h,'没有点击收尾也必须完成抽象');assert.equal(h.axioms[0].evidence.length,2);
+    assert.match(await readFile(join(directory,'memory.md'),'utf8'),/When NOT：仅追问/u);
+    await p.submit('/evolve undo');assert.equal(await readFile(join(directory,'memory.md'),'utf8'),memory);
+    mode='single';await p.submit('这次只是问一个分支，不用重新讲全景。');
+    assert.match(p.snapshot().notice,/至少两轮/u);
+    assert.equal(await readFile(join(directory,'memory.md'),'utf8'),memory);
+    assert.equal(right,2,'没有另开模型做提炼');
+  } finally {await p.shutdown();}
+}));
+
+test('跨模块共性在普通轮自动提出，只有本人确认才写全局',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'),quote='以后先给对象和输入输出，再讲当前路径。';
+  await writeFile(join(workspace,'modules/ops/memory.md'),'- 定位问题时先核对输入输出与对象边界。\n');
+  const global=join(workspace,'global/memory.md');let calls=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async()=>({close(){},refreshContext(){},
+    send(_t,emit){emit('先核对对象和输入输出。');return '先核对对象和输入输出。';},steward(text){
+      calls++;const t=JSON.parse(text.slice(text.indexOf('\n')+1));assert.equal(t.memoryReview.peerModules[0].id,'ops');
+      return stewardReply({evolution:{basis:'durable_feedback',memories:[],proposal:null,consolidation:null,globalPromotion:{
+        kind:'cognition',when:'进入陌生系统且尚未定位问题时',structure:'先核对对象和输入输出，再沿当前路径验证因果。',
+        whenNot:'局部事实追问不重新展开全局。',reason:'两个模块都出现对象和边界定位需求。',peerModule:'ops',
+        peerQuote:'定位问题时先核对输入输出与对象边界。',evidence:[{turn:t.turnId,role:'user',quote:t.user}]}}});
+    }} )});
+  try {
+    await p.submit(quote);const book=await readEvolution(directory);
+    assert.equal(book.pending.kind,'global_promotion');
+    assert.equal(await readFile(global,'utf8').catch(e=>e.code==='ENOENT'?'':Promise.reject(e)),'');
+    await p.submit('/evolve');await p.submit('y');
+    assert.match(await readFile(global,'utf8'),/核对对象和输入输出/u);
+    assert.equal(calls,1,'确认不增加模型调用');
+  } finally {await p.shutdown();}
+}));
+
+test('归并过程中记忆或历史引文发生漂移，保留本人版本与回答，不发布旧候选',async()=>{
+  for(const drift of ['memory','journal'])await withWorkspace(async workspace=>{
+    const directory=join(workspace,'modules/os'),prior='先核对对象关系，再追踪状态。',memory='- 先看对象。\n';
+    await writeFile(join(directory,'memory.md'),memory);
+    const log=createJournal(directory);await log.finish(await log.begin({text:prior}),{text:'先画对象关系。'});
+    const d=createDialogue({workspace,directory,connect:async()=>({close(){},refreshContext(){},
+      send(_t,emit){emit('局部追问直接解释。');return '局部追问直接解释。';},async steward(text){
+        const t=JSON.parse(text.slice(text.indexOf('\n')+1)),old=t.memoryReview.recentExperiences.find(x=>x.user===prior);
+        if(drift==='memory')await writeFile(join(directory,'memory.md'),memory+'- 本人并发修改。\n');
+        else {
+          const file=join(directory,'sessions/active.jsonl');
+          await writeFile(file,(await readFile(file,'utf8')).replace(prior,prior.replace('对象','其他')));
+        }
+        return stewardReply({evolution:{basis:'experience_pattern',memories:[],proposal:null,consolidation:{reason:'核对地图与局部分支的边界。',
+          axioms:[{when:'陌生机制尚未定位时',structure:'核对对象关系，再追踪状态迁移。',whenNot:'局部追问不重讲全景。',
+            evidence:[{turn:old.id,role:'user',quote:prior},{turn:t.turnId,role:'user',quote:t.user}]}],guardrails:[],
+          counterfactual:{positive:{turn:old.id,quote:prior,action:'先画对象关系'},negative:{turn:t.turnId,quote:t.user,vetoed:'重讲全景'}}}}});
+      }})});
+    try {
+      const result=await d.speak('局部问题不要重讲全景。',()=>{});
+      assert.equal(result.text,'局部追问直接解释。');assert.match(result.notice,/未写入|已变化|已被编辑/u);
+      assert.equal(await readFile(join(directory,'memory.md'),'utf8'),drift==='memory'?memory+'- 本人并发修改。\n':memory);
+      assert.equal((await readEvolution(directory)).history.length,0);
+    }finally{await d.close();}
+  });
+});
 
 test('Actor 纯对话、Steward 当轮发布；先落盘，再更新；下一轮加载新版本且收尾去重',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'),memory=await readFile(join(directory,'memory.md'),'utf8');

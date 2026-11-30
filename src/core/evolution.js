@@ -8,7 +8,7 @@ import { commitEvolution, recoverEvolution } from './evolution-store.js';
 import { methodView } from './change-view.js';
 import { evolutionSnapshot, planEvolution } from './evolution-publish.js';
 import { splitMemory, verifiedHistory } from './dream-consolidation.js';
-import { appendGlobal, buildGlobalPromotion, globalReferences } from './global-promotion.js';
+import { appendGlobal, buildGlobalPromotion, globalReferences, verifyGlobalSource } from './global-promotion.js';
 import { privateDirectory } from './memory-topics.js';
 export { readEvolution, recoverEvolution } from './evolution-store.js';
 
@@ -140,6 +140,7 @@ export async function decideEvolution({ workspace, directory, id, decision, feed
       return {pending:null,notice:'意见已留下，全局记忆未改动；可用 /evolve 重新查看或拒绝当前提案。'};
     }
     if(!['y','n'].includes(decision)) throw Error('请选择 y、n 或 o。');
+    if(decision==='y') await verifyGlobalSource(workspace,directory,p);
     if(decision==='y' && appendGlobal(p.before,p.insert)!==p.after) throw Error('全局提案内容已变化，请重新预览。');
     const h={...p,decision:decision==='y'?'accepted':'rejected',...(decision==='y' && {acceptedAt:new Date().toISOString()})};
     await commitEvolution(directory,book,{...book,pending:null,history:[...book.history,h]},

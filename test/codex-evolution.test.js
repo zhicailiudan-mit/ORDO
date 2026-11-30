@@ -16,6 +16,21 @@ import { createDialogue } from '../src/core/dialogue.js';
 import { createTurnInputs } from '../src/core/turn-inputs.js';
 import { withWorkspace } from './workspace-fixture.js';
 
+test('普通 Steward 原生结构输出的所有对象字段必填，空阶段毕业用数组表达',()=>{
+  function check(schema) {
+    if(!schema || typeof schema!=='object')return;
+    if(schema.type==='object') {
+      assert.deepEqual([...schema.required].sort(),Object.keys(schema.properties).sort());
+      assert.equal(schema.additionalProperties,false);
+    }
+    for(const child of Object.values(schema)) {
+      if(Array.isArray(child))child.forEach(check);
+      else if(child && typeof child==='object')check(child);
+    }
+  }
+  check(stewardTurnSchema);
+});
+
 test('宿主 Skill 只在线程内去重禁用；清单为空或接口未实现仍可启动，不写全局配置',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'), paths=['C:/host/skills/wild/SKILL.md','C:/host/plugins/pdf/SKILL.md'];
   for(const catalog of [

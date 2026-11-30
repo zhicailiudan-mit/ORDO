@@ -1,16 +1,14 @@
-import { uid } from './api.js';
 import {
-  addResource, createNote, deleteResource, listEntries, listNotes, listResources,
-  loadCodeMirror, previewExcerpt, readTextPage,
+  addResource, deleteResource, listEntries, listResources,
 } from './api-v1.js';
 import { button, confirmLocalAction, el, studioMenu } from './detail-ui.js';
 import { renderPdfDoc } from './reader-pdf.js';
+import { renderTextDocument } from './reader-text.js';
 
 function isPdfPath(p) { return /\.pdf$/i.test(String(p || '')); }
-function isDarkTheme() { return document.documentElement.dataset.theme !== 'light'; }
 
 export function renderReaderStudio(root, {
-  moduleId, canManage = true, getCloseRevision, initialTarget = null, onSendExcerpt, onPinSource, onNoteCreated, showToast,
+  moduleId, canManage = true, getCloseRevision, initialTarget = null, readingState = {}, onSendExcerpt, onPinSource, onNoteCreated, showToast,
 }) {
   const ctl = new AbortController();
   let resources = [];
@@ -22,15 +20,10 @@ export function renderReaderStudio(root, {
   let activeEntry = '';
   let directoryRequest = 0;
   let fileRequest = 0;
-  let textPage = null; // { lines: string[], startLine, totalLines, version, nextLine }
-  let highlightLines = null; // [from, to] | null
-  let selection = { text: '', fromLine: null, toLine: null };
-  let viewerHandle = null;
-  let retheme = null;
-  let noteTrayOpen = false;
-  let trayStatusEl = null;
-  let askBtnRef = null;
-  let noteBtnRef = null;
+  let highlightLines = null;
+  let cleanupDocument = () => {};
+  const documents = readingState.documents ??= {};
+  initialTarget ??= readingState.target;
 
   root.textContent = '';
   const shell = el('div', 'reader-shell');
@@ -42,39 +35,7 @@ export function renderReaderStudio(root, {
   shell.append(topBar, split);
   root.append(shell);
 
-  function destroyViewer() {
-    viewerHandle?.destroy();
-    viewerHandle = null;
-  }
-
-  function activeSelectionRange() {
-    if (selection.text && selection.fromLine != null) {
-      return { startLine: selection.fromLine, endLine: selection.toLine ?? selection.fromLine, quote: selection.text.trim() };
-    }
-    if (Array.isArray(highlightLines) && textPage?.lines?.length) {
-      const a = Math.max(highlightLines[0], textPage.startLine);
-      const b = Math.min(highlightLines[1], textPage.startLine + textPage.lines.length - 1, textPage.totalLines);
-      const picked = [];
-      textPage.lines.forEach((txt, idx) => {
-        const ln = textPage.startLine + idx;
-        if (ln >= a && ln <= b) picked.push(txt);
-      });
-      const quote = picked.join('\n').trim();
-      if (quote) return { startLine: a, endLine: b, quote };
-    }
-    return null;
-  }
-
-  function syncTrayControls() {
-    const r = activeSelectionRange();
-    if (trayStatusEl) {
-      trayStatusEl.textContent = r
-        ? `已选第 ${r.startLine}${r.endLine !== r.startLine ? '–' + r.endLine : ''} 行`
-        : '选择正文中的文字';
-    }
-    if (askBtnRef) askBtnRef.disabled = !r;
-    if (noteBtnRef) noteBtnRef.disabled = !r;
-  }
+  function destroyViewer() { cleanupDocument(); cleanupDocument = () => {}; }
 
   async function refreshResources(selectId = null) {
     topBar.textContent = '正在读取本地资料…';
@@ -88,9 +49,9 @@ export function renderReaderStudio(root, {
       if (activeRes) {
         const target = initialTarget?.resourceId === activeRes.id ? initialTarget : {};
         initialTarget = null;
-        highlightLines = target.startLine ? [target.startLine, target.endLine || target.startLine] : null;
+        highlightLines = target.highlightLines || (target.startLine && !target.mode ? [target.startLine, target.endLine || target.startLine] : null);
         await openResource(activeRes, {
-          entry: target.entry, startLine: highlightLines ? Math.max(1, highlightLines[0] - 60) : 1, page: target.page,
+          entry: target.entry, startLine: target.mode ? target.startLine : highlightLines ? Math.max(1, highlightLines[0] - 60) : 1, page: target.page,
         });
       } else {
         renderEmpty();
@@ -193,7 +154,7 @@ export function renderReaderStudio(root, {
   async function openResource(res, { entry = '', startLine = 1, page = 1 } = {}) {
     const request = ++fileRequest;
     ++directoryRequest;
-    activeEntry = ''; entries = []; textPage = null; retheme = null;
+    activeEntry = ''; entries = [];
     destroyViewer();
     if (res.bound === false) {
       split.classList.add('is-single'); treeEl.hidden = true;
@@ -279,8 +240,6 @@ export function renderReaderStudio(root, {
     const request = ++fileRequest;
     const isCurrent = () => !ctl.signal.aborted && request === fileRequest;
     activeEntry = entry;
-    selection = { text: '', fromLine: null, toLine: null };
-    textPage = null; retheme = null; noteTrayOpen = false;
     for (const row of treeEl.querySelectorAll('button[data-entry]')) {
       const active = row.dataset.entry === entry;
       row.classList.toggle('is-active', active);
@@ -291,156 +250,21 @@ export function renderReaderStudio(root, {
     const matchedEntry = entries.find(e => e.entry === entry);
     const isPdf = matchedEntry?.type === 'pdf' || isPdfPath(entry || res.label);
     destroyViewer();
-    const showPdf = () => renderPdfDoc(mainEl, {
+    const key = res.id + ':' + entry;
+    const state = documents[key] ??= {};
+    const showPdf = () => { cleanupDocument=renderPdfDoc(mainEl, {
       moduleId, res, entry, targetName, page, signal: ctl.signal, isCurrent,
       getCloseRevision, onSendExcerpt, onPinSource, onNoteCreated, showToast,
-    });
+      state, onState: position => { readingState.target = {resourceId:res.id,entry,...position}; },
+    });return cleanupDocument;};
     if (isPdf) return showPdf();
-    mainEl.replaceChildren(el('div', 'studio-pad', '正在读取文件…'));
-    try {
-      const data = await readTextPage(moduleId, res.id, { entry, startLine: Math.max(1, startLine), limit: 240 }, ctl.signal);
-      if (!isCurrent()) return;
-      textPage = data;
-      renderTextDoc(res, entry, targetName);
-    } catch (e) {
-      if (!isCurrent() || e.name === 'AbortError') return;
-      if (e.status === 415) return showPdf();
-      const retry = el('div', 'studio-pad reader-empty');
-      retry.append(el('p', 'panel-error', e.message || '读取文件失败'), button('重试', () => loadFile(res, entry, { startLine, page }), 'ghost-btn'));
-      mainEl.replaceChildren(retry);
-    }
-  }
-
-  function renderTextDoc(res, entry, targetName) {
-    destroyViewer();
-    mainEl.textContent = '';
-    const source = textPage;
-
-    const bar = el('div', 'reader-doc-bar');
-    const path = el('span', 'reader-doc-path', targetName);
-    path.title = targetName;
-    bar.append(path);
-    if (source.startLine > 1) {
-      const prev = el('button', 'ghost-btn', '上一页'); prev.type = 'button';
-      prev.onclick = () => { highlightLines = null; void loadFile(res, entry, { startLine: Math.max(1, source.startLine - 240) }); };
-      bar.append(prev);
-    }
-    if (source.nextLine) {
-      const next = el('button', 'ghost-btn', '下一页'); next.type = 'button';
-      next.onclick = () => { highlightLines = null; void loadFile(res, entry, { startLine: source.nextLine }); };
-      bar.append(next);
-    }
-    const pinBtn = el('button', 'ghost-btn', '钉到右栏对照'); pinBtn.type = 'button';
-    pinBtn.dataset.readerAction = 'pin-source';
-    pinBtn.onclick = () => {
-      const r = activeSelectionRange();
-      onPinSource?.({
-        moduleId, resourceId: res.id, label: targetName, kind: 'text', entry,
-        filename: entry || res.label || 'source.txt',
-        doc: source.lines.join('\n'),
-        startLine: source.startLine,
-        highlightLines: r ? [r.startLine, r.endLine] : (highlightLines || undefined),
-      });
-    };
-    bar.append(pinBtn);
-    mainEl.append(bar);
-
-    const canvas = el('div', 'reader-canvas');
-    const cmHost = el('div', 'cm-viewer-host');
-    cmHost.dataset.readerViewer = 'cm6';
-    canvas.append(cmHost);
-    mainEl.append(canvas);
-
-    loadCodeMirror().then(({ createCodeViewer }) => {
-      if (ctl.signal.aborted || !cmHost.isConnected) return;
-      const mount = (restore = false) => {
-        const old = restore && viewerHandle?.view;
-        const state = old && { selection: old.state.selection, top: old.scrollDOM.scrollTop, left: old.scrollDOM.scrollLeft };
-        destroyViewer();
-        viewerHandle = createCodeViewer(cmHost, {
-          doc: source.lines.join('\n'), filename: entry || res.label || '', startLine: source.startLine,
-          highlightLines: highlightLines || undefined, dark: isDarkTheme(),
-          onSelection: sel => {
-            selection = { text: sel.text || '', fromLine: sel.fromLine, toLine: sel.toLine };
-            syncTrayControls();
-          },
-        });
-        if (state) {
-          const view = viewerHandle.view;
-          view.dispatch({ selection: state.selection });
-          requestAnimationFrame(() => { view.scrollDOM.scrollTop = state.top; view.scrollDOM.scrollLeft = state.left; });
-        }
-      };
-      mount();
-      // Keep the running excerpt form and the reader position when only the palette changes.
-      retheme = () => mount(true);
-    }).catch(() => {
-      if (cmHost.isConnected) cmHost.append(el('p', 'studio-pad panel-error', '无法打开阅读器'));
+    cleanupDocument = renderTextDocument(mainEl, {
+      moduleId, resourceId:res.id, entry, filename:targetName, startLine, highlightLines, state,
+      getCloseRevision, onSendExcerpt, onPinSource, onNoteCreated, showToast, onPdf:showPdf,
+      onState:position=>{readingState.target={resourceId:res.id,entry,...position};},
     });
-
-    const tray = el('div', 'excerpt-tray');
-    const row = el('div', 'excerpt-tray-row');
-    trayStatusEl = el('span', 'studio-sub reader-selection');
-    trayStatusEl.setAttribute('role', 'status');
-    askBtnRef = el('button', 'btn btn-brass', '用这段问'); askBtnRef.type = 'button';
-    askBtnRef.style.height = '30px'; askBtnRef.dataset.readerAction = 'ask-excerpt';
-    askBtnRef.onclick = async () => {
-      const r = activeSelectionRange();
-      if (!r || !r.quote) return;
-      askBtnRef.disabled = true;
-      try {
-        const rev = await getCloseRevision?.(moduleId);
-        const anchor = { kind: 'text', resourceId: res.id, entry, sourceVersion: source.version, startLine: r.startLine, endLine: r.endLine };
-        const p = await previewExcerpt(moduleId, { closeRevision: rev, anchor, quote: r.quote });
-        if (!cmHost.isConnected) return;
-        onSendExcerpt?.({ token: p.excerptToken, label: p.sourceLabel || `${targetName}:${r.startLine}-${r.endLine}`, quote: p.quote || r.quote, moduleId });
-      } catch (e) { showToast?.(e.message || '生成摘录失败'); }
-      finally { syncTrayControls(); }
-    };
-    noteBtnRef = el('button', 'btn btn-ghost', noteTrayOpen ? '收起笔记' : '摘到笔记'); noteBtnRef.type = 'button';
-    noteBtnRef.style.height = '30px'; noteBtnRef.dataset.readerAction = 'open-note-tray';
-    noteBtnRef.onclick = () => {
-      noteTrayOpen = !noteTrayOpen;
-      noteBtnRef.textContent = noteTrayOpen ? '收起笔记' : '摘到笔记';
-      notePanel.hidden = !noteTrayOpen;
-      if (noteTrayOpen) jIn.focus();
-    };
-    row.append(trayStatusEl, askBtnRef, noteBtnRef);
-    tray.append(row);
-
-    const notePanel = el('div', 'pair-form');
-    notePanel.hidden = !noteTrayOpen;
-    const jIn = el('input', 'text-field');
-    jIn.placeholder = '我的判断、反例或质疑';
-    jIn.setAttribute('aria-label', '我的判断');
-    jIn.dataset.readerInput = 'note-judgment';
-    const save = el('button', 'btn btn-brass', '保存摘录笔记'); save.type = 'button'; save.dataset.readerAction = 'save-note';
-    save.onclick = async () => {
-      const r = activeSelectionRange();
-      if (!r || !r.quote) return;
-      const judgment = jIn.value.trim();
-      save.disabled = true;
-      try {
-        const curNotes = await listNotes(moduleId, ctl.signal);
-        await createNote(moduleId, {
-          expectedVersion: curNotes.version ?? null, id: uid(),
-          anchor: { kind: 'text', resourceId: res.id, entry, sourceVersion: source.version, startLine: r.startLine, endLine: r.endLine },
-          quote: r.quote, judgment,
-        });
-        if (cmHost.isConnected && judgment === jIn.value.trim()) {
-          jIn.value = ''; noteTrayOpen = false; notePanel.hidden = true; noteBtnRef.textContent = '摘到笔记';
-        }
-        showToast?.('已摘录到「我的笔记」'); onNoteCreated?.();
-      } catch (e) { showToast?.(e.message || '保存笔记失败'); }
-      finally { save.disabled = false; }
-    };
-    notePanel.append(jIn, save);
-    tray.append(notePanel);
-    mainEl.append(tray);
-    syncTrayControls();
   }
 
-  window.addEventListener('ordo:theme', () => retheme?.(), { signal: ctl.signal });
   void refreshResources();
   return () => { ctl.abort(); destroyViewer(); root.replaceChildren(); };
 }

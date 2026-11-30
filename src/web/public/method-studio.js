@@ -306,7 +306,9 @@ export function renderMethodStudio(root, {
     }
   }
 
-  window.addEventListener('ordo:theme', () => { if (editorHandle || mergeHandle || staleMergeHandle) draw(); }, { signal: ctl.signal });
+  window.addEventListener('ordo:theme', () => {
+    for(const handle of [editorHandle,mergeHandle,staleMergeHandle])handle?.setTheme(isDark());
+  }, { signal: ctl.signal });
 
   void loadList();
   return () => { ctl.abort(); destroyEditors(); root.textContent = ''; };
