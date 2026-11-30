@@ -201,6 +201,12 @@ function buildCodeBlock(lang, lines, caption) {
     }
   });
   head.append(tag, copyBtn);
+  if (file === 'goal.md') {
+    const preview = document.createElement('button');
+    preview.type = 'button'; preview.className = 'code-goal-preview'; preview.textContent = '预览目标草案';
+    preview.addEventListener('click', () => wrap.dispatchEvent(new CustomEvent('ordo:goal-draft', { bubbles: true, detail: { content: rawCode } })));
+    head.append(preview);
+  }
 
   const pre = document.createElement('pre');
   pre.className = 'code-pre';

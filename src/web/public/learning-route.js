@@ -30,7 +30,7 @@ function excerpt(root,heading,lines){
   const d=el('details','route-guidance'),ul=el('ul');d.append(el('summary','',heading));
   for(const x of lines){const li=el('li','',x.text);li.append(' ',source(x.ref));ul.append(li);}d.append(ul);root.append(d);return d;
 }
-export function drawRoute(root,map,choices,{draft,exam}){
+export function drawRoute(root,map,choices,{draft,exam,preview=false}){
   root.replaceChildren();let disconnect=()=>{};
   if(!map?.stages?.length){root.append(el('h1','ledger-title','学习路线'),el('p','basis-empty','这份目标还没有可展开的路线。'));return ()=>{};}
   const stages=map.stages;
@@ -58,7 +58,8 @@ export function drawRoute(root,map,choices,{draft,exam}){
   }
   function detail(){
     const n=selected;reader.replaceChildren();
-    const locator=el('div','route-locator');locator.append(source(n.ref),button(choices.here===n.id?'取消我的定位':'我现在看这里',()=>{choices.here=choices.here===n.id?null:n.id;repaint(true);},'route-link'));
+    const locator=el('div','route-locator');locator.append(source(n.ref));
+    if(!preview)locator.append(button(choices.here===n.id?'取消我的定位':'我现在看这里',()=>{choices.here=choices.here===n.id?null:n.id;repaint(true);},'route-link'));
     reader.append(locator,el('h2','',n.title));
     if(n===stage && stage.aim){const p=el('p','',stage.aim);p.append(' ',source(stage.aimRef));reader.append(p);}
     if(n!==stage)reader.append(el('p','route-parent','所属阶段：'+stage.title));
@@ -67,11 +68,11 @@ export function drawRoute(root,map,choices,{draft,exam}){
     excerpt(reader,'阶段验收',stage.criteria);
     excerpt(reader,'可以不深入什么',stage.limits);
     const actions=el('div','route-actions');
-    if(n!==stage)actions.append(button('从这点动手学 ↗',()=>discuss(false),'btn btn-primary'));
-    actions.append(button('先看全貌 ↗',()=>discuss(true),n===stage?'btn btn-primary':''));
+    if(draft && n!==stage)actions.append(button('从这点动手学 ↗',()=>discuss(false),'btn btn-primary'));
+    if(draft)actions.append(button('先看全貌 ↗',()=>discuss(true),n===stage?'btn btn-primary':''));
     reader.append(actions);
     const foot=el('div','route-locator route-foot');
-    foot.append(button(choices.parked.has(n.id)?'恢复本场学习':'本场先放一放',()=>{if(choices.parked.has(n.id))choices.parked.delete(n.id);else choices.parked.add(n.id);repaint(true);},'route-link'));
+    if(!preview)foot.append(button(choices.parked.has(n.id)?'恢复本场学习':'本场先放一放',()=>{if(choices.parked.has(n.id))choices.parked.delete(n.id);else choices.parked.add(n.id);repaint(true);},'route-link'));
     if(exam && n.examTopic)foot.append(button('闭卷自测这点',()=>exam(n.examTopic),'route-link route-exam-link'));
     foot.append(button('↑ 回到图中',()=>{const b=branch.querySelector('[aria-pressed=true]')||branch.querySelector('.route-hub');b?.scrollIntoView({block:'center'});b?.focus({preventScroll:true});},'route-link route-back'));reader.append(foot);
   }

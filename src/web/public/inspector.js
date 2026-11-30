@@ -1,21 +1,21 @@
 import { fetchGoal, fetchInput } from './api.js';
-import { getAsset, loadCodeMirror, putAsset, readTextPage } from './api-v1.js';
-import { el } from './detail-ui.js';
+import { getModuleGoalMap, readTextPage } from './api-v1.js';
+import { el, confirmLocalAction } from './detail-ui.js';
 import { appendNoOriginal, appendSnapshot } from './input-panel.js';
 import { drawRoute } from './learning-route.js';
 import { renderMemoryEditor } from './memory-editor.js';
 import { renderMethodStudio } from './method-studio.js';
 import { renderPinnedSource } from './reader-pin.js';
+import { renderGoalEditor } from './goal-editor.js';
 
 const WIDTH_KEY = 'ordo.desk.inspWidth';
 const MIN_W = 360;
 const MAX_W = 560;
-const isDark = () => document.documentElement.dataset.theme !== 'light';
 
 export function createInspector({
   gridEl, panelEl, resizerEl, tabsEl, bodyEl, closeBtn, toggleBtn,
   getState, getBrowseModuleId, onPutDraft, onOpenExam, onJumpReader, onExternalOpen,
-  onReviewLedger, onAuthRequired, onRefresh, showToast,
+  onReviewLedger, onAuthRequired, onRefresh, onPlanGoal, showToast,
 }) {
   let open = false;
   let tab = 'route'; // 'source' | 'route' | 'memory' | 'methods' | 'input'
@@ -27,6 +27,7 @@ export function createInspector({
   let routeChoices = { stage: null, selected: null, here: null, parked: new Set() };
   let routeChoicesMod = null;
   let goalEditMode = false;
+  const goalDrafts = new Map();
   let moduleScope = null;
 
   try {
@@ -123,88 +124,38 @@ export function createInspector({
       routeChoices = { stage: null, selected: null, here: null, parked: new Set() };
     }
     const ctl = new AbortController();
-    let goalEditor = null;
-    cleanupTab = () => { ctl.abort(); goalEditor?.destroy(); goalEditor = null; };
+    let release = () => {};
+    cleanupTab = () => { ctl.abort(); release(); };
     bodyEl.textContent = '正在读取学习路线…';
-
-    const topRow = el('div', 'studio-bar');
-    topRow.style.justifyContent = 'flex-end';
-    const editToggle = el('button', 'ghost-btn', goalEditMode ? '返回路线图' : '编辑 goal.md');
+    const topRow = el('div', 'studio-bar route-toolbar');
+    const plan = el('button', 'btn btn-ghost is-sm', '规划路线');
+    plan.type = 'button'; plan.dataset.routeAction = 'plan-goal';
+    plan.onclick = () => onPlanGoal?.(modId, goalDrafts.get(modId)?.content);
+    const editToggle = el('button', 'ghost-btn', goalEditMode ? '返回路线图' : '编辑目标');
     editToggle.type = 'button'; editToggle.dataset.routeAction = 'toggle-goal-edit';
     editToggle.onclick = () => { goalEditMode = !goalEditMode; renderCurrentTab(); };
-    topRow.append(editToggle);
-
+    topRow.append(plan, editToggle);
+    bodyEl.replaceChildren(topRow);
     if (goalEditMode) {
-      try {
-        const asset = await getAsset('module', 'goal.md', modId, ctl.signal);
-        let goalDraft = asset.content || '';
-        const mountGoalEditor = () => {
-          goalEditor?.destroy();
-          bodyEl.textContent = '';
-          bodyEl.append(topRow);
-          const host = el('div', 'cm-editor-host');
-          host.dataset.goalEditor = 'cm6';
-          const save = el('button', 'btn btn-brass', '保存路线（goal.md）'); save.type = 'button';
-          save.disabled = goalDraft === (asset.content || '');
-          save.onclick = async () => {
-            save.disabled = true;
-            try {
-              await putAsset('module', 'goal.md', { expectedVersion: asset.exists ? asset.version : null, mode: 'text', content: goalDraft }, modId);
-              showToast?.('已更新模块目标路线');
-              goalEditMode = false;
-              onRefresh?.();
-              renderCurrentTab();
-            } catch (e) { showToast?.(e.message || '保存失败'); save.disabled = false; }
-          };
-          bodyEl.append(host, save);
-          loadCodeMirror().then(({ createCodeEditor }) => {
-            if (ctl.signal.aborted || !host.isConnected) return;
-            goalEditor?.destroy();
-            goalEditor = createCodeEditor(host, {
-              doc: goalDraft, filename: 'goal.md', dark: isDark(),
-              placeholder: '先立目标主干与验收边界，再展开细节…',
-              onChange: val => { goalDraft = val; save.disabled = goalDraft === (asset.content || ''); },
-            });
-          }).catch(() => {});
-        };
-        mountGoalEditor();
-        window.addEventListener('ordo:theme', mountGoalEditor, { signal: ctl.signal });
-      } catch (e) {
-        if (e.name !== 'AbortError') bodyEl.replaceChildren(topRow, el('p', 'panel-error', e.message || '读取失败'));
-      }
+      const host = el('div', 'goal-editor'); bodyEl.append(host);
+      release = renderGoalEditor(host, {
+        moduleId: modId, draft: goalDrafts.get(modId), showToast,
+        onDraft: value => goalDrafts.set(modId, value),
+        onSaved: () => { goalDrafts.delete(modId); goalEditMode = false; onRefresh?.(); renderCurrentTab(); },
+      });
       return;
     }
-
-    if (s?.module === modId && s.capabilities?.goalMap) {
-      try {
-        const data = await fetchGoal(s.module, s.closeRevision, ctl.signal);
-        bodyEl.textContent = '';
-        bodyEl.append(topRow);
-        const host = el('div');
-        bodyEl.append(host);
-        const release = drawRoute(host, data, routeChoices, {
-          draft: text => onPutDraft?.(text),
-          exam: s.capabilities?.exam ? (topic => onOpenExam?.(topic)) : null,
-        });
-        cleanupTab = () => { ctl.abort(); release(); };
-      } catch (e) {
-        if (e.name !== 'AbortError') bodyEl.replaceChildren(topRow, el('p', 'basis-empty', e.message || '暂无结构化学习路线，可点右上角编辑 goal.md。'));
-      }
-    } else {
-      try {
-        const asset = await getAsset('module', 'goal.md', modId, ctl.signal);
-        bodyEl.textContent = '';
-        bodyEl.append(topRow);
-        if (!asset.exists || !asset.content?.trim()) {
-          bodyEl.append(el('p', 'basis-empty', '该模块尚未设定目标主干。点击右上角「编辑 goal.md」先立主线再深挖。'));
-        } else {
-          const pre = el('pre', 'diff-box', asset.content);
-          pre.style.maxHeight = 'none';
-          bodyEl.append(pre);
-        }
-      } catch (e) {
-        if (e.name !== 'AbortError') bodyEl.replaceChildren(topRow, el('p', 'panel-error', e.message || '读取失败'));
-      }
+    try {
+      const active = s?.module === modId && s.capabilities?.goalMap;
+      const data = active ? await fetchGoal(s.module, s.closeRevision, ctl.signal) : await getModuleGoalMap(modId, ctl.signal);
+      if (ctl.signal.aborted) return;
+      const host = el('div'); bodyEl.append(host);
+      release = drawRoute(host, data, routeChoices, {
+        draft: text => onPutDraft?.(text, modId),
+        exam: active && s.capabilities?.exam ? topic => onOpenExam?.(topic) : null,
+      });
+    } catch (e) {
+      if (!ctl.signal.aborted) bodyEl.append(el('p', 'panel-error', e.message || '读取路线失败'));
     }
   }
 
@@ -327,6 +278,13 @@ export function createInspector({
 
   return {
     openTab, close, openInput, pinSource, openResolvedRef, forceCloseForExam,
+    acceptGoalDraft: (moduleId, content) => {
+      const previous = goalDrafts.get(moduleId);
+      const accept = () => { goalDrafts.set(moduleId, { content, base: previous?.base, preview: true }); goalEditMode = true; openTab('route'); };
+      if (previous && previous.content !== content && previous.content !== previous.base?.content) {
+        confirmLocalAction(document.body, { title: '替换未保存的目标草案？', description: '磁盘上的目标不会改变。取消可继续编辑原草案。', label: '使用新草案', run: accept });
+      } else accept();
+    },
     sync: () => {
       const s = getState();
       if (s?.exam || s?.examRequest || s?.mode === 'EXAM') return forceCloseForExam();

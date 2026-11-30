@@ -80,7 +80,7 @@ test('越界、链接、私域及未知/歧义引用均不泄路径，手机和�
 test('引用解析复用 query 与考核门禁，不能在闭卷中取参考定位', () => fixture(async context => {
   const { workspace, p, request } = context; await sources(context);
   assert.equal((await request('/api/modules/reading/resolve-ref?ref=proc.c&ref=proc.c')).status, 400);
-  await mkdir(join(workspace, 'global/skills'));
+  await mkdir(join(workspace, 'global/skills'), { recursive: true });
   await writeFile(join(workspace, 'global/skills/active-gate.md'), '闭卷门禁');
   await p.refreshWorkspace(); await p.submit('/use reading'); await p.submit('/exam');
   assert.equal((await request('/api/modules/reading/resolve-ref?ref=proc.c')).status, 409);

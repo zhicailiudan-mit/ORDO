@@ -34,8 +34,9 @@ export function renderModuleOverview(root, { moduleId, meta, canRead, enter, onS
     const context = el('div', 'module-focus-label');
     context.append(el('span', '', next ? '下一步' : '当前断点'));
     if (meta?.live) context.append(el('span', 'module-live', '会话保活'));
-    checkpoint.replaceChildren(context, el('h2', '', next || namedCheckpoint ||
-      (loading ? '读取断点中…' : '尚未记录下一步')));
+    const action = el('p', 'module-next-action', next || namedCheckpoint ||
+      (loading ? '读取断点中…' : '尚未记录下一步'));
+    checkpoint.replaceChildren(context, action);
     if (c?.summary || namedCheckpoint && next && namedCheckpoint !== next) {
       const detail = el('details', 'module-context');
       detail.append(el('summary', '', '查看断点详情'));
@@ -46,7 +47,7 @@ export function renderModuleOverview(root, { moduleId, meta, canRead, enter, onS
     goal.replaceChildren(el('h2', '', meta?.locked ? '访问范围' : '目标'));
     const target = c?.goalLabel?.replace(/^\**\s*(?:阶段目标|最终目标|方向|目标)\s*[:：]\s*\**\s*/u, '');
     goal.append(el('p', 'module-target', meta?.locked ? '仅本机' : target || (loading ? '读取中…' : '尚未记录目标')));
-    if (c?.goalRef && !meta?.locked) goal.append(button('查看路线', onRoute, 'btn btn-ghost is-sm'));
+    if (!meta?.locked) goal.append(button(c?.goalRef ? '查看路线' : '规划路线', onRoute, 'btn btn-ghost is-sm'));
   }
 
   function holding(section, { title, stage, empty, values, retry = null }) {

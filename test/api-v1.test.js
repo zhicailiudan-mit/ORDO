@@ -12,6 +12,42 @@ import { readModule, moduleDetail } from '../src/core/modules.js';
 import { renderNote } from '../src/core/notes.js';
 import { growthSnapshot } from '../src/core/growth.js';
 import { localDay } from '../src/core/persona.js';
+import { initializeWorkspace } from '../src/web/resident-headless.js';
+import { readSkillByName } from '../src/core/skills.js';
+
+test('未挂载模块也可本地画路线；草案预览不写目标、不挂载、不调用模型', () => fixture(async ({ workspace, request, phone, p }) => {
+  const content = '# 网络分析\n## Phase 1：解释连接\n### 学习任务\n- 画出链路\n### 验收标准\n- 独立解释超时反例\n';
+  await request('/api/modules', 'POST', { id: 'network', name: '网络', recipe: 'study', goalText: content });
+  const url = '/api/modules/network/goal-map';
+  const map = await request(url);
+  assert.equal(map.status, 200);
+  assert.equal(map.data.stages[0].title, '解释连接');
+  assert.equal(map.data.stages[0].topics[0].ref, 'goal.md:4');
+  const draft = content.replaceAll('解释连接', '定位故障');
+  const preview = await request('/api/modules/network/goal-preview', 'POST', { content: draft });
+  assert.equal(preview.status, 200); assert.equal(preview.data.stages[0].title, '定位故障');
+  assert.equal(await readFile(join(workspace, 'modules/network/goal.md'), 'utf8'), content);
+  assert.equal((await request('/api/state')).data.module, null);
+  assert.equal((await request(url, 'GET', undefined, phone)).status, 403);
+  assert.equal((await request('/api/modules/network/goal-preview', 'POST', { content: draft }, phone)).status, 403);
+  assert.equal((await request('/api/modules/network/goal-preview', 'POST', { content: draft, write: true })).status, 400);
+  await request('/api/modules', 'POST', { id: 'private', name: '私域', recipe: 'private-life' });
+  assert.equal((await request('/api/modules/private/goal-map')).status, 404);
+  assert.equal((await request('/api/modules/private/goal-preview', 'POST', { content: draft })).status, 404);
+  await p.submit('/use network'); await p.submit('/exam');
+  assert.equal((await request(url)).status, 409);
+  assert.equal((await request('/api/modules/network/goal-preview', 'POST', { content: draft })).status, 409);
+}));
+
+test('默认方法是可执行步骤与输入输出契约，初始化不覆盖本人已装版本', () => fixture(async ({ workspace }) => {
+  const goal = await readSkillByName(workspace, null, 'goal-architect');
+  assert.match(goal.content, /```markdown goal\.md/u);
+  assert.match(goal.content, /验收标准/u);
+  const path = join(workspace, 'global/skills/goal-architect/SKILL.md');
+  await writeFile(path, '---\nname: goal-architect\ndescription: 本人定制\n---\n保留我的方法');
+  await initializeWorkspace(workspace);
+  assert.match((await readSkillByName(workspace, null, 'goal-architect')).content, /保留我的方法/u);
+}));
 
 test('引擎预览是纯本地计划；正本漂移拒应用，应用后仍不创建模型进程', () => fixture(async ({ workspace, request }) => {
   let module = (await request('/api/modules', 'POST', { id: 'reading', name: '阅读', recipe: 'reading' })).data;
@@ -63,7 +99,7 @@ test('引擎计划绑定缺失资产与全局方法目录，受限接续不带�
   await writeFile(join(directory, 'goal.md'), '# 新建目标\n下一件小事\n');
   assert.equal((await request('/api/modules/reading/engine-apply', 'POST', { expectedVersion: module.version, previewToken: plan.data.previewToken })).status, 409);
   plan = await preview();
-  await mkdir(join(workspace, 'global/skills'));
+  await mkdir(join(workspace, 'global/skills'), { recursive: true });
   await writeFile(join(workspace, 'global/skills/added.md'), '# 新增方法\n');
   assert.equal((await request('/api/modules/reading/engine-apply', 'POST', { expectedVersion: module.version, previewToken: plan.data.previewToken })).status, 409);
 }));
@@ -76,7 +112,7 @@ test('同源、JSON、角色、重复 query 和 EXAM 门禁覆盖所有资产改
   assert.equal((await request('/api/events?compact=1&compact=1')).status, 400);
   assert.equal((await request('/api/ledger?module=study&module=study&revision=anything')).status, 400);
   assert.equal((await request('/api/modules/study', 'PATCH', { expectedVersion: module.version, name: '改名' }, undefined, { 'Content-Type': 'text/plain' })).status, 415);
-  await mkdir(join(workspace, 'global/skills'));
+  await mkdir(join(workspace, 'global/skills'), { recursive: true });
   await writeFile(join(workspace, 'global/skills/active-gate.md'), '闭卷门禁');
   await p.refreshWorkspace(); await p.submit('/use study'); await p.submit('/exam');
   assert.equal((await request('/api/assets?scope=module&moduleId=study')).status, 409);

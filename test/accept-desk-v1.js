@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { createJournal } from '../src/core/session-log.js';
 import { createPresenter } from '../src/tui/presenter.js';
 import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
+import { installDefaultSkills } from '../src/core/skills.js';
 
 function twoPagePdf() {
   const objects = [
@@ -47,6 +48,7 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
   const noOverflow = async label => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `横向溢出：${label}`);
 
   await withWorkspace(async workspace => {
+    await installDefaultSkills(workspace);
     const osDir = join(workspace, 'modules/os');
     // External clean directory for real xv6-like C source registration (strictly outside workspace)
     const extRoot = await mkdtemp(join(tmpdir(), 'ordo-desk-res-'));
@@ -84,11 +86,19 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
     });
 
     let modelCalls = 0;
+    const plannedGoal = '# 调度机制\n## Phase 1：建立状态模型\n### 学习任务\n- 自己画进程状态图\n### 验收标准\n- 独立解释持锁交接\n## Phase 2：验证调度边界\n### 学习任务\n- 核对一次上下文切换\n';
     const p = await createPresenter(workspace, {
       refreshEvery: 0,
       connect: async () => ({
         async close() {}, refreshContext() {},
-        async send(text, emit) { modelCalls++; const r = `收到：${text.slice(0, 24)}`; emit(r); return r; },
+        async send(text, emit) {
+          modelCalls++;
+          if (text.includes('[本人本次选用的方法 goal-architect')) {
+            assert.match(text, /验收标准/u);
+            const r = '目标草案：\n\n```markdown goal.md\n' + plannedGoal + '```'; emit(r); return r;
+          }
+          const r = `收到：${text.slice(0, 24)}`; emit(r); return r;
+        },
       }),
     });
     const web = await openWeb(p, { workspace, port: 0, deviceTrust: async () => null });
@@ -324,11 +334,18 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await page.click('#desk-nav [data-nav-module="os"]');
       await shows('#inspector-body', 'active-gate');
       await shows('.module-overview', '对比 swtch() 与 trapret');
-      await shows('.module-focus-panel h2', '对比 swtch() 与 trapret');
+      await shows('.module-next-action', '对比 swtch() 与 trapret');
+      assert.deepEqual(await page.evaluate(() => ({
+        title: getComputedStyle(document.querySelector('.module-overview-head h1')).fontSize,
+        action: getComputedStyle(document.querySelector('.module-next-action')).fontSize,
+      })), { title: '24px', action: '15px' });
       assert.equal(await page.evaluate(() => document.querySelector('.module-context').open), false);
       await shows('.module-gap-list', '调度锁交接');
       await shows('.module-holdings', 'xv6');
       await shot('deskOverview', 1920, 1080);
+      await page.click('#inspector-tabs button[data-itab="route"]');
+      await shows('#inspector-body .route-branches', '进程状态迁移');
+      assert.equal(modelCalls, 0, '未进入讨论，路线也必须即时画图，不调用模型');
       await page.click('[data-browse-action="enter-discuss"]');
       await shows('#content', '为什么 child->lock 不能由 fork 直接释放');
       await page.click('#inspector-close');
@@ -409,11 +426,53 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await page.click('#inspector-body [data-route-action="toggle-goal-edit"]');
       await page.waitForFunction(() => Boolean(document.querySelector('[data-goal-editor="cm6"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')), undefined, { timeout: 8000 });
 
+      // Explicit planning uses one normal Agent turn; preview is local and only Save changes goal.md.
+      const beforeGoal = await readFile(join(osDir, 'goal.md'), 'utf8');
+      await page.click('[data-route-action="plan-goal"]');
+      await page.waitForSelector('[data-goal-planning="requirements"]');
+      await page.fill('[data-goal-planning="requirements"]', '用我自己画的状态图解释调度，并核对一次上下文切换。');
+      await page.click('[data-goal-planning="generate"]');
+      await page.waitForSelector('.goal-planning', { state: 'hidden' });
+      await page.waitForSelector('#content .code-goal-preview');
+      assert.equal(await page.evaluate(() => document.querySelector('h2.is-long-question .question-text').getBoundingClientRect().height < 120), true);
+      await page.click('.question-expand');
+      assert.equal(await page.evaluate(() => document.querySelector('.question-expand').getAttribute('aria-expanded')), 'true');
+      await page.click('.question-expand');
+      assert.equal(await readFile(join(osDir, 'goal.md'), 'utf8'), beforeGoal, '模型不能自动保存目标');
+      await page.click('#content .code-goal-preview');
+      await shows('#inspector-body .goal-preview', '建立状态模型');
+      assert.equal(await readFile(join(osDir, 'goal.md'), 'utf8'), beforeGoal, '图预览不能自动保存');
+      await noOverflow('1920-goal-preview');
+      await shot('deskGoalPreview', 1920, 1080);
+      await writeFile(join(osDir, 'goal.md'), '# 外部更新\n## Phase 1：保留外部版本\n- 不可盲覆\n');
+      await page.click('[data-route-action="save-goal"]');
+      await shows('.goal-conflict', '目标已在别处修改');
+      await page.waitForFunction(() => Boolean(document.querySelector('.goal-conflict .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')), undefined, { timeout: 8000 });
+      assert.match(await readFile(join(osDir, 'goal.md'), 'utf8'), /保留外部版本/u);
+      await page.click('[data-route-action="retry-goal"]');
+      await shows('#toast', '目标与路线已更新');
+      await shows('#inspector-body .route-branches', '自己画进程状态图');
+      assert.equal(await readFile(join(osDir, 'goal.md'), 'utf8'), plannedGoal);
+
       // 8. My Persona Studio ("我的画像") & Weekly Review ("本周回顾")
       await page.click('#desk-nav [data-nav-global="persona"]');
       await shows('#studio-view', '我的画像');
       await page.click('[data-persona-action="add"]');
+      const personaHints = [];
+      for (const kind of ['cognition', 'focus', 'role']) {
+        await page.evaluate(kind => {
+          const sel = document.querySelector('[aria-label="画像类型"]'); sel.value = kind; sel.dispatchEvent(new Event('change'));
+        }, kind);
+        personaHints.push(await page.evaluate(() => document.querySelector('[aria-label="画像内容"]').placeholder));
+      }
+      assert.equal(new Set(personaHints).size, 3);
       await page.fill('#studio-view textarea', '先画所有权边界再讲细节');
+      await page.evaluate(() => { const sel = document.querySelector('[aria-label="画像类型"]'); sel.value = 'cognition'; sel.dispatchEvent(new Event('change')); });
+      assert.equal(await page.evaluate(() => document.querySelector('[aria-label="画像内容"]').value), '先画所有权边界再讲细节');
+      await noOverflow('1920-persona');
+      await shot('deskPersona', 1920, 1080);
+      await setView(390, 844, true); await noOverflow('390-persona');
+      await setView(1920, 1080, false);
       await page.click('[data-persona-action="save"]');
       await shows('#toast', '个人画像已保存');
       await page.waitForFunction(() => document.querySelector('#studio-view textarea')?.value === '先画所有权边界再讲细节', undefined, { timeout: 8000 });
@@ -474,7 +533,7 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await page.waitForFunction(() => document.querySelector('#exam-strip').hidden, undefined, { timeout: 8000 });
       const cspErrors = await page.evaluate(() => window.__cspErrors || []);
       assert.deepEqual(cspErrors, [], 'CodeMirror 6 与全流程不得触发任何 CSP 或运行时错误');
-      assert.equal(modelCalls, 1, '全流程仅闭卷开题调用 1 次模型，其余全为离线零调用');
+      assert.equal(modelCalls, 2, '仅显式规划目标和闭卷开题各调用一次；绘图/预览/保存均为本地操作');
     } finally {
       await web.close();
       await p.shutdown();
@@ -499,6 +558,8 @@ if ((process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
       deskSetupMobile: join(dir, 'v1-390-setup.png'),
       deskNavCollapsed: join(dir, 'v1-1920-nav-collapsed.png'),
       deskOverview: join(dir, 'v1-1920-overview.png'),
+      deskPersona: join(dir, 'v1-1920-persona.png'),
+      deskGoalPreview: join(dir, 'v1-1920-goal-preview.png'),
       desk1920Cm6Ref: join(dir, 'v1-1920-cm6-ref.png'),
       deskReader: join(dir, 'v1-1920-reader.png'),
       deskNotes: join(dir, 'v1-1920-notes.png'),

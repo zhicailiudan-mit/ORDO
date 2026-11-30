@@ -182,7 +182,9 @@ export function renderMemoryEditor(root, { moduleId, onSaved, showToast }) {
         doc: draftText,
         filename: key,
         dark: isDark(),
-        placeholder: '在此编辑 Markdown 记忆…',
+        placeholder: scope === 'global' ? '跨模块成立的原则：何时适用、为什么成立、何时不适用。'
+          : key.startsWith('memory/') ? '围绕这个专题，记下可复用的机制、出处与反例。'
+            : '本模块长期有效的经验；临时进度留在断点，原话留在对话。',
         onChange: val => {
           draftText = val;
           dirty = draftText !== (asset?.content || '');

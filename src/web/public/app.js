@@ -23,6 +23,7 @@ import { renderPersonaStudio } from './persona-view.js';
 import { renderWeeklyStudio } from './weekly-view.js';
 import { renderSettingsStudio } from './settings-view.js';
 import { renderModuleOverview } from './module-overview.js';
+import { createGoalPlanner } from './goal-planner.js';
 
 const els = queryEls();
 const STICK_THRESHOLD = 72;
@@ -80,7 +81,9 @@ const inspector = createInspector({
   tabsEl: els.inspectorTabs, bodyEl: els.inspectorBody, closeBtn: els.inspectorClose, toggleBtn: els.inspectorToggle,
   getState: () => store.state,
   getBrowseModuleId: () => (store.navView === 'module' ? (store.browseModuleId || store.state?.module) : null),
-  onPutDraft: text => {
+  onPutDraft: async (text, moduleId) => {
+    if (moduleId && store.state?.module !== moduleId) await actions.enterModule(moduleId);
+    if (moduleId && store.state?.module !== moduleId) return;
     setStage('discuss');
     els.messageInput.value += (els.messageInput.value ? '\n' : '') + text;
     els.messageInput.dispatchEvent(new Event('input'));
@@ -101,6 +104,7 @@ const inspector = createInspector({
   onReviewLedger: () => { if (!workbench.gate?.()) actions.sendCommand('/evolve'); },
   onAuthRequired: msg => conn.enterAuthRequired(msg),
   onRefresh: () => void conn.refreshStateNow(),
+  onPlanGoal: (id, content) => openGoalPlanner(id, content),
   showToast: msg => overlays.showToast(msg),
 });
 
@@ -136,6 +140,17 @@ const conn = createConnection({
 });
 
 const actions = createActions({ store, els, drafts, conn, closeGate, onSoftSync: softSync, onScrollBottom: scrollToBottom });
+
+const openGoalPlanner = createGoalPlanner({
+  showToast: msg => overlays.showToast(msg),
+  onGenerate: async (moduleId, text) => {
+    if (gateReason(store.authRequired || !store.state).blocked || isExamLocked(store.state)) return false;
+    if (store.state.module !== moduleId) await actions.enterModule(moduleId);
+    if (store.state?.module !== moduleId || gateReason(false).blocked || isExamLocked(store.state)) return false;
+    openModuleView(moduleId, 'discuss');
+    return actions.runAction({ action: 'send', id: uid(), module: moduleId, closeRevision: store.state.closeRevision, text }, { snapBottom: true });
+  },
+});
 
 const workbench = createWorkbench({
   getState: () => store.state, auth: m => conn.enterAuthRequired(m),

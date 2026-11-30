@@ -1,4 +1,4 @@
-/* ORDO V1.0.0 — Design Tokens (Desktop-First Three-Column Research Desk) */
+/* ORDO — semantic surfaces and typography for the desktop workbench. */
 :root,
 html[data-theme="dark"] {
   --bg: #222425;
@@ -38,8 +38,13 @@ html[data-theme="dark"] {
   --scrim: rgba(0, 0, 0, 0.56);
   --shadow: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.28);
 
-  --sans: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
+  --text-caption: 12px;
+  --text-ui: 14px;
+  --text-prose: 15px;
+  --text-section: 16px;
+  --text-title: 24px;
 
   --bar-h: 48px;
   --ordo-title-pad-r: 14px;

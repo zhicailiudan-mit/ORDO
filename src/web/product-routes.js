@@ -15,6 +15,8 @@ import { ephemeralTokens } from '../core/ephemeral-tokens.js';
 import { snapshotFile, failure } from '../core/cas-store.js';
 import { profileMarker } from '../core/profile.js';
 import { resolveResourceReference } from '../core/resource-reference.js';
+import { buildGoalMap, readGoalMap } from '../core/goal-map.js';
+import { moduleLedger } from '../core/workbench.js';
 
 const routes = JSON.parse(readFileSync(new URL('./route-contracts.json', import.meta.url)));
 const invalid = message => failure(400, 'INVALID', message);
@@ -230,6 +232,18 @@ export function productRoutes(workspace, presenter, view) {
       return { modules: capture ? details.map(module => ({ ...module, checkpoint: null })) : details, problems: capture ? [] : modules.problems };
     }
     const module = await findModule(workspace, segments[1]), operation = segments[2];
+    if (operation === 'goal-map' || operation === 'goal-preview') {
+      const allowed = current => {
+        if (isPrivateModule(current)) throw failure(404, 'NOT_FOUND', '此模块不提供学习路线。');
+        guard(current);
+      };
+      allowed(module);
+      if (operation === 'goal-preview') return buildGoalMap(input.content);
+      const { evidence } = await moduleLedger(module);
+      const map = await readGoalMap(module.directory, { status: module.status, evidence });
+      allowed(await findModule(workspace, module.id));
+      return map;
+    }
     if (operation === 'resolve-ref') return resolveResourceReference(workspace, module, query.ref);
     if (operation === 'resources') return resourceRoute(context, module, segments[3], segments[4]);
     if (operation === 'notes') return noteRoute(context, module, segments[3]);

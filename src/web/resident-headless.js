@@ -10,6 +10,7 @@ import { serveControl } from './resident-control.js';
 import { locked } from '../core/file-lock.js';
 import { restartBlocker } from './cli.js';
 import { failure } from '../core/cas-store.js';
+import { installDefaultSkills } from '../core/skills.js';
 
 export async function initializeWorkspace(workspace) {
   await mkdir(join(workspace, 'modules'), { recursive: true });
@@ -21,6 +22,7 @@ export async function initializeWorkspace(workspace) {
       if (error.code !== 'EEXIST') throw error;
     });
   }
+  await installDefaultSkills(workspace);
 }
 
 export async function runHeadless({ workspace, dir, port = 43171, origin, nonce = randomUUID(), initialModule, connect }) {

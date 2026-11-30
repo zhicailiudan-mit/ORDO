@@ -108,14 +108,14 @@ export function createOverlays({
     }
     pIdx = Math.min(pIdx, Math.max(0, pItems.length - 1));
     els.paletteList.textContent = '';
-    if (!pItems.length) { els.paletteList.append(el('div', 'palette-empty', '没有匹配的命令')); return; }
+    if (!pItems.length) { els.paletteList.append(el('div', 'palette-empty', '没有匹配的操作')); return; }
     let lastG = '';
     pItems.forEach((c, i) => {
       if (c.g !== lastG) { lastG = c.g; els.paletteList.append(el('div', 'palette-group', lastG)); }
       const b = el('button', i === pIdx ? 'palette-item is-active' : 'palette-item');
       b.type = 'button';
       b.append(document.createTextNode(c.t));
-      if (c.a) b.append(el('span', 'palette-alias', c.a));
+      if (c.a.startsWith('/')) b.append(el('span', 'palette-alias', c.a));
       b.onmouseenter = () => {
         pIdx = i;
         els.paletteList.querySelectorAll('.palette-item').forEach((n, j) => n.classList.toggle('is-active', j === i));

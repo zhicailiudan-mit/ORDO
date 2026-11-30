@@ -26,6 +26,10 @@ h2.turn-question {
 }
 .stream > h2.turn-question:first-child { margin-top: 4px; padding-top: 4px; border-top: 0; }
 h2.turn-question.is-pending { opacity: 0.78; }
+h2.turn-question.is-long-question { font-size: var(--text-prose); font-weight: 450; line-height: 1.8; }
+.is-long-question .question-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.is-long-question.is-expanded .question-text { display: block; }
+.question-expand { display: block; margin-top: 6px; color: var(--t3); font-size: 12px; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
 
 .turn-num {
   position: absolute;

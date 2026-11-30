@@ -19,6 +19,7 @@ function buildUserEntry(text, { pending = false, turnId = '', turnLabel = '' } =
     h2.append(num);
   }
   const textSpan = document.createElement('span');
+  textSpan.className = 'question-text';
   let last = 0;
   for (const m of raw.matchAll(chipPattern)) {
     if (m.index > last) textSpan.append(document.createTextNode(raw.slice(last, m.index)));
@@ -27,6 +28,17 @@ function buildUserEntry(text, { pending = false, turnId = '', turnLabel = '' } =
   }
   if (last < raw.length) textSpan.append(document.createTextNode(raw.slice(last)));
   h2.append(textSpan);
+  if (raw.length > 240 || raw.split('\n').length > 5) {
+    h2.classList.add('is-long-question');
+    const more = document.createElement('button');
+    more.type = 'button'; more.className = 'question-expand'; more.textContent = '展开完整提问';
+    more.setAttribute('aria-expanded', 'false');
+    more.onclick = () => {
+      const open = h2.classList.toggle('is-expanded');
+      more.setAttribute('aria-expanded', String(open)); more.textContent = open ? '收起提问' : '展开完整提问';
+    };
+    h2.append(more);
+  }
   return h2;
 }
 

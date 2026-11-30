@@ -57,7 +57,7 @@
           <button id="inspector-toggle" class="icon-btn desktop-only" type="button" hidden aria-label="切换右侧依据栏" title="展开 / 收起右栏">
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
           </button>
-          <button id="palette-btn" class="ghost-btn desktop-only" type="button" aria-label="打开命令面板">
+          <button id="palette-btn" class="ghost-btn desktop-only" type="button" aria-label="快速跳转与操作">
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
             <span class="kbd">Ctrl K</span>
           </button>
@@ -183,7 +183,7 @@
     <div id="palette-dialog" class="palette" role="dialog" aria-modal="true" aria-label="命令面板" hidden>
       <div class="palette-search">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
-        <input id="palette-input" type="text" placeholder="搜索命令，或直接输入 /exam、/open state…" autocomplete="off" spellcheck="false">
+        <input id="palette-input" type="text" placeholder="跳转模块、页面或查找操作…" aria-label="快速跳转与操作" autocomplete="off" spellcheck="false">
       </div>
       <div id="palette-list" class="palette-list"></div>
       <div class="palette-foot">

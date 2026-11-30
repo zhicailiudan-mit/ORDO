@@ -2,7 +2,19 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { createHash } from 'node:crypto';
-import { readScopedText } from './cas-store.js';
+import { readScopedText, snapshotFile, casEdit } from './cas-store.js';
+
+// Product defaults seed missing methods only. A user's installed method always wins.
+export async function installDefaultSkills(workspace) {
+  for (const id of ['goal-architect', 'first-principles', 'critical-audit', 'active-gate']) {
+    const root = join(workspace, 'global'), key = `skills/${id}/SKILL.md`;
+    const flat = await optional(() => lstat(join(root, 'skills', id + '.md')), null);
+    if (flat) continue;
+    if ((await snapshotFile(root, key)).bytes !== null) continue;
+    const content = await readFile(new URL(`../methods/${id}/SKILL.md`, import.meta.url), 'utf8');
+    await casEdit(root, key, null, () => content, { global: true }).catch(e => { if (e.code !== 'STALE') throw e; });
+  }
+}
 
 // A revision identifies the actual method delivered, including after a manual edit.
 export const skillVersion = (text) => createHash('sha256').update(text.replace(/^\uFEFF/u, '').trim()).digest('hex').slice(0, 20);

@@ -13,6 +13,13 @@ export function bindAppEvents({
   els.hygienePill.addEventListener('click', () => actions.sendCommand('/incident list'));
   els.modelBtn.addEventListener('click', () => modelPicker.open());
   els.jumpBottom.addEventListener('click', scrollToBottom);
+  els.content.addEventListener('ordo:goal-draft', e => {
+    const s = store.state;
+    if (store.authRequired || s?.busy || s?.approval || s?.exam || s?.examRequest || s?.mode === 'EXAM' || !s?.capabilities?.manage || innerWidth < 840) return;
+    const moduleId = e.target.closest('[data-module-id]')?.dataset.moduleId || s.module;
+    if (moduleId !== s.module || store.browseModuleId && store.browseModuleId !== moduleId) return;
+    inspector.acceptGoalDraft(moduleId, e.detail.content);
+  });
 
   els.stageTabs?.addEventListener('click', e => {
     const btn = e.target.closest('button[data-stage]');

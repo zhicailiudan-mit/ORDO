@@ -12,6 +12,10 @@ export const createModule = body =>
   apiRequest('POST', '/api/modules', { body, fallback: '创建模块失败' });
 export const getModuleDetail = (m, signal) =>
   apiRequest('GET', `/api/modules/${enc(m)}`, { signal, fallback: '读取模块详情失败' });
+export const getModuleGoalMap = (m, signal) =>
+  apiRequest('GET', `/api/modules/${enc(m)}/goal-map`, { signal, fallback: '读取学习路线失败' });
+export const previewGoalMap = (m, content, signal) =>
+  apiRequest('POST', `/api/modules/${enc(m)}/goal-preview`, { body: { content }, signal, fallback: '预览学习路线失败' });
 export const renameModule = (m, body) =>
   apiRequest('PATCH', `/api/modules/${enc(m)}`, { body, fallback: '重命名模块失败' });
 export const archiveModule = (m, body) =>

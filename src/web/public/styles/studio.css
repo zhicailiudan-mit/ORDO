@@ -1,7 +1,8 @@
 /* V1 Research Studios: Reader, Notes, 4-Layer Memory, Skill Studio, Persona, Weekly Review, Settings & Route */
 .studio-pad { padding: 20px 28px 36px; max-width: 1120px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .studio-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.studio-head h1, .studio-head h2 { margin: 0; font-size: 19px; color: var(--t1); font-weight: 600; }
+.studio-head h1 { margin: 0; font-size: var(--text-title); color: var(--t1); font-weight: 600; line-height: 1.4; }
+.studio-head h2 { margin: 0; font-size: var(--text-section); color: var(--t1); font-weight: 600; }
 .studio-sub { margin: 2px 0 0; font-size: 13px; color: var(--t3); }
 .studio-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #studio-view { container: studio / inline-size; }
@@ -52,7 +53,7 @@
 /* Notes Studio */
 .notes-studio { max-width: 1420px; padding-block: 26px 36px; gap: 18px; }
 .notes-title { justify-content: flex-start; align-items: baseline; }
-.notes-title h1 { font-size: clamp(23px, 2.5vw, 34px); font-weight: 660; letter-spacing: -.025em; }
+.notes-title h1 { font-size: var(--text-title); font-weight: 600; letter-spacing: -.015em; }
 .notes-layout { display: grid; grid-template-columns: minmax(228px, .82fr) minmax(0, 1.75fr); align-items: start; gap: clamp(14px, 2vw, 24px); }
 .note-composer { position: sticky; top: 14px; border: 1px solid var(--line); background: var(--raise); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--lift); }
 .notes-label { font-size: 14px; font-weight: 600; color: var(--t1); }
@@ -107,6 +108,36 @@
 .studio-card h3 { margin: 0; font-size: 14.5px; color: var(--t1); }
 .check-row { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; color: var(--t2); }
 .check-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+
+/* Persona: content first; delivery scope is an explicit, compact disclosure. */
+.persona-studio { max-width: 960px; padding-block: 28px 40px; gap: 22px; }
+.persona-help { margin-top: 6px; color: var(--t3); font-size: var(--text-caption); }
+.persona-help summary, .persona-scope summary { cursor: pointer; }
+.persona-help p { max-width: 60ch; margin-block: 8px 0; }
+.persona-list { gap: 14px; }
+.persona-list .studio-card { padding: 18px 20px; gap: 10px; }
+.persona-list .studio-head { margin-bottom: 0; }
+.persona-guide { margin: 0; color: var(--t3); font-size: 12px; }
+.persona-list .field-textarea { min-height: 88px; font-size: var(--text-ui); }
+.persona-scope { border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; color: var(--t3); }
+.persona-scope[open] { display: flex; flex-direction: column; gap: 14px; }
+.persona-scope .field { margin-top: 12px; }
+.persona-dates { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.persona-dates .text-field { width: 155px; flex: 0 1 155px; min-width: 0; }
+.goal-editor { display: flex; flex-direction: column; gap: 12px; }
+.route-toolbar { justify-content: space-between; margin-bottom: 16px; }
+.goal-feedback { margin: 0; font-size: 12px; color: var(--t3); }
+.goal-feedback:empty { display: none; }
+.goal-source > summary { color: var(--t3); font-size: 12px; cursor: pointer; margin-bottom: 10px; }
+.goal-preview, .goal-conflict { border-top: 1px solid var(--line); padding-top: 16px; }
+.goal-conflict { display: flex; flex-direction: column; gap: 12px; }
+.goal-conflict h3 { margin: 0; font-size: var(--text-section); }
+.code-goal-preview { color: var(--t1); padding: 2px 7px; border: 1px solid var(--line-2); border-radius: 4px; font-size: 12px; }
+@media (max-width: 599px) {
+  .persona-list .studio-card { padding: 14px; }
+  .persona-dates { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .persona-dates .text-field { width: 100%; }
+}
 
 .diff-box { border: 1px solid var(--line); border-radius: 9px; background: var(--inset); padding: 8px 10px; font-family: var(--mono); font-size: 12px; line-height: 1.55; max-height: 240px; overflow: auto; }
 .diff-add { color: var(--green); white-space: pre-wrap; }

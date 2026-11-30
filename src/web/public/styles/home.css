@@ -1,6 +1,6 @@
 /* Overview, focus and accordion, growth records, and auth panels. */
 .home-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
-.home-title { margin: 0 0 2px; font-size: clamp(28px, 3vw, 40px); line-height: 1.2; font-weight: 700; color: var(--t1); letter-spacing: -0.015em; }
+.home-title { margin: 0 0 2px; font-size: var(--text-title); line-height: 1.4; font-weight: 600; color: var(--t1); letter-spacing: -0.015em; }
 .home-date { margin: 0; font-size: 13px; color: var(--t3); }
 
 .home-hero-grid {
@@ -32,7 +32,7 @@
 .focus-header { margin-bottom: 15px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .focus-header h2 { margin: 0; font-size: 15px; font-weight: 650; color: var(--t2); }
 .focus-select { width: min(48%, 168px); min-width: 0; color: var(--t1); font-size: 12px; padding: 4px 6px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--bg); text-overflow: ellipsis; }
-.resume-title { margin: 0; font-size: clamp(23px, 2.7vw, 34px); line-height: 1.24; font-weight: 650; color: var(--t1); letter-spacing: -0.025em; overflow-wrap: anywhere; }
+.resume-title { margin: 0; font-size: 22px; line-height: 1.4; font-weight: 600; color: var(--t1); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .focus-state { color: var(--t3); font-size: 12px; white-space: nowrap; flex: none; }
 .focus-state.is-live { color: var(--green); }
 .focus-checkpoint { margin-top: 10px; overflow-wrap: anywhere; }
