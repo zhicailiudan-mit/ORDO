@@ -10,7 +10,7 @@ import { openDestination } from '../adapters/open-reference.js';
 import { openWeb } from './http.js';
 import { serveControl } from './resident-control.js';
 
-async function tailOrigin(port) {
+export async function tailOrigin(port) {
   try {
     const {stdout} = await promisify(execFile)('tailscale',['status','--json'],{timeout:2200,windowsHide:true,maxBuffer:4*1024*1024});
     const status = JSON.parse(stdout);

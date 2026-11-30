@@ -9,15 +9,17 @@ import { openDestination } from '../adapters/open-reference.js';
 
 const exec = promisify(execFile), self = fileURLToPath(import.meta.url);
 export const repo = resolve(dirname(self),'../..');
+const sameRepo = path => typeof path === 'string' && (process.platform === 'win32'
+  ? resolve(path).toLowerCase() === repo.toLowerCase() : resolve(path) === repo);
 export async function configuration(dir) {
   const c = JSON.parse(await readFile(join(dir,'config.json'),'utf8'));
-  if (resolve(c.repo) !== repo) throw Error('常驻宿主登记在另一份 ORDO，请在该仓库维护。');
+  if (!sameRepo(c.repo)) throw Error('常驻宿主登记在另一份 ORDO，请在该仓库维护。');
   return c;
 }
 async function live(c) {
   const {stdout} = await exec(c.hc,['ls','--json','--label','ordo.resident='+c.name],{windowsHide:true});
   const list = JSON.parse(stdout).terminals;
-  return list.find(t => t.name === c.name && t.state === 'live' && !t.address.includes('/') && resolve(t.cwd) === repo);
+  return list.find(t => t.name === c.name && t.state === 'live' && !t.address.includes('/') && sameRepo(t.cwd));
 }
 async function ready(dir, oldPid, timeout = 14000) {
   const until = Date.now() + timeout;
