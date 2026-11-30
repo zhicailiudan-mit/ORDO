@@ -1,4 +1,5 @@
-import {app,globalShortcut} from 'electron';
+import {app,dialog,globalShortcut} from 'electron';
+import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -19,7 +20,7 @@ function backgroundWindow(kind) {
   return win;
 }
 app.whenReady().then(async()=>{
-  let main,capture,off,shortcuts;
+  let main,capture,off,shortcuts,phase='startup';
   try {
     const status=await ensureResident({dir,workspace,port:0});
     main=backgroundWindow('main');
@@ -76,9 +77,71 @@ app.whenReady().then(async()=>{
     for(let i=0;i<30&&!capture.isDestroyed()&&capture.isVisible();i++)await delay(50);
     assert.equal(capture.isDestroyed()||!capture.isVisible(),true);
     const notes=await main.webContents.session.fetch(status.url+'/api/modules/reading/notes');assert.equal((await notes.json()).items[0].judgment,'Native offline note');
+    phase='project-setup';
+    const project=join(root,'external-project');
+    await mkdir(project);
+    await writeFile(join(project,'README.md'),'External project, unchanged.\n');
+    let picks=0;
+    dialog.showOpenDialog=async()=>++picks===1?{canceled:true,filePaths:[]}:{canceled:false,filePaths:[project]};
+    await main.webContents.executeJavaScript(`
+      {
+      document.querySelector('[data-nav-action="new-module"]').click();
+      document.querySelector('[data-setup-mode="project"]').click();
+      const name=document.querySelector('#setup-name'),id=document.querySelector('#setup-id');
+      name.value='Existing project';name.dispatchEvent(new Event('input'));id.value='existing-project';id.dispatchEvent(new Event('input'));
+      document.querySelector('[data-modal-action="create-module"]').click();
+      }
+    `);
+    let retryReady=false;
+    for(let i=0;i<80;i++){
+      retryReady=await main.webContents.executeJavaScript('document.querySelector(".setup-footer .btn-brass")?.textContent==="选择项目目录…"&&!document.querySelector(".setup-footer .btn-brass").disabled');
+      if(retryReady)break;await delay(50);
+    }
+    assert.equal(retryReady,true,'取消目录选择后保留已建模块并提供重试');
+    await main.webContents.executeJavaScript('document.querySelector(".setup-footer .btn-brass").click()');
+    let connected=false;
+    for(let i=0;i<80;i++){
+      connected=await main.webContents.executeJavaScript('document.querySelector(".reader-resource-select")?.selectedOptions[0]?.textContent.includes("external-project")||false');
+      if(connected)break;await delay(50);
+    }
+    assert.equal(connected,true,'接入项目完成后直接进入阅读，不要求手改配置：' + await main.webContents.executeJavaScript('document.querySelector("#modal-body").innerText'));
+    assert.equal(await readFile(join(project,'README.md'),'utf8'),'External project, unchanged.\n');
+    phase='package-setup';
+    const bundle=join(root,'module-package'), checkpoint='STATUS: Imported checkpoint\n';
+    await mkdir(join(bundle,'module'),{recursive:true});
+    await writeFile(join(bundle,'module','state.md'),checkpoint);
+    await writeFile(join(bundle,'ordo-export.json'),JSON.stringify({
+      format:'ordo-module',formatVersion:1,createdAt:new Date().toISOString(),
+      module:{id:'origin',name:'Original',recipe:'study'},
+      files:[{path:'module/state.md',bytes:Buffer.byteLength(checkpoint)}],resources:[],omitted:[],
+    }));
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[bundle]});
+    await main.webContents.executeJavaScript(`
+      {
+      document.querySelector('[data-nav-action="new-module"]').click();
+      document.querySelector('[data-setup-mode="package"]').click();
+      const name=document.querySelector('#setup-name'),id=document.querySelector('#setup-id');
+      name.value='Imported module';name.dispatchEvent(new Event('input'));id.value='imported-module';id.dispatchEvent(new Event('input'));
+      document.querySelector('[data-modal-action="pick-import"]').click();
+      }
+    `);
+    let previewed=false;
+    for(let i=0;i<80;i++){
+      previewed=await main.webContents.executeJavaScript('document.querySelector(".setup-import-preview")?.textContent.includes("1 个文件")||false');
+      if(previewed)break;await delay(50);
+    }
+    assert.equal(previewed,true,'模块包必须在统一入口预览后确认：' + await main.webContents.executeJavaScript('document.querySelector("#modal-body").innerText'));
+    await main.webContents.executeJavaScript('document.querySelector(\'[data-modal-action="commit-import"]\').click()');
+    let imported=false;
+    for(let i=0;i<80;i++){
+      imported=await main.webContents.executeJavaScript('document.querySelector(".module-overview h1")?.textContent==="Imported module"');
+      if(imported)break;await delay(50);
+    }
+    assert.equal(imported,true);
+    assert.match(await readFile(join(workspace,'modules/imported-module/module.yaml'),'utf8'),/evolvePaused: true/u);
     main.close();assert.equal(main.isVisible(),false);assert.equal((await ensureResident({dir,workspace,port:0})).pid,status.pid);
     console.log('NATIVE_SMOKE_OK');
-  }catch(error){console.error(error);process.exitCode=1;}
+  }catch(error){console.error(phase,error);process.exitCode=1;}
   finally {
     off?.();shortcuts?.close();if(main&&!main.isDestroyed()){main.allowQuit=true;main.destroy();}if(capture&&!capture.isDestroyed()){capture.allowQuit=true;capture.destroy();}
     try{await callHost(dir,'stop');await delay(400);}catch{}

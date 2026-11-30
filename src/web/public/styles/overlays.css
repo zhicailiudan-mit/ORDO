@@ -123,7 +123,7 @@
 .sheet-card { background: var(--raise); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; max-height: 86dvh; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .sheet-title { margin: 0; font-size: 16px; color: var(--t1); }
-.sheet-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.sheet-body { padding: 18px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .sheet-foot { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sheet-note { font-size: 12.5px; color: var(--t3); }
 .sheet-actions { display: flex; gap: 8px; }

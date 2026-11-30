@@ -111,8 +111,7 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await shows('.home-title', '总览');
       await shows('#desk-nav', '操作系统');
       await shows('.resume-card', '对比 swtch() 与 trapret');
-      await shows('#scope-label', '上次断点');
-      await shows('#scope-label', '操作系统');
+      await shows('#scope-label', '总览');
       await shows('.focus-header', '当前焦点');
       await shows('.module-directory', '模块速查');
       const homeHierarchy = await page.evaluate(() => {
@@ -121,11 +120,13 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
         return a.right <= b.left && Math.abs(a.top - b.top) < 2 && c.top >= Math.max(a.bottom, b.bottom);
       });
       assert.equal(homeHierarchy, true, '首屏并排显示焦点与模块速查，成长记录在下方');
+      const growthY = await page.evaluate(() => document.querySelector('.growth-panel').getBoundingClientRect().top);
       await page.press('.module-group[data-group="project"] summary', 'Enter');
       assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.module-group[open]')].map(e => e.dataset.group)), ['project']);
       await page.fill('.module-search', '操作系统');
       assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.module-group[open] .module-card')].map(e => e.dataset.moduleId)), ['os']);
       await page.fill('.module-search', '');
+      assert.equal(await page.evaluate(() => document.querySelector('.growth-panel').getBoundingClientRect().top), growthY, '折叠与筛选不推动成长记录');
       assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.module-group[open]')].map(e => e.dataset.group)), ['project']);
       const setFocus = value => page.evaluate(value => {
         const select = document.querySelector('.focus-select');
@@ -135,7 +136,8 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       const routingBeforeFocus = web.desktop.snapshot().module;
       await setFocus('ops');
       await shows('.focus-identity', '工程卫生');
-      await shows('#scope-label', '当前焦点');
+      assert.equal(await page.evaluate(() => document.querySelector('.growth-panel').getBoundingClientRect().top), growthY, '切焦点不推动成长记录');
+      await shows('#scope-label', '总览');
       assert.equal(web.desktop.snapshot().module, routingBeforeFocus);
       assert.equal(modelCalls, 0);
       assert.equal(await page.evaluate(() => document.querySelector('.module-card[data-module-id="ops"]').dataset.focus), 'true');
@@ -163,6 +165,12 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 320);
       await page.click('#nav-toggle');
       assert.equal(await page.evaluate(() => document.querySelector('#nav-resizer').hidden), true);
+      const marks = await page.evaluate(() => [...document.querySelectorAll('[data-nav-module] .nav-monogram')].map(b => b.textContent));
+      assert.equal(marks.length, new Set(marks).size, '收起的模块标识须可辨认');
+      assert.equal(await page.evaluate(() => document.querySelector('#nav-toggle').closest('.nav-header') !== null), true);
+      await page.hover('[data-nav-module="os"]');
+      await shows('#nav-tooltip', '操作系统');
+      await shot('deskNavCollapsed', 1920, 1080);
       await page.click('#nav-toggle');
       assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 320);
       await page.press('#nav-resizer', 'ArrowLeft');
@@ -208,12 +216,33 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await page.click('#theme-btn');
 
       // 2. Offline New Module Wizard (0 model calls)
-      await page.click('[data-home-action="new-module"]');
-      await shows('#modal-title', '新建研究模块');
-      await shows('#modal-body', '怎样写目标');
+      await page.click('[data-nav-action="new-module"]');
+      await shows('#modal-title', '添加模块');
+      await shows('#modal-body', '看一个可验证的目标');
+      const placeholders = [];
+      for (const id of ['study', 'reading', 'project']) {
+        await page.click(`[data-recipe="${id}"]`);
+        placeholders.push(await page.evaluate(() => [document.querySelector('#setup-name').placeholder, document.querySelector('#setup-goal').placeholder].join('|')));
+      }
+      assert.equal(new Set(placeholders).size, 3);
+      await page.click('[data-recipe="private-life"]');
+      assert.equal(await page.evaluate(() => document.querySelector('#setup-goal') === null), true);
       await page.click('#modal-body [data-recipe="reading"]');
-      await page.fill('#modal-body input[placeholder*="操作系统"]', '论文精读');
-      await page.fill('#modal-body input[placeholder*="os-lab"]', 'papers');
+      await page.click('.setup-goal-help summary');
+      await shows('.setup-goal-help', '留下的证据');
+      const shape = await page.evaluate(() => ({
+        single: document.querySelector('#setup-name').getBoundingClientRect().height,
+        multi: document.querySelector('#setup-goal').getBoundingClientRect().height,
+      }));
+      assert.ok(shape.single >= 32 && shape.single <= 42 && shape.multi >= 90, JSON.stringify(shape));
+      await shot('deskSetup', 1920, 1080);
+      await setView(960, 900, false); await noOverflow('960-setup');
+      await setView(390, 844, true); await noOverflow('390-setup');
+      await shot('deskSetupMobile', 390, 844);
+      await setView(1920, 1080, false);
+      await page.fill('#setup-name', '论文精读');
+      await page.click('.setup-identity > summary');
+      await page.fill('#setup-id', 'papers');
       await page.click('[data-modal-action="create-module"]');
       await shows('#desk-nav', '论文精读');
       assert.equal(modelCalls, 0, '离线创建模块不能调用任何模型');
@@ -466,6 +495,9 @@ if ((process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
       desk1920Home: join(dir, 'v1-1920-home.png'),
       deskLightHome: join(dir, 'v1-1920-home-light.png'),
       deskSettings: join(dir, 'v1-1920-settings.png'),
+      deskSetup: join(dir, 'v1-1920-setup.png'),
+      deskSetupMobile: join(dir, 'v1-390-setup.png'),
+      deskNavCollapsed: join(dir, 'v1-1920-nav-collapsed.png'),
       deskOverview: join(dir, 'v1-1920-overview.png'),
       desk1920Cm6Ref: join(dir, 'v1-1920-cm6-ref.png'),
       deskReader: join(dir, 'v1-1920-reader.png'),

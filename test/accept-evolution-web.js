@@ -97,7 +97,7 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       if (await page.evaluate(() => !document.querySelector('.module-group[data-group="private-life"]').open)) {
         await activate('.module-group[data-group="private-life"] summary');
       }
-      await activate('[data-module-id="evolution"]');await shows('#scope-label','evolution');
+      await activate('[data-module-id="evolution"]');await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'evolution');
       await activate('[data-browse-action="enter-discuss"]');
       await page.fill('#message-input','/evolve');await activate('#send-btn');await shows('.approval-text','next-step.md');
       await activate('#more-btn');await page.waitForSelector('#mobile-sheet',{state:'visible'});

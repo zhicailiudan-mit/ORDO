@@ -1,12 +1,11 @@
 import { listModules } from './api-v1.js';
 import { el } from './detail-ui.js';
+import { bindNavTooltip } from './nav-tooltip.js';
 
 const ICONS = {
   home: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 3l5.5 4.5v5.5a1 1 0 0 1-1 1h-3V10h-3v4h-3a1 1 0 0 1-1-1V7.5Z"/></svg>',
-  mod: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 3v10"/></svg>',
   lock: '<svg class="nav-lock" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>',
   plus: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>',
-  imp: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v7m0 0-3-3m3 3 3-3M3 12.5h10"/></svg>',
   methods: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 9.8 6.2 13.5 8 9.8 9.8 8 13.5 6.2 9.8 2.5 8 6.2 6.2Z"/></svg>',
   persona: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13a4.5 4.5 0 0 1 9 0"/></svg>',
   weekly: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.8"/><path d="M5.5 2v2.5M10.5 2v2.5M2.5 6.8h11"/></svg>',
@@ -19,7 +18,7 @@ const WIDTH_KEY = 'ordo.desk.navWidth';
 const MIN_W = 180, MAX_W = 320;
 
 export function createDeskNav({
-  navEl, gridEl, toggleBtn, resizerEl, onGoHome, onOpenModule, onOpenGlobal, onNewModule, onImportModule, onOpenSettings,
+  navEl, gridEl, toggleBtn, resizerEl, onGoHome, onOpenModule, onOpenGlobal, onNewModule, onOpenSettings,
 }) {
   let collapsed = false;
   let showArchived = false;
@@ -28,6 +27,7 @@ export function createDeskNav({
   let lastKey = '';
   let width = 240;
   let drag = null;
+  const hideTip = bindNavTooltip(navEl);
 
   try { collapsed = localStorage.getItem(COLLAPSE_KEY) === '1'; } catch {}
 
@@ -86,6 +86,7 @@ export function createDeskNav({
       gridEl.classList.toggle('nav-collapsed', collapsed);
     }
     toggleBtn?.setAttribute('aria-pressed', String(!collapsed));
+    toggleBtn?.setAttribute('aria-label', collapsed ? '展开侧边栏' : '收起侧边栏');
   }
 
   toggleBtn?.addEventListener('click', () => {
@@ -114,7 +115,9 @@ export function createDeskNav({
   function makeItem({ icon, label, active = false, live = false, locked = false, meta = '', title = '', onClick }) {
     const b = el('button', active ? 'nav-item is-active' : 'nav-item');
     b.type = 'button';
-    b.title = title || label;
+    b.setAttribute('aria-label', label + (locked ? ' · 私域' : ''));
+    b.dataset.tooltip = label;
+    if (title && title !== label) b.dataset.tipDetail = title;
     if (active) b.setAttribute('aria-current', 'page');
     if (icon) b.insertAdjacentHTML('beforeend', icon);
     if (live) b.append(el('span', 'nav-live-dot'));
@@ -141,7 +144,14 @@ export function createDeskNav({
     lastKey = key;
 
     const rerender = () => { lastKey = ''; render({ state, visible, navView, browseModuleId }); };
-    navEl.textContent = '';
+    hideTip();
+    navEl.replaceChildren();
+    const navHead = el('div', 'nav-header');
+    const brand = el('button', 'nav-brand');
+    brand.type = 'button'; brand.setAttribute('aria-label', 'ORDO 总览'); brand.onclick = onGoHome;
+    brand.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg><span>ORDO</span>';
+    navHead.append(brand, toggleBtn);
+    navEl.append(navHead);
 
     // 1. Primary Desk Home
     const gTop = el('div', 'nav-group');
@@ -160,29 +170,36 @@ export function createDeskNav({
     if (canManage) {
       const acts = el('div', 'nav-head-actions');
       const addBtn = el('button', 'nav-mini-btn');
-      addBtn.type = 'button'; addBtn.title = '新建模块'; addBtn.setAttribute('aria-label', '新建模块');
+      addBtn.type = 'button'; addBtn.dataset.tooltip = '添加模块'; addBtn.setAttribute('aria-label', '添加模块');
       addBtn.dataset.navAction = 'new-module';
       addBtn.innerHTML = ICONS.plus;
       addBtn.onclick = () => onNewModule();
-      const impBtn = el('button', 'nav-mini-btn');
-      impBtn.type = 'button'; impBtn.title = '导入模块包'; impBtn.setAttribute('aria-label', '导入模块包');
-      impBtn.dataset.navAction = 'import-module';
-      impBtn.innerHTML = ICONS.imp;
-      impBtn.onclick = () => onImportModule();
-      acts.append(addBtn, impBtn);
+      addBtn.append(el('span', '', '添加模块'));
+      acts.append(addBtn);
       modHead.append(acts);
     }
     gMod.append(modHead);
 
+    const labels = new Map();
+    for (const m of modules) {
+      const base = Array.from(m.name || m.id).slice(0, 2).join('');
+      const same = modules.filter(n => Array.from(n.name || n.id).slice(0, 2).join('') === base);
+      labels.set(m.id, same.length > 1 ? Array.from(base)[0] + (same.indexOf(m) + 1) : base);
+    }
+    const mark = (btn, mod) => {
+      const badge = el('span', 'nav-monogram', labels.get(mod.id));
+      badge.setAttribute('aria-hidden', 'true'); btn.prepend(badge);
+    };
     for (const m of activeMods) {
       const isCur = navView === 'module' && browseModuleId === m.id;
       const meta = m.live ? '进行中' : (m.evolvePaused ? '已暂停' : '');
       const btn = makeItem({
-        icon: ICONS.mod, label: m.name || m.id, active: isCur, live: Boolean(m.live || state.module === m.id),
-        meta, title: `${m.name || m.id} (${m.id})`,
+        label: m.name || m.id, active: isCur, live: Boolean(m.live || state.module === m.id),
+        meta, title: m.id,
         onClick: () => onOpenModule(m.id),
       });
       btn.dataset.navModule = m.id;
+      mark(btn, m);
       gMod.append(btn);
     }
 
@@ -213,7 +230,8 @@ export function createDeskNav({
         }
       }
     }
-    navEl.append(gMod);
+    const moduleScroll = el('div', 'nav-module-scroll');
+    moduleScroll.append(gMod); navEl.append(moduleScroll);
 
     // 3. Private Space (Desktop only, never leaks content)
     if (privateMods.length) {
@@ -222,14 +240,15 @@ export function createDeskNav({
       for (const m of privateMods) {
         const isCur = navView === 'module' && browseModuleId === m.id;
         const btn = makeItem({
-          icon: ICONS.mod, label: m.name || m.id, active: isCur, live: Boolean(m.live || state.module === m.id),
-          locked: true, title: `${m.name || m.id} · 私域模块`,
+          label: m.name || m.id, active: isCur, live: Boolean(m.live || state.module === m.id),
+          locked: true, title: m.id + ' · 仅本机',
           onClick: () => onOpenModule(m.id),
         });
         btn.dataset.navModule = m.id;
+        mark(btn, m);
         gPriv.append(btn);
       }
-      navEl.append(gPriv);
+      moduleScroll.append(gPriv);
     }
 
     // 4. Global Research Views

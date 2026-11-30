@@ -111,7 +111,7 @@ export async function verifyV2EvolutionWeb(page, { shots = {} } = {}) {
   const qLen = s => page.evaluate(sel => document.querySelectorAll(sel).length, s);
   const noOverflow = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   try {
-    await setView(1280, 860, false); await page.goto(srv.url); await shows('#scope-label', 'os'); await shows('#content', '推演完全成立');
+    await setView(1280, 860, false); await page.goto(srv.url); await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os'); await shows('#content', '推演完全成立');
     assert.equal(await qLen('.posture-record'), 0, '未展开前对话流必须保持安静');
     await clickEl('.entry-assistant .basis-toggle', 0);
     assert.equal(await page.evaluate(() => document.querySelector('#scrim').hidden), true, '宽屏桌面右栏并排展开，不能用半透明遮罩盖住正文');
@@ -151,7 +151,7 @@ export async function verifyV2EvolutionWeb(page, { shots = {} } = {}) {
     srv.set401(true); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await shows('[data-auth-mode="desktop"]', '本机登录状态已失效');
     assert.deepEqual(await page.evaluate(() => [document.querySelector('#composer-wrap').hidden, document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden]), [true, '', true]);
-    srv.set401(false); await page.click('[data-auth-action="recheck"]'); await shows('#scope-label', 'os');
+    srv.set401(false); await page.click('[data-auth-action="recheck"]'); await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os');
     assert.deepEqual(await page.evaluate(() => [document.querySelector('#message-input').value, document.querySelector('#attachment-bar').hidden,
       document.querySelector('#attachment-name').textContent, document.querySelector('#attachment-thumb').src.startsWith('blob:')]),
       ['本机401后必须保留的半截问题草稿', false, 'icon-180.png', true], '本机401重授权后原草稿与本地图片预览必须完整恢复');

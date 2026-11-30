@@ -25,7 +25,7 @@ function receiptSummaryLine(text) {
 
 export function renderDeskHome(container, {
   state, busy, onSelectModule, onBrowseRead, onOpenRoute, onOpenExam,
-  onNewModule, onImportModule, onBrowseModule, onHygiene, onFocusChange,
+  onNewModule, onBrowseModule, onHygiene, onFocusChange,
 }) {
   const receiptText = typeof state.receipt === 'string' ? state.receipt.trim() : '';
   const changeKey = JSON.stringify([state.receiptChange, state.receiptUpdates, state.receiptPendingMemory ?? null]);
@@ -48,17 +48,6 @@ export function renderDeskHome(container, {
   const headLeft = el('div');
   headLeft.append(el('h1', 'home-title', '总览'), el('p', 'home-date', formatToday()));
   headRow.append(headLeft);
-  if (state.capabilities?.manage) {
-    const acts = el('div', 'home-head-actions desktop-only');
-    const newBtn = el('button', 'btn btn-brass', '＋ 新建模块');
-    newBtn.type = 'button'; newBtn.dataset.homeAction = 'new-module';
-    newBtn.onclick = () => onNewModule?.();
-    const impBtn = el('button', 'btn btn-ghost', '导入模块包');
-    impBtn.type = 'button'; impBtn.dataset.homeAction = 'import-module';
-    impBtn.onclick = () => onImportModule?.();
-    acts.append(newBtn, impBtn);
-    headRow.append(acts);
-  }
   wrap.append(headRow);
 
   const followup = document.createDocumentFragment();

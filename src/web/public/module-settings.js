@@ -1,16 +1,11 @@
 import {
-  addResource, applyEngineSwitch, archiveModule, commitExport, commitImport, createModule,
-  getModuleDetail, previewEngineSwitch, previewExport, previewImport, renameModule,
+  applyEngineSwitch, archiveModule, commitExport,
+  getModuleDetail, previewEngineSwitch, previewExport, renameModule,
   setProfileBinding, setReviewPolicy,
 } from './api-v1.js';
 import { el } from './detail-ui.js';
 
-const RECIPES = [
-  { id: 'study', name: '学习主题', desc: '拆解路线、阅读源码/教材与闭卷自测' },
-  { id: 'reading', name: '精读书/论文', desc: '边读 PDF/文本边摘录笔记并提问' },
-  { id: 'project', name: '推进项目', desc: '绑定仓库目录、沉淀排障记忆与工作方法' },
-  { id: 'private-life', name: '私域生活', desc: '仅限本机访问，不暴露在大厅或手机端' },
-];
+import { RECIPES, renderModuleSetup } from './module-setup.js';
 
 const CAP_NAMES = {
   stream: '流式回复',
@@ -22,168 +17,29 @@ const CAP_NAMES = {
   modelChoice: '模型与强度切换',
 };
 
-function slugify(name) {
-  const ascii = String(name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
-  return ascii || `mod-${Date.now().toString(36).slice(-4)}`;
-}
-
 export function createModuleModals({ dialog, titleEl, bodyEl, closeBtn, onRefresh, showToast }) {
-  closeBtn.addEventListener('click', () => { if (dialog.open) dialog.close(); });
-  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+  closeBtn.addEventListener('click', () => { if (dialog.open && dialog.dataset.pending !== 'true') dialog.close(); });
+  dialog.addEventListener('click', e => { if (e.target === dialog && dialog.dataset.pending !== 'true' && !bodyEl.classList.contains('module-setup')) dialog.close(); });
 
+  dialog.addEventListener('cancel', e => { if (dialog.dataset.pending === 'true') e.preventDefault(); });
   function openShell(title) {
+    cleanup(); cleanup = () => {};
     titleEl.textContent = title;
     bodyEl.textContent = '';
     if (!dialog.open) dialog.showModal();
   }
 
-  function openNewModuleModal({ defaultRecipe = 'study', state = null, onCreated = null } = {}) {
-    openShell('新建研究模块');
-    let recipe = defaultRecipe;
-    let idTouched = false;
-    const engines = state?.engines?.length ? state.engines : [{ id: 'codex', label: 'Codex' }, { id: 'claude', label: 'Claude Code' }];
-
-    const stack = el('div', 'field-stack');
-
-    const rField = el('div', 'field');
-    rField.append(el('label', '', '选择配方'));
-    const rPills = el('div', 'sub-pills');
-    const rDesc = el('small', 'studio-sub', '');
-    const syncRecipe = next => {
-      recipe = next;
-      rPills.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.recipe === recipe)));
-      rDesc.textContent = RECIPES.find(r => r.id === recipe)?.desc || '';
-      goalField.hidden = recipe === 'private-life';
-    };
-    for (const r of RECIPES) {
-      const b = el('button', 'sub-pill', r.name);
-      b.type = 'button'; b.dataset.recipe = r.id;
-      b.onclick = () => syncRecipe(r.id);
-      rPills.append(b);
-    }
-    rField.append(rPills, rDesc);
-
-    const nameField = el('div', 'field');
-    nameField.append(el('label', '', '模块名称'));
-    const nameInput = el('input', 'text-field');
-    nameInput.type = 'text'; nameInput.placeholder = '例如：操作系统、分布式论文精读';
-    nameField.append(nameInput);
-
-    const idField = el('div', 'field');
-    idField.append(el('label', '', '目录标识（英文字母、数字、- 或 _）'));
-    const idInput = el('input', 'text-field');
-    idInput.type = 'text'; idInput.placeholder = '例如：os-lab';
-    idField.append(idInput);
-
-    nameInput.addEventListener('input', () => {
-      if (!idTouched) idInput.value = slugify(nameInput.value);
+  let cleanup = () => {};
+  dialog.addEventListener('close', () => { cleanup(); cleanup = () => {}; });
+  function openSetup(options = {}, mode = 'new') {
+    openShell('添加模块');
+    cleanup = renderModuleSetup(bodyEl, {
+      ...options, dialog, initialMode: mode, onRefresh, showToast,
+      onComplete: options.onCreated || options.onImported,
     });
-    idInput.addEventListener('input', () => { idTouched = Boolean(idInput.value.trim()); });
-
-    const goalField = el('div', 'field');
-    goalField.append(el('label', '', '目标（可选）'));
-    const goalInput = el('textarea', 'field-textarea');
-    goalInput.placeholder = '想做到什么？';
-    goalInput.style.minHeight = '76px';
-    const goalHelp = el('details', 'settings-detail');
-    goalHelp.append(el('summary', '', '怎样写目标'), el('p', 'studio-sub', '写下你要能独立完成的事和判断通过的标准。例如：能用 xv6 源码讲清上下文切换的保存边界。'));
-    goalField.append(goalInput, goalHelp);
-
-    const errEl = el('p', 'panel-error'); errEl.hidden = true;
-    const foot = el('div', 'confirm-actions');
-    const cancelBtn = el('button', 'btn btn-ghost', '取消'); cancelBtn.type = 'button';
-    cancelBtn.onclick = () => dialog.close();
-    const submitBtn = el('button', 'btn btn-brass', '创建模块'); submitBtn.type = 'button';
-    submitBtn.dataset.modalAction = 'create-module';
-    submitBtn.onclick = async () => {
-      const name = nameInput.value.trim();
-      const id = idInput.value.trim() || slugify(name);
-      if (!name) { errEl.textContent = '请填写模块名称。'; errEl.hidden = false; return; }
-      submitBtn.disabled = true; errEl.hidden = true;
-      try {
-        const mod = await createModule({
-          id, name, recipe,
-          ...(recipe !== 'private-life' && goalInput.value.trim() ? { goalText: goalInput.value.trim() } : {}),
-        });
-        dialog.close();
-        showToast?.(`已创建模块「${mod.name}」`);
-        await onRefresh?.();
-        onCreated?.(mod);
-      } catch (e) {
-        errEl.textContent = e.message || '创建失败'; errEl.hidden = false;
-        submitBtn.disabled = false;
-      }
-    };
-    foot.append(cancelBtn, submitBtn);
-
-    stack.append(rField, nameField, idField, goalField, errEl, foot);
-    bodyEl.append(stack);
-    syncRecipe(recipe);
-    requestAnimationFrame(() => nameInput.focus());
   }
-
-  function openImportModal({ onImported = null } = {}) {
-    openShell('导入模块包');
-    const stack = el('div', 'field-stack');
-    const nameField = el('div', 'field');
-    nameField.append(el('label', '', '导入后的模块名称与标识'));
-    const row = el('div', 'pair-form');
-    const nameInput = el('input', 'text-field'); nameInput.placeholder = '模块名称（如 导入阅读）';
-    const idInput = el('input', 'text-field'); idInput.placeholder = '新模块标识（如 imported-study）';
-    nameInput.addEventListener('input', () => { if (!idInput.dataset.touched) idInput.value = slugify(nameInput.value); });
-    idInput.addEventListener('input', () => { idInput.dataset.touched = idInput.value.trim() ? '1' : ''; });
-    row.append(nameInput, idInput);
-    nameField.append(row);
-
-    const pickRow = el('div', 'studio-bar');
-    const previewBox = el('div', 'field-stack');
-    const errEl = el('p', 'panel-error'); errEl.hidden = true;
-
-    if (window.ordoDesktop?.pickImportDirectory) {
-      const pick = el('button', 'btn btn-brass', '选择模块包目录并预览…'); pick.type = 'button';
-      pick.onclick = async () => {
-        errEl.hidden = true;
-        try {
-          const picked = await window.ordoDesktop.pickImportDirectory();
-          if (!picked?.pickToken) return;
-          const name = nameInput.value.trim() || picked.displayName || '导入模块';
-          const newId = idInput.value.trim() || slugify(name);
-          nameInput.value = name; idInput.value = newId;
-          previewBox.textContent = '正在校验模块包清单…';
-          const p = await previewImport({ pickToken: picked.pickToken, newId, name });
-          previewBox.textContent = '';
-          const card = el('div', 'studio-card');
-          card.append(
-            el('h3', '', `${p.name || name}（${p.newId || newId}）`),
-            el('p', 'studio-sub', `将导入 ${(p.files || []).length} 个文件；导入后的模块默认离线且暂停自动复盘，所有方法默认停用待你逐条启用。`),
-          );
-          if (p.warnings?.length) card.append(el('p', 'panel-note', p.warnings.join('；')));
-          const commitBtn = el('button', 'btn btn-brass', '确认导入'); commitBtn.type = 'button';
-          commitBtn.onclick = async () => {
-            commitBtn.disabled = true;
-            try {
-              const mod = await commitImport({ previewToken: p.previewToken });
-              dialog.close();
-              showToast?.(`已导入模块「${mod.name || mod.id}」`);
-              await onRefresh?.();
-              onImported?.(mod);
-            } catch (e) { errEl.textContent = e.message || '导入失败'; errEl.hidden = false; commitBtn.disabled = false; }
-          };
-          card.append(commitBtn);
-          previewBox.append(card);
-        } catch (e) {
-          previewBox.textContent = '';
-          errEl.textContent = e.message || '无法预览该模块包'; errEl.hidden = false;
-        }
-      };
-      pickRow.append(pick);
-    } else {
-      pickRow.append(el('p', 'studio-sub', '导入本机目录需要在 ORDO 桌面客户端（Electron）中通过原生文件选择框授权。'));
-    }
-
-    stack.append(nameField, pickRow, errEl, previewBox);
-    bodyEl.append(stack);
-  }
+  const openNewModuleModal = options => openSetup(options);
+  const openImportModal = options => openSetup(options, 'package');
 
   async function openModuleSettingsModal({ moduleId, onChanged = null } = {}) {
     openShell('模块设置');

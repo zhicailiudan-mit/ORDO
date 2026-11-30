@@ -81,7 +81,7 @@ export async function verifyConflictMemoryWeb(page, { shots = {} } = {}) {
     try {
       await setView(1440, 900, false);
       await page.goto(web.desktopURL());
-      await shows('#scope-label', 'os');
+      await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os');
 
       // 1. Standalone conflict memory (method=null, assets=[], pendingMemory={before,after,triggers}).
       await page.fill('#message-input', msg1);

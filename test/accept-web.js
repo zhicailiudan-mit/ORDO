@@ -70,21 +70,21 @@ if (!globalThis.taskSpace) {
       assert.deepEqual(calls,[{text:'接着讲调用链',...selection}]);
       await page.fill('#message-input','仅属于 os 的草稿');
       await page.setInputFiles('#image-input',[fileURLToPath(new URL('../src/web/public/icon-180.png',import.meta.url))]);
-      await web.desktop.submit('/use ops');await shows('#scope-label','ops');
+      await web.desktop.submit('/use ops');await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'ops');
       assert.deepEqual(await page.evaluate(()=>[document.querySelector('#message-input').value,
         document.querySelector('#attachment-bar').hidden]),['',true],'桌面换模块，手机草稿和照片不能串到其他模块');
       await page.fill('#message-input','ops 的另一份草稿');
-      await web.desktop.submit('/use os');await shows('#scope-label','os');
+      await web.desktop.submit('/use os');await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os');
       assert.deepEqual(await page.evaluate(()=>[document.querySelector('#message-input').value,
         document.querySelector('#attachment-bar').hidden]),['仅属于 os 的草稿',false],'回到原模块可继续草稿');
       await activate('#attachment-remove');await page.fill('#message-input','/close');
       await activate('#send-btn');await shows('details.receipt-card','ORDO_M1_CONTEXT_OK');
       assert.equal(web.desktop.snapshot().home,true);
       await verifyDirectoryLayout(page);
-      await web.desktop.submit('/use os');await shows('#scope-label','os');
+      await web.desktop.submit('/use os');await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os');
       assert.equal(await page.evaluate(()=>document.querySelector('#message-input').value),'');
       await activate('#back-btn');await shows('.resume-card','保活中');await shows('.module-list','操作系统');
-      await web.desktop.submit('/use ops');await shows('#scope-label','ops');
+      await web.desktop.submit('/use ops');await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'ops');
       assert.equal(await page.evaluate(()=>document.querySelector('#message-input').value),'ops 的另一份草稿');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     } finally {

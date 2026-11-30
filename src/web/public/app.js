@@ -216,10 +216,7 @@ const deskNav = createDeskNav({
   onOpenModule: id => openModuleView(id, 'overview'),
   onOpenGlobal: viewName => openGlobalView(viewName),
   onNewModule: (recipe = 'study') => moduleModals.openNewModuleModal({
-    defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, 'discuss'); },
-  }),
-  onImportModule: () => moduleModals.openImportModal({
-    onImported: mod => { deskNav.refreshArchived(); if (mod?.id) openModuleView(mod.id, 'discuss'); },
+    defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, mod.initialStage || 'overview'); },
   }),
   onOpenSettings: id => moduleModals.openModuleSettingsModal({
     moduleId: id, state: store.state, onChanged: () => deskNav.refreshArchived(),
@@ -232,7 +229,7 @@ const overlays = createOverlays({
     browseModuleId: store.browseModuleId,
     setStage, goHome, openGlobal: openGlobalView,
     openInspector: tab => inspector.openTab(tab),
-    openNewModule: () => moduleModals.openNewModuleModal({ state: store.state, onCreated: mod => openModuleView(mod.id, 'discuss') }),
+    openNewModule: () => moduleModals.openNewModuleModal({ state: store.state, onCreated: mod => openModuleView(mod.id, mod.initialStage || 'overview') }),
     openImportModule: () => moduleModals.openImportModal({ onImported: mod => mod?.id && openModuleView(mod.id, 'discuss') }),
     openModuleSettings: id => moduleModals.openModuleSettingsModal({ moduleId: id, state: store.state, onChanged: () => deskNav.refreshArchived() }),
   }),
@@ -430,9 +427,8 @@ function renderAll({ snapBottom = false } = {}) {
       },
       onOpenExam: (id, topic) => actions.enterModule(id, () => workbench.openExam(topic)),
       onNewModule: (recipe = 'study') => moduleModals.openNewModuleModal({
-        defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, 'discuss'); },
+        defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, mod.initialStage || 'overview'); },
       }),
-      onImportModule: () => moduleModals.openImportModal({ onImported: mod => { deskNav.refreshArchived(); if (mod?.id) openModuleView(mod.id, 'discuss'); } }),
       onHygiene: () => actions.sendCommand('/incident list'),
       onFocusChange: () => renderAll(),
     });

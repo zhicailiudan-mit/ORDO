@@ -79,7 +79,7 @@ export async function verifyTurnChangeWeb(page, { shots = {} } = {}) {
       const port = await startHost(0, 'os');
       await setView(1440, 900, false);
       await page.goto(web.desktopURL());
-      await shows('#scope-label', 'os');
+      await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os');
 
       // Turn 1: ordinary Q&A -> zero change cards.
       await page.fill('#message-input', '先问一个普通概念');
@@ -166,7 +166,7 @@ export async function verifyTurnChangeWeb(page, { shots = {} } = {}) {
       await p.submit('/list');
       await writeFile(join(dir, 'module.yaml'), 'name: 隔离私域\nforeground: {provider: agy, model: private}\n');
       await p.submit('/use os');
-      await shows('#scope-label', 'os');
+      await page.waitForFunction(() => document.querySelector('#scope-label')?.dataset.moduleId === 'os');
       assert.equal(await page.evaluate(() => document.querySelectorAll('details.turn-change').length), 0, '私域模块不展示回执');
       assert.equal(calls, 5, '仅预期 4 次普通对话与 1 次闭卷开题，无多余模型调用');
     } finally {

@@ -1,5 +1,4 @@
 import { formatModelSummary } from './model-picker.js';
-import { getHomeFocus } from './home-focus.js';
 
 const GLOBAL_TITLES = {
   methods: '方法库',
@@ -37,7 +36,6 @@ export function renderTopbar(els, {
   const inModule = Boolean(shownModId && !authRequired);
   const mode = String(state?.mode || 'EXPLORE').toUpperCase();
   const isExam = mode === 'EXAM' || Boolean(state?.examRequest);
-  const homeFocus = !authRequired && !isExam && navView === 'home' ? getHomeFocus(state) : null;
   const canClose = isLiveModule && hasCloseSupport(state);
   const showScope = Boolean(!authRequired && (shownModId || GLOBAL_TITLES[navView]));
 
@@ -54,20 +52,15 @@ export function renderTopbar(els, {
   els.backBtn.disabled = isLiveModule && Boolean(leaveDisabledReason);
   els.backBtn.title = (isLiveModule && leaveDisabledReason) || '返回总览（暂离，不结束本次）';
 
-  els.brandMark.hidden = Boolean(showScope);
+  els.brandMark.hidden = Boolean(state && !authRequired);
   els.scopeLabel.textContent = '';
+  els.scopeLabel.dataset.moduleId = !authRequired && shownModId || '';
   if (!authRequired && shownModId) {
     const title = moduleTitleFor(state, shownModId);
     const nameSpan = document.createElement('span');
     nameSpan.className = 'scope-name';
     nameSpan.textContent = title;
     els.scopeLabel.append(nameSpan);
-    if (title !== shownModId) {
-      const slug = document.createElement('span');
-      slug.className = 'scope-slug';
-      slug.textContent = shownModId;
-      els.scopeLabel.append(slug);
-    }
     if (isLiveModule && mode === 'GATE') {
       const gate = document.createElement('span');
       gate.className = 'scope-mode-gate';
@@ -79,14 +72,11 @@ export function renderTopbar(els, {
     nameSpan.className = 'scope-name';
     nameSpan.textContent = GLOBAL_TITLES[navView];
     els.scopeLabel.append(nameSpan);
-  } else if (homeFocus) {
-    const label = document.createElement('span');
-    label.className = 'scope-slug';
-    label.textContent = homeFocus.pinned || homeFocus.live ? '当前焦点' : '上次断点';
+  } else if (state && !authRequired) {
     const name = document.createElement('span');
     name.className = 'scope-name';
-    name.textContent = homeFocus.name || homeFocus.moduleId;
-    els.scopeLabel.append(label, name);
+    name.textContent = '总览';
+    els.scopeLabel.append(name);
   }
 
   els.closeBtn.hidden = authRequired || !canClose || isExam;
