@@ -66,7 +66,7 @@ export function createOverlays({
       if (!exam) cmds.push({ g: '本模块会话', t: '收尾本次', a: '/close', run: () => openCloseDialog() });
     }
     if (!exam) {
-      cmds.push({ g: '研究书桌', t: '我的书桌（首页）', a: '/list', run: () => desk.goHome?.() || onLeaveLobby() });
+      cmds.push({ g: '研究书桌', t: '总览', a: '/list', run: () => desk.goHome?.() || onLeaveLobby() });
       if (caps.manage) {
         cmds.push({ g: '研究书桌', t: '新建研究模块', a: 'new', run: () => desk.openNewModule?.() });
         cmds.push({ g: '研究书桌', t: '导入模块包', a: 'import', run: () => desk.openImportModule?.() });

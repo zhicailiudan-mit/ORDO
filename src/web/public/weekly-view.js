@@ -135,17 +135,35 @@ export function renderWeeklyStudio(root, { onJumpModule, showToast }) {
   return () => { ctl.abort(); root.textContent = ''; };
 }
 
-export function renderSettingsStudio(root, { getTheme, onToggleTheme, showToast }) {
+function engineSettings(engines) {
+  const card = el('section', 'studio-card');
+  card.append(el('h3', '', 'Agent 配置'), el('p', 'studio-sub', '本地推理引擎。各模块使用的引擎可在模块设置中切换。'));
+  const names = { codex: 'Codex', claude: 'Claude Code', agy: 'AGY（私域）' };
+  for (const eng of engines) {
+    const ok = eng.installed && eng.auth === 'ready';
+    const label = !eng.installed ? '未安装' : ok ? '就绪' : eng.auth === 'unauthenticated' ? '未登录' : '待验证';
+    const row = el('div', 'engine-row');
+    row.append(el('span', '', names[eng.id] || eng.label || eng.id), el('span', ok ? 'engine-tag is-ok' : 'engine-tag is-warn', label));
+    if (eng.reason) row.title = eng.reason;
+    card.append(row);
+  }
+  if (!engines.length) card.append(el('p', 'studio-sub', '尚未取得本地引擎状态。'));
+  return card;
+}
+
+export function renderSettingsStudio(root, { getTheme, onToggleTheme, showToast, getEngines }) {
   root.textContent = '';
   const pad = el('div', 'studio-pad');
   pad.append(el('div', 'studio-head').appendChild(el('h1', '', '桌面与终端设置')).parentElement);
+  pad.append(engineSettings(getEngines()));
+  const redraw = () => renderSettingsStudio(root, { getTheme, onToggleTheme, showToast, getEngines });
 
   // 1. Appearance
   const themeCard = el('section', 'studio-card');
   themeCard.append(el('h3', '', '外观主题'), el('p', 'studio-sub', '深炭黑适合长时间沉浸阅读，暖纸白适合明亮日光环境。'));
   const tBtn = el('button', 'btn btn-ghost', getTheme() === 'dark' ? '切换到暖纸白（浅色）' : '切换到深炭黑（深色）');
   tBtn.type = 'button';
-  tBtn.onclick = () => { onToggleTheme(); renderSettingsStudio(root, { getTheme, onToggleTheme, showToast }); };
+  tBtn.onclick = () => { onToggleTheme(); redraw(); };
   themeCard.append(tBtn);
   pad.append(themeCard);
 
@@ -163,13 +181,13 @@ export function renderSettingsStudio(root, { getTheme, onToggleTheme, showToast 
       save.onclick = async () => {
         const res = await window.ordoDesktop.setShortcut({ enabled: true, accelerator: inp.value.trim() });
         showToast?.(res.registered ? `已启用快捷键 ${res.accelerator}` : (res.error || '注册失败'));
-        renderSettingsStudio(root, { getTheme, onToggleTheme, showToast });
+        redraw();
       };
       const off = el('button', 'btn btn-ghost', info.enabled ? '停用快捷键' : '启用快捷键'); off.type = 'button';
       off.onclick = async () => {
         await window.ordoDesktop.setShortcut({ enabled: !info.enabled, accelerator: inp.value.trim() });
         showToast?.(!info.enabled ? '已启用全局速记' : '已停用全局速记');
-        renderSettingsStudio(root, { getTheme, onToggleTheme, showToast });
+        redraw();
       };
       row.append(inp, save, off);
       scCard.append(row);

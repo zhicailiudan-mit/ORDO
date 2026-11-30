@@ -194,6 +194,7 @@ function openGlobalView(viewName) {
 
 const deskNav = createDeskNav({
   navEl: els.deskNav, gridEl: els.deskGrid, toggleBtn: els.navToggle,
+  resizerEl: document.getElementById('nav-resizer'),
   onGoHome: () => {
     if (store.state?.module && store.navView === 'module' && store.browseModuleId === store.state.module && !leaveGate().blocked) {
       actions.leaveToLobby();
@@ -275,9 +276,6 @@ function renderModuleBar() {
   });
   if (mod?.evolvePaused) {
     els.moduleEnginePill.hidden = false; els.moduleEnginePill.className = 'module-pill is-paused'; els.moduleEnginePill.textContent = '自动复盘已暂停';
-  } else if (mod?.engine) {
-    els.moduleEnginePill.hidden = false; els.moduleEnginePill.className = 'module-pill';
-    els.moduleEnginePill.textContent = mod.engine === 'claude' ? 'Claude Code' : 'Codex';
   } else {
     els.moduleEnginePill.hidden = true;
   }
@@ -398,10 +396,11 @@ function renderAll({ snapBottom = false } = {}) {
     conversation.reset(); updateComposerControls(); updateJump();
     return mountStudio('global:settings', root => renderSettingsStudio(root, {
       getTheme: () => workbench.theme, onToggleTheme: () => workbench.toggleTheme(), showToast: msg => overlays.showToast(msg),
+      getEngines: () => store.state?.engines ?? [],
     }));
   }
 
-  // Home ("我的书桌")
+  // Overview
   if (store.navView === 'home') {
     clearStudio(); els.content.hidden = false;
     const left = store.activeModule !== null; conversation.reset(); store.activeModule = null; store.lobbyIndex = -1;

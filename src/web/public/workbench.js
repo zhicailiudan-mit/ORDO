@@ -32,6 +32,13 @@ export function createWorkbench({ getState, submit, putDraft, render, gate, auth
     themeBtn.title = next === 'dark' ? '切换浅色（暖纸）' : '切换深色（炭黑）';
     const meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.content = next === 'dark' ? '#0f0f0e' : '#f6f4ef';
+    if (window.ordoDesktop?.setTitleBarColors) {
+      const tokens = getComputedStyle(document.documentElement);
+      void window.ordoDesktop.setTitleBarColors({
+        color: tokens.getPropertyValue('--bg').trim(),
+        symbolColor: tokens.getPropertyValue('--t1').trim(),
+      }).catch(error => console.warn('窗口按钮配色未同步', error));
+    }
     window.dispatchEvent(new CustomEvent('ordo:theme', { detail: next }));
   }
   function toggleTheme() {

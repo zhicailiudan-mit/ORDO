@@ -29,7 +29,7 @@
           <button id="nav-toggle" class="icon-btn nav-toggle-btn" type="button" aria-label="切换左侧栏" title="折叠 / 展开左侧栏">
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
           </button>
-          <button id="back-btn" class="icon-btn back-btn" type="button" hidden aria-label="返回我的书桌（暂离不收尾）" title="返回我的书桌（暂离，不结束本次）">
+          <button id="back-btn" class="icon-btn back-btn" type="button" hidden aria-label="返回总览（暂离不收尾）" title="返回总览（暂离，不结束本次）">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
           </button>
           <span id="brand-mark" class="brand-mark">ORDO</span>
@@ -70,6 +70,8 @@
 
     <div id="desk-grid" class="desk-grid">
       <aside id="desk-nav" class="desk-nav" aria-label="书桌导航" hidden></aside>
+      <div id="nav-resizer" class="nav-resizer" role="separator" tabindex="0" aria-label="调整左侧导航宽度"
+           aria-orientation="vertical" aria-controls="desk-nav" aria-valuemin="180" aria-valuemax="320" aria-valuenow="240" hidden></div>
 
       <div id="desk-center" class="desk-center">
         <div id="module-bar" class="module-bar" hidden>

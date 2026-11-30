@@ -7,6 +7,7 @@ const call=(channel,args)=>ipcRenderer.invoke(channel,args).catch(error=>{
 });
 contextBridge.exposeInMainWorld('ordoDesktop',Object.freeze({
   apiVersion:1,windowPlatform:process.platform,windowKind:kind,titleBarOverlay:kind==='main'&&process.platform==='win32',
+  ...(kind==='main'&&process.platform==='win32'?{setTitleBarColors:colors=>call('ordo:titlebar-colors',colors)}:{}),
   pickResource:args=>call('ordo:pick-resource',args),
   pickExportDirectory:args=>call('ordo:pick-export',args),
   pickImportDirectory:()=>call('ordo:pick-import'),

@@ -40,7 +40,6 @@ html[data-theme="dark"] {
 
   --bar-h: 48px;
   --ordo-title-pad-r: 14px;
-  --nav-w: 240px;
   --insp-w: 400px;
   --prose-measure: 72ch;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);

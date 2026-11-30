@@ -165,31 +165,16 @@ function buildSideCard(state, { onOpenExam, onOpenWeekly, onRefresh, onToast }) 
     }
   }
 
-  const engHead = el('h3', 'desk-side-title');
-  engHead.append(el('span', '', '本地推理引擎'));
+  const reviewHead = el('h3', 'desk-side-title');
+  reviewHead.append(el('span', '', '本周回顾'));
   if (onOpenWeekly) {
-    const wLink = el('button', 'resume-more', '本周回顾 ›');
+    const wLink = el('button', 'resume-more', '查看 ›');
+    wLink.setAttribute('aria-label', '查看本周回顾');
     wLink.type = 'button'; wLink.style.marginTop = '0';
     wLink.onclick = onOpenWeekly;
-    engHead.append(wLink);
+    reviewHead.append(wLink);
   }
-  side.append(engHead);
-
-  const ENGINE_NAMES = { codex: 'Codex', claude: 'Claude Code', agy: 'AGY（私域）' };
-  const engines = Array.isArray(state.engines) && state.engines.length
-    ? state.engines
-    : [{ id: state.provider || 'codex', label: ENGINE_NAMES[state.provider] || 'Codex', installed: true, auth: 'ready' }];
-
-  for (const eng of engines) {
-    const row = el('div', 'engine-row');
-    row.append(el('span', '', ENGINE_NAMES[eng.id] || eng.label || eng.id));
-    const ok = eng.installed && eng.auth === 'ready';
-    const label = !eng.installed ? '未安装' : eng.auth === 'ready' ? '就绪' : eng.auth === 'unauthenticated' ? '未登录' : '待验证';
-    const tag = el('span', ok ? 'engine-tag is-ok' : 'engine-tag is-warn', label);
-    if (eng.reason) tag.title = eng.reason;
-    row.append(tag);
-    side.append(row);
-  }
+  side.append(reviewHead, el('p', 'gap-detail', gaps.length ? '从能力检验回看原始证据。' : '暂无到期复验。可回看本周的记录、方法变化与能力检验。'));
   return side;
 }
 
@@ -210,7 +195,7 @@ export function renderDeskHome(container, {
   // Top Header Row
   const headRow = el('div', 'home-head');
   const headLeft = el('div');
-  headLeft.append(el('h1', 'home-title', '我的书桌'), el('p', 'home-date', formatToday()));
+  headLeft.append(el('h1', 'home-title', '总览'), el('p', 'home-date', formatToday()));
   headRow.append(headLeft);
   if (state.capabilities?.manage) {
     const acts = el('div', 'home-head-actions desktop-only');
@@ -302,7 +287,6 @@ export function renderDeskHome(container, {
 
     const foot = el('div', 'module-foot');
     if (mod.recipe && RECIPE_LABELS[mod.recipe]) foot.append(el('span', 'recipe-pill', RECIPE_LABELS[mod.recipe]));
-    if (mod.engine) foot.append(el('span', 'recipe-pill', mod.engine === 'claude' ? 'Claude Code' : 'Codex'));
     if (mod.evolvePaused) foot.append(el('span', 'recipe-pill', '自动复盘已暂停'));
 
     card.append(top, statusEl);

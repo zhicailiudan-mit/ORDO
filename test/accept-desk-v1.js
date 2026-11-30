@@ -90,12 +90,37 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
         window.addEventListener('error', e => window.__cspErrors.push('ERR:' + e.message));
       });
 
-      // 1. Wide 1920x1080 Home ("我的书桌"): Left Rail + 2-column Hero + Engine card + clean 4-field projection
-      await shows('.home-title', '我的书桌');
+      // 1. Wide 1920x1080 overview: resumable focus, adjustable rail, engine status only in settings.
+      await shows('.home-title', '总览');
       await shows('#desk-nav', '操作系统');
       await shows('.resume-card', '对比 swtch() 与 trapret');
-      await shows('.desk-side-card', '本地推理引擎');
-      await shows('.desk-side-card', 'Claude Code');
+      await shows('#scope-label', '上次断点');
+      await shows('#scope-label', '操作系统');
+      assert.equal(await page.evaluate(() => document.querySelector('.lobby-wrap').innerText.includes('本地推理引擎')), false);
+      await page.focus('#nav-resizer');
+      await page.press('#nav-resizer', 'End');
+      assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 320);
+      await page.click('#nav-toggle');
+      assert.equal(await page.evaluate(() => document.querySelector('#nav-resizer').hidden), true);
+      await page.click('#nav-toggle');
+      assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 320);
+      await page.press('#nav-resizer', 'ArrowLeft');
+      assert.equal(await page.evaluate(() => document.querySelector('#nav-resizer').getAttribute('aria-valuenow')), '304');
+      for (let i = 0; i < 4; i++) await page.press('#nav-resizer', 'ArrowLeft');
+      const grip = await page.evaluate(() => {
+        const r = document.querySelector('#nav-resizer').getBoundingClientRect();
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      });
+      await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...grip, button: 'left', buttons: 1, clickCount: 1 });
+      await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: grip.x + 16, y: grip.y, buttons: 1 });
+      await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: grip.x + 16, y: grip.y, button: 'left', clickCount: 1 });
+      assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 256);
+      await page.press('#nav-resizer', 'ArrowLeft');
+      await page.click('[data-nav-global="settings"]');
+      await shows('#studio-view', 'Agent 配置');
+      await shows('#studio-view', 'Claude Code');
+      await page.click('[data-nav-global="home"]');
+      await shows('.home-title', '总览');
       const homeCheck = await page.evaluate(() => {
         const nav = document.querySelector('#desk-nav');
         const wrap = document.querySelector('.lobby-wrap');

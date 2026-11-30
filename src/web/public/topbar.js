@@ -50,7 +50,7 @@ export function renderTopbar(els, {
   // Back button (<): pure leave to Home (never settles active session).
   els.backBtn.hidden = authRequired || !showScope || isExam;
   els.backBtn.disabled = isLiveModule && Boolean(leaveDisabledReason);
-  els.backBtn.title = (isLiveModule && leaveDisabledReason) || '返回我的书桌（暂离，不结束本次）';
+  els.backBtn.title = (isLiveModule && leaveDisabledReason) || '返回总览（暂离，不结束本次）';
 
   els.brandMark.hidden = Boolean(showScope);
   els.scopeLabel.textContent = '';
@@ -77,6 +77,14 @@ export function renderTopbar(els, {
     nameSpan.className = 'scope-name';
     nameSpan.textContent = GLOBAL_TITLES[navView];
     els.scopeLabel.append(nameSpan);
+  } else if (!authRequired && !isExam && navView === 'home' && state?.resumeCard) {
+    const label = document.createElement('span');
+    label.className = 'scope-slug';
+    label.textContent = state.resumeCard.live ? '当前焦点' : '上次断点';
+    const name = document.createElement('span');
+    name.className = 'scope-name';
+    name.textContent = state.resumeCard.name || state.resumeCard.moduleId;
+    els.scopeLabel.append(label, name);
   }
 
   els.closeBtn.hidden = authRequired || !canClose || isExam;

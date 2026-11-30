@@ -15,21 +15,68 @@ const ICONS = {
 };
 
 const COLLAPSE_KEY = 'ordo.desk.navCollapsed';
+const WIDTH_KEY = 'ordo.desk.navWidth';
+const MIN_W = 180, MAX_W = 320;
 
 export function createDeskNav({
-  navEl, gridEl, toggleBtn, onGoHome, onOpenModule, onOpenGlobal, onNewModule, onImportModule, onOpenSettings,
+  navEl, gridEl, toggleBtn, resizerEl, onGoHome, onOpenModule, onOpenGlobal, onNewModule, onImportModule, onOpenSettings,
 }) {
   let collapsed = false;
   let showArchived = false;
   let archivedList = [];
   let archivedLoading = false;
   let lastKey = '';
+  let width = 240;
+  let drag = null;
 
   try { collapsed = localStorage.getItem(COLLAPSE_KEY) === '1'; } catch {}
+
+  function setWidth(value) {
+    width = Math.round(Math.min(MAX_W, Math.max(MIN_W, value)));
+    gridEl.style.setProperty('--nav-preferred', `${width}px`);
+    resizerEl.setAttribute('aria-valuenow', width);
+  }
+  function saveWidth() {
+    try { localStorage.setItem(WIDTH_KEY, String(width)); } catch {}
+  }
+  try {
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
+    if (saved >= MIN_W && saved <= MAX_W) setWidth(saved);
+  } catch {}
+  resizerEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || drag) return;
+    resizerEl.focus({ preventScroll: true });
+    e.preventDefault();
+    drag = { pointerId: e.pointerId, startX: e.clientX, width };
+    resizerEl.setPointerCapture(e.pointerId);
+    gridEl.classList.add('nav-resizing');
+  });
+  const endResize = e => {
+    if (!drag || (e.type !== 'blur' && drag.pointerId !== e.pointerId)) return;
+    drag = null;
+    gridEl.classList.remove('nav-resizing');
+    saveWidth();
+  };
+  window.addEventListener('pointermove', e => {
+    if (drag?.pointerId !== e.pointerId) return;
+    if (!e.buttons) endResize(e);
+    else setWidth(drag.width + e.clientX - drag.startX);
+  });
+  for (const event of ['pointerup', 'pointercancel', 'blur']) {
+    window.addEventListener(event, endResize);
+  }
+  resizerEl.addEventListener('keydown', e => {
+    const next = { ArrowLeft: width - 16, ArrowRight: width + 16, Home: MIN_W, End: MAX_W }[e.key];
+    if (typeof next !== 'number') return;
+    e.preventDefault();
+    setWidth(next);
+    saveWidth();
+  });
 
   function syncGridClasses(visible) {
     gridEl.classList.toggle('nav-hidden', !visible);
     navEl.hidden = !visible;
+    resizerEl.hidden = !visible || collapsed || window.innerWidth < 840;
     const isMedium = window.innerWidth >= 840 && window.innerWidth < 1280;
     if (isMedium) {
       gridEl.classList.remove('nav-collapsed');
@@ -98,10 +145,12 @@ export function createDeskNav({
 
     // 1. Primary Desk Home
     const gTop = el('div', 'nav-group');
-    gTop.append(makeItem({
-      icon: ICONS.home, label: '我的书桌', active: navView === 'home',
+    const home = makeItem({
+      icon: ICONS.home, label: '总览', active: navView === 'home',
       onClick: onGoHome,
-    }));
+    });
+    home.dataset.navGlobal = 'home';
+    gTop.append(home);
     navEl.append(gTop);
 
     // 2. Active Modules
@@ -127,7 +176,7 @@ export function createDeskNav({
 
     for (const m of activeMods) {
       const isCur = navView === 'module' && browseModuleId === m.id;
-      const meta = m.live ? '进行中' : (m.evolvePaused ? '已暂停' : (m.engine === 'claude' ? 'CL' : ''));
+      const meta = m.live ? '进行中' : (m.evolvePaused ? '已暂停' : '');
       const btn = makeItem({
         icon: ICONS.mod, label: m.name || m.id, active: isCur, live: Boolean(m.live || state.module === m.id),
         meta, title: `${m.name || m.id} (${m.id})`,

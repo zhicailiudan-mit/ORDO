@@ -1,5 +1,6 @@
 /* Desktop-First Three-Column Research Desk Grid, Left Rail, Center Stage, Resizable Inspector */
 .desk-grid {
+  --nav-w: var(--nav-preferred, 240px);
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
@@ -15,6 +16,10 @@
 
 /* Left Navigation Rail */
 .desk-nav {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 2;
+  box-shadow: 7px 0 18px -12px rgba(0, 0, 0, .55);
   min-width: 0;
   min-height: 0;
   background: var(--nav-bg);
@@ -27,6 +32,26 @@
   gap: 14px;
   scrollbar-width: thin;
 }
+.nav-resizer {
+  grid-area: 1 / 1;
+  justify-self: end;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+  position: relative;
+}
+.nav-resizer::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: calc(50% - 12px);
+  height: 24px;
+  border-inline: 1px solid var(--t3);
+  width: 4px;
+}
+.nav-resizer:hover, .nav-resizing .nav-resizer { background: var(--brass-soft); }
+.nav-resizing { user-select: none; }
 
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-group-head {
@@ -196,6 +221,12 @@
   .container.is-home { padding: 20px 24px 36px; }
 }
 
+@media (min-width: 960px) and (max-width: 1279px) {
+  .desk-grid.has-inspector:not(.nav-hidden) {
+    grid-template-columns: var(--nav-w) minmax(0, 1fr) 5px min(var(--insp-w), max(360px, calc(100vw - var(--nav-w) - 365px)));
+  }
+}
+
 @media (max-width: 959px) and (min-width: 840px) {
   .desk-grid.has-inspector { grid-template-columns: var(--nav-w) minmax(0, 1fr); }
   .desk-grid.nav-hidden.has-inspector { grid-template-columns: minmax(0, 1fr); }
@@ -206,7 +237,7 @@
 /* Mobile / Narrow Companion (< 840px) */
 @media (max-width: 839px) {
   .desk-grid, .desk-grid.has-inspector { grid-template-columns: minmax(0, 1fr) !important; }
-  .desk-nav, .inspector-resizer, .desk-inspector, .nav-toggle-btn { display: none !important; }
+  .desk-nav, .nav-resizer, .inspector-resizer, .desk-inspector, .nav-toggle-btn { display: none !important; }
   .container { padding: 14px 16px 28px; }
   .container.is-home { padding: 14px 16px 28px; }
   .module-bar { padding: 0 12px; height: 40px; }

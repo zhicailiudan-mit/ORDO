@@ -3,7 +3,17 @@ import {validate} from '../web/request-guards.js';
 import {callHost} from '../web/resident-control.js';
 import {cookieName} from '../web/desktop-sessions.js';
 export function nativeIPC({main,status,dir,shortcuts}) {
-  const channels=[];
+  const fromMainPage=event=>event.sender===main.webContents && event.senderFrame===event.sender.mainFrame
+    && [status.url+'/',status.url+'/index.html'].includes(event.senderFrame?.url);
+  const channels=['ordo:titlebar-colors'];
+  // Cosmetic only: stays local to the main window and never reads workspace or host state.
+  ipcMain.handle(channels[0],(event,colors)=>{
+    if(process.platform!=='win32'||!fromMainPage(event))throw Error('FORBIDDEN: 此窗口没有标题栏操作权限。');
+    const {color,symbolColor}=colors??{};
+    if(![color,symbolColor].every(value=>typeof value==='string'&&/^#[0-9a-f]{6}$/iu.test(value)))
+      throw Error('INVALID: 标题栏颜色必须为六位十六进制色值。');
+    main.setTitleBarOverlay({color,symbolColor});
+  });
   const specs={
     'ordo:pick-resource':['PickResource','resource'], 'ordo:pick-export':['PickModule','export'],
     'ordo:pick-import':[null,'import'],'ordo:pick-profile':['PickModule','profile'],
@@ -13,8 +23,8 @@ export function nativeIPC({main,status,dir,shortcuts}) {
     channels.push(channel);
     ipcMain.handle(channel,async(event,args)=>{
       try {
-        const sender=event.sender,frame=event.senderFrame;
-        if(sender!==main.webContents||frame!==sender.mainFrame||![status.url+'/',status.url+'/index.html'].includes(frame.url))throw Error('FORBIDDEN: 此窗口没有原生操作权限。');
+        const sender=event.sender;
+        if(!fromMainPage(event))throw Error('FORBIDDEN: 此窗口没有原生操作权限。');
         const cookies=await sender.session.cookies.get({url:status.url,name:cookieName('desktop',Number(new URL(status.url).port))});
         const owner=cookies[0]?.value;if(!owner)throw Error('FORBIDDEN: 本机授权已失效。');
         const access=await callHost(dir,'manage',{command:'desktop-check',owner});
