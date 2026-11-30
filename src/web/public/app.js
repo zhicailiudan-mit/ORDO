@@ -342,7 +342,8 @@ function softSync() {
   modelPicker.syncGate(); workbench.syncGate(); updateBanner(); updateComposerControls();
   if (!store.authRequired && store.state && store.navView === 'home') {
     const off = store.actionBusy || store.connStatus !== 'connected';
-    els.content.querySelectorAll('.module-card, .resume-actions .btn-brass').forEach(b => { b.disabled = off; });
+    els.content.querySelectorAll('.module-card, [data-resume-action="continue"], [data-resume-action="exam"], .focus-parked')
+      .forEach(b => { b.disabled = off; });
   }
 }
 
@@ -422,13 +423,18 @@ function renderAll({ snapBottom = false } = {}) {
       onSelectModule: id => actions.enterModule(id),
       onBrowseModule: id => openModuleView(id, 'overview'),
       onBrowseRead: id => openModuleView(id, 'read'),
-      onOpenRoute: id => actions.enterModule(id, () => workbench.openRoute()),
+      onOpenRoute: id => {
+        if (store.state.clientRole !== 'desktop') return actions.enterModule(id, () => workbench.openRoute());
+        openModuleView(id, 'overview');
+        inspector.openTab('route');
+      },
       onOpenExam: (id, topic) => actions.enterModule(id, () => workbench.openExam(topic)),
       onNewModule: (recipe = 'study') => moduleModals.openNewModuleModal({
         defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, 'discuss'); },
       }),
       onImportModule: () => moduleModals.openImportModal({ onImported: mod => { deskNav.refreshArchived(); if (mod?.id) openModuleView(mod.id, 'discuss'); } }),
       onHygiene: () => actions.sendCommand('/incident list'),
+      onFocusChange: () => renderAll(),
     });
     updateComposerControls(); updateJump(); if (left) els.main.scrollTop = 0;
     return;

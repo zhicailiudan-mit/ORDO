@@ -96,6 +96,45 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await shows('.resume-card', '对比 swtch() 与 trapret');
       await shows('#scope-label', '上次断点');
       await shows('#scope-label', '操作系统');
+      await shows('.focus-header', '当前焦点');
+      await shows('.module-directory', '模块速查');
+      const homeHierarchy = await page.evaluate(() => {
+        const r = selector => document.querySelector(selector).getBoundingClientRect();
+        const a = r('.resume-card'), b = r('.module-directory'), c = r('.growth-panel');
+        return a.right <= b.left && Math.abs(a.top - b.top) < 2 && c.top >= Math.max(a.bottom, b.bottom);
+      });
+      assert.equal(homeHierarchy, true, '首屏并排显示焦点与模块速查，成长记录在下方');
+      await page.press('.module-group[data-group="project"] summary', 'Enter');
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.module-group[open]')].map(e => e.dataset.group)), ['project']);
+      await page.fill('.module-search', '操作系统');
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.module-group[open] .module-card')].map(e => e.dataset.moduleId)), ['os']);
+      await page.fill('.module-search', '');
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.module-group[open]')].map(e => e.dataset.group)), ['project']);
+      const setFocus = value => page.evaluate(value => {
+        const select = document.querySelector('.focus-select');
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+      }, value);
+      const routingBeforeFocus = web.desktop.snapshot().module;
+      await setFocus('ops');
+      await shows('.focus-identity', '工程卫生');
+      await shows('#scope-label', '当前焦点');
+      assert.equal(web.desktop.snapshot().module, routingBeforeFocus);
+      assert.equal(modelCalls, 0);
+      assert.equal(await page.evaluate(() => document.querySelector('.module-card[data-module-id="ops"]').dataset.focus), 'true');
+      await page.reload();
+      await shows('.focus-identity', '工程卫生');
+      await setFocus('');
+      await shows('.focus-identity', '操作系统');
+      await page.evaluate(() => {
+        window.__cspErrors = [];
+        document.addEventListener('securitypolicyviolation', e => {
+          if (!e.sourceFile || e.sourceFile.startsWith(location.origin) || /^(?:style|script|font|worker)-src/u.test(e.violatedDirective)) {
+            window.__cspErrors.push(e.violatedDirective + ':' + e.blockedURI);
+          }
+        });
+        window.addEventListener('error', e => window.__cspErrors.push('ERR:' + e.message));
+      });
       assert.equal(await page.evaluate(() => document.querySelector('.lobby-wrap').innerText.includes('本地推理引擎')), false);
       await page.waitForSelector('.growth-cell', { state: 'visible' });
       assert.deepEqual(await page.evaluate(() => [

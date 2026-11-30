@@ -121,7 +121,7 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
       await shows('#content', '这是已保存的对话内容。');
       await page.click('#close-btn');
       await page.click('#close-confirm');
-      await shows('.lobby-section-label', '全部模块');
+      await shows('.lobby-section-label', '模块速查');
       await shows('details.receipt-card', 'ORDO_M1_CONTEXT_OK');
       assert.equal(await page.evaluate(() => Boolean(document.querySelector('.pair-form'))), false);
       await shot('desktopCloseLobby', 1440, 900);
@@ -163,11 +163,11 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
       await page.fill('#message-input', '');
       await page.click('#close-btn');
       await page.click('#close-confirm');
-      await shows('.lobby-section-label', '全部模块');
+      await shows('.lobby-section-label', '模块速查');
       web.drain();
       await stopHost();
       await startHost({ port, initialModule: null, desktopAuthDir: authDir });
-      await page.waitForFunction(() => document.querySelector('.lobby-section-label')?.textContent.includes('全部模块') && document.querySelector('#conn-pill').hidden, undefined, { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelector('.lobby-section-label')?.textContent.includes('模块速查') && document.querySelector('#conn-pill').hidden, undefined, { timeout: 8000 });
 
       // 4. Desktop REAL 401 (simulating old pre-upgrade credential / invalidated desktop cookie) -> desktop recovery prompt.
       await setView(680, 860, false);
@@ -187,9 +187,9 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
         const authPage = await task.newPage();
         try {
           await authPage.goto(web.desktopURL());
-          await authPage.waitForFunction(() => document.querySelector('.lobby-section-label')?.textContent.includes('全部模块'), undefined, { timeout: 8000 });
+          await authPage.waitForFunction(() => document.querySelector('.lobby-section-label')?.textContent.includes('模块速查'), undefined, { timeout: 8000 });
           await page.click('[data-auth-action="recheck"]');
-          await shows('.lobby-section-label', '全部模块');
+          await shows('.lobby-section-label', '模块速查');
         } finally {
           await authPage.close?.().catch?.(() => {});
         }
@@ -209,7 +209,7 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
       await shows('.panel-error', '配对码不正确');
       await page.fill('.pair-form input', web.code);
       await page.click('.pair-form button[type="submit"]');
-      await shows('.lobby-section-label', '全部模块');
+      await shows('.lobby-section-label', '模块速查');
 
       // 6. Trusted iPhone over HTTPS -> passwordless entry + smooth reconnect across 503/502 host switch.
       await page.cdp('Network.clearBrowserCookies');

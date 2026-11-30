@@ -128,7 +128,7 @@ export function bindAppEvents({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (store.lobbyIndex >= 0 && cards[store.lobbyIndex]) cards[store.lobbyIndex].click();
-      else if (store.state.resumeCard?.moduleId) actions.enterModule(store.state.resumeCard.moduleId);
+      else els.content.querySelector('[data-resume-action="continue"]')?.click();
     }
   });
 

@@ -57,6 +57,8 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes('进化'),'手机不枚举私域');
       await page.goto(web.desktopURL());await shows('.module-list','进化');
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes(privateState));
+      assert.equal(await page.evaluate(() => Boolean(document.querySelector('.focus-select option[value="evolution"]'))), false);
+      await activate('.module-group[data-group="private-life"] summary');
       await activate('[data-module-id="evolution"]');await activate('[data-browse-action="enter-discuss"]');
       await shows('#model-label','hydrogen');await shows('#model-label','高');
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes('Codex'));
@@ -92,6 +94,9 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       for(const privateText of [note,old,health,privateState]) assert.ok(!lobby.includes(privateText),'大厅回执不能复述私人材料');
       const newFile=join(dir,'skills/next-step.md');
       await assert.rejects(readFile(newFile),{code:'ENOENT'});
+      if (await page.evaluate(() => !document.querySelector('.module-group[data-group="private-life"]').open)) {
+        await activate('.module-group[data-group="private-life"] summary');
+      }
       await activate('[data-module-id="evolution"]');await shows('#scope-label','evolution');
       await activate('[data-browse-action="enter-discuss"]');
       await page.fill('#message-input','/evolve');await activate('#send-btn');await shows('.approval-text','next-step.md');

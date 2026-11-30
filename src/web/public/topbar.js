@@ -1,4 +1,5 @@
 import { formatModelSummary } from './model-picker.js';
+import { getHomeFocus } from './home-focus.js';
 
 const GLOBAL_TITLES = {
   methods: '方法库',
@@ -36,6 +37,7 @@ export function renderTopbar(els, {
   const inModule = Boolean(shownModId && !authRequired);
   const mode = String(state?.mode || 'EXPLORE').toUpperCase();
   const isExam = mode === 'EXAM' || Boolean(state?.examRequest);
+  const homeFocus = !authRequired && !isExam && navView === 'home' ? getHomeFocus(state) : null;
   const canClose = isLiveModule && hasCloseSupport(state);
   const showScope = Boolean(!authRequired && (shownModId || GLOBAL_TITLES[navView]));
 
@@ -77,13 +79,13 @@ export function renderTopbar(els, {
     nameSpan.className = 'scope-name';
     nameSpan.textContent = GLOBAL_TITLES[navView];
     els.scopeLabel.append(nameSpan);
-  } else if (!authRequired && !isExam && navView === 'home' && state?.resumeCard) {
+  } else if (homeFocus) {
     const label = document.createElement('span');
     label.className = 'scope-slug';
-    label.textContent = state.resumeCard.live ? '当前焦点' : '上次断点';
+    label.textContent = homeFocus.pinned || homeFocus.live ? '当前焦点' : '上次断点';
     const name = document.createElement('span');
     name.className = 'scope-name';
-    name.textContent = state.resumeCard.name || state.resumeCard.moduleId;
+    name.textContent = homeFocus.name || homeFocus.moduleId;
     els.scopeLabel.append(label, name);
   }
 

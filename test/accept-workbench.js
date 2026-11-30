@@ -19,7 +19,7 @@ export async function verifyDirectoryLayout(page) {
     if (Math.abs(scale-1)>.01) await page.cdp('Emulation.setDeviceMetricsOverride',
       {...metrics,width:Math.round(width*scale),height:Math.round(height*scale)});
     const layout=await page.evaluate(()=>{
-      const wrap=document.querySelector('.lobby-wrap'), card=document.querySelector('.module-card');
+      const wrap=document.querySelector('.lobby-wrap'), card=document.querySelector('.module-group[open] .module-card');
       const nav=document.querySelector('#desk-nav');
       const status=card.querySelector('.module-status');
       return {
@@ -32,7 +32,7 @@ export async function verifyDirectoryLayout(page) {
         label: document.querySelector('.lobby-section-label')?.textContent || '',
       };
     });
-    assert.ok(layout.label.includes('全部模块'));
+    assert.ok(layout.label.includes('模块速查'));
     assert.ok(Math.abs(layout.screen-width)<=2);
     assert.equal(layout.overflow, false, '书桌首页不能出现横向溢出：'+JSON.stringify(layout));
     if (width >= 1280) {
