@@ -1,220 +1,195 @@
-import { fetchReviewSource, fetchWeeklyReview } from './api-v1.js';
-import { el } from './detail-ui.js';
+import { fetchWeeklyReview, fetchWeeklyNote, saveWeeklyNote } from './api-v1.js';
+import { el, button } from './detail-ui.js';
+import { showReviewSource } from './review-dialog.js';
 
-function shiftMonday(weekOf, deltaDays) {
-  const base = weekOf ? new Date(`${weekOf}T00:00:00Z`) : new Date();
-  if (!weekOf) {
-    const day = base.getUTCDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    base.setUTCDate(base.getUTCDate() + diff);
-  }
-  base.setUTCDate(base.getUTCDate() + deltaDays);
-  return base.toISOString().slice(0, 10);
+const drafts = new Map();
+const sections = [['work', '进度与记录'], ['ability', '能力检验'], ['methods', '方法变化']];
+const names = {
+  note: '笔记', artifact: '产物', discussion: '讨论', pass: '通过',
+  gap: '盲区', method: '修订', delivery: '投递', observation: '观察',
+};
+const displayDate = value => new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(new Date(value));
+const part = day => new Date(day + 'T12:00:00');
+function shift(day, count) {
+  const date = part(day);
+  date.setDate(date.getDate() + count);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n, i) => i ? String(n).padStart(2, '0') : n).join('-');
 }
+const titleFor = item => names[item.kind] || '记录';
 
-export function renderWeeklyStudio(root, { onJumpModule, showToast }) {
-  const ctl = new AbortController();
-  let weekOf = null;
-  let data = null;
-  let sourcePreview = null;
+export function renderWeeklyStudio(root, { getModules, onJumpModule }) {
+  let run, data, selected = null, category = 'work', editorCtl;
+  const pad = el('div', 'studio-pad weekly-view');
+  const head = el('div', 'studio-head weekly-head');
+  head.append(el('h1', '', '本周回顾'));
+  const toolbar = el('div', 'studio-bar');
+  const prev = button('上一周', () => load(shift(data.weekStart, -7)), 'btn btn-ghost is-sm');
+  const current = button('本周', () => load(), 'btn btn-ghost is-sm');
+  const next = button('下一周', () => load(shift(data.weekStart, 7)), 'btn btn-ghost is-sm');
+  toolbar.append(prev, current, next);
+  const range = el('p', 'studio-sub weekly-range');
+  head.append(toolbar, range);
+  const body = el('div', 'weekly-body');
+  pad.append(head, body);
+  root.replaceChildren(pad);
 
-  root.textContent = '';
-  const pad = el('div', 'studio-pad');
-  root.append(pad);
-
-  async function load(targetWeek = null) {
-    weekOf = targetWeek;
-    sourcePreview = null;
-    pad.textContent = '正在汇总本周独立证据…';
+  async function load(weekOf = null) {
+    editorCtl?.abort(); run?.abort();
+    const ctl = (run = new AbortController());
+    body.replaceChildren(el('p', 'studio-sub', '读取周记录中…'));
+    prev.disabled = next.disabled = current.disabled = true;
     try {
-      data = await fetchWeeklyReview(weekOf, ctl.signal);
-      weekOf = data.weekOf || weekOf;
+      const snapshot = await fetchWeeklyReview(weekOf, ctl.signal);
+      if (ctl.signal.aborted) return;
+      data = snapshot;
+      const last = shift(data.weekEndExclusive, -1);
+      range.textContent = data.weekStart.slice(0, 4) + ' · ' + displayDate(part(data.weekStart)) + ' – ' + displayDate(part(last));
+      prev.disabled = current.disabled = next.disabled = false;
       draw();
-    } catch (e) {
-      if (e.name !== 'AbortError') pad.replaceChildren(el('p', 'panel-error', e.message || '读取本周回顾失败'));
-    }
-  }
-
-  async function openSource(item) {
-    const key = item?.source?.key;
-    if (!item?.moduleId || !key) return;
-    try {
-      const res = await fetchReviewSource(item.moduleId, key, item.source?.id || null, ctl.signal);
-      sourcePreview = { item, res };
-      draw();
-    } catch (e) {
-      showToast?.(e.message || '读取出处片段失败');
-    }
-  }
-
-  function buildColumn(title, items, kind) {
-    const col = el('section', 'weekly-col');
-    const h = el('h3');
-    h.append(el('span', '', title), el('span', 'studio-sub', String(items.length)));
-    col.append(h);
-    if (!items.length) {
-      col.append(el('p', 'basis-empty', '本周暂无记录'));
-      return col;
-    }
-    for (const item of items) {
-      const b = el('button', 'weekly-item'); b.type = 'button';
-      b.dataset.weeklyKind = kind;
-      b.append(el('span', 'weekly-item-title', item.label || item.kind || '记录'));
-      const meta = el('div', 'weekly-item-meta');
-      meta.append(el('span', '', item.moduleId || ''));
-      if (item.kind === 'pass' || item.kind === 'gap') {
-        meta.append(el('span', item.kind === 'pass' ? 'is-pass' : 'is-gap', item.kind.toUpperCase()));
-      } else if (item.at) {
-        meta.append(el('span', '', String(item.at).slice(0, 10)));
+    } catch (error) {
+      if (!ctl.signal.aborted) {
+        current.disabled = false;
+        body.replaceChildren(el('p', 'panel-error', error.message || '暂无法读取周记录'), button('重试', () => load(weekOf), 'btn btn-ghost'));
       }
-      b.append(meta);
-      b.onclick = () => void openSource(item);
-      col.append(b);
     }
-    return col;
+  }
+
+  function makeEditor(module, target) {
+    const ctl = (editorCtl = new AbortController());
+    const day = data.weekStart, key = module.id + ':' + day;
+    const box = el('details', 'weekly-editor');
+    const heading = el('summary', '', '写复盘');
+    box.append(heading);
+    const form = el('form', 'weekly-note-form');
+    const input = el('textarea', 'weekly-note-input');
+    input.rows = 5;
+    input.placeholder = '这周改变了什么判断？下一次具体做什么？';
+    input.setAttribute('aria-label', '我的复盘');
+    input.maxLength = 4000;
+    const feedback = el('div', 'studio-sub');
+    feedback.setAttribute('role', 'status');
+    const actions = el('div', 'studio-bar');
+    const submit = el('button', 'btn btn-brass', '保存到模块笔记');
+    submit.type = 'submit';
+    submit.disabled = true;
+    actions.append(submit);
+    form.append(input, actions, feedback);
+    box.append(form);
+    target.append(box);
+
+    let snapshot;
+    if (drafts.has(key)) { input.value = drafts.get(key); box.open = true; }
+    input.oninput = () => {
+      drafts.set(key, input.value);
+      submit.disabled = !snapshot || !input.value.trim();
+      feedback.textContent = '未保存';
+    };
+    async function loadNote({ preserve = false } = {}) {
+      try {
+        const latest = await fetchWeeklyNote(module.id, day, ctl.signal);
+        if (ctl.signal.aborted) return;
+        snapshot = latest;
+        const saved = latest.item?.judgment.replace(/^周复盘 · [^\n]+\n\n/u, '') || '';
+        heading.textContent = latest.item ? '我的复盘 · 已保存' : '写复盘';
+        if (!preserve && !drafts.has(key)) input.value = saved;
+        if (preserve) {
+          feedback.textContent = '已读取新版本。确认后可保存当前草稿。';
+          const original = el('details', 'weekly-conflict');
+          original.append(el('summary', '', '查看已保存版本'), el('pre', 'diff-box', saved || '尚无复盘'));
+          feedback.replaceChildren(document.createTextNode(feedback.textContent), original);
+        }
+        submit.disabled = !input.value.trim();
+      } catch (error) {
+        if (!ctl.signal.aborted) feedback.replaceChildren(document.createTextNode(error.message + ' '),
+          button('重新读取', () => loadNote({ preserve }), 'ghost-btn'));
+      }
+    }
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (!snapshot || !input.value.trim()) return;
+      submit.disabled = true;
+      input.readOnly = true;
+      const judgment = input.value.trim();
+      try {
+        snapshot = await saveWeeklyNote(module.id, day, { expectedVersion: snapshot.version, judgment });
+        if (drafts.get(key)?.trim() === judgment) drafts.delete(key);
+        if (ctl.signal.aborted) return;
+        heading.textContent = '我的复盘 · 已保存';
+        feedback.replaceChildren(document.createTextNode('已保存到模块笔记 '),
+          button('打开笔记', () => onJumpModule(module.id, 'notes'), 'ghost-btn'));
+      } catch (error) {
+        if (ctl.signal.aborted) return;
+        if (error.status === 409) {
+          snapshot = null;
+          feedback.replaceChildren(document.createTextNode('保存未完成，草稿已保留。 '),
+            button('读取当前版本', () => loadNote({ preserve: true }), 'ghost-btn'));
+        } else feedback.textContent = error.message;
+      } finally {
+        input.readOnly = false;
+        submit.disabled = !snapshot || !input.value.trim();
+      }
+    };
+    void loadNote();
   }
 
   function draw() {
-    pad.textContent = '';
-    const head = el('div', 'studio-head');
-    const hl = el('div');
-    hl.append(
-      el('h1', '', '本周回顾'),
-      el('p', 'studio-sub', `${data?.weekStart || weekOf || ''} 至 ${data?.weekEndExclusive || ''} · 仅汇总独立确认的推进、方法与闭卷检验（零模型调用）`),
-    );
-    const nav = el('div', 'studio-bar');
-    const prev = el('button', 'btn btn-ghost', '← 上一周'); prev.type = 'button';
-    prev.onclick = () => void load(shiftMonday(data?.weekStart || weekOf, -7));
-    const cur = el('button', 'btn btn-ghost', '本周'); cur.type = 'button';
-    cur.onclick = () => void load(null);
-    const next = el('button', 'btn btn-ghost', '下一周 →'); next.type = 'button';
-    next.onclick = () => void load(shiftMonday(data?.weekStart || weekOf, 7));
-    nav.append(prev, cur, next);
-    head.append(hl, nav);
-    pad.append(head);
-
-    const work = Array.isArray(data?.work) ? data.work : [];
-    const methods = Array.isArray(data?.methods) ? data.methods : [];
-    const ability = Array.isArray(data?.ability) ? data.ability : [];
-
-    if (!work.length && !methods.length && !ability.length) {
-      pad.append(el('div', 'empty-state', '本周暂无已确认的独立证据'));
-      return;
+    editorCtl?.abort();
+    body.replaceChildren();
+    const byModule = new Map(getModules().map(m => [m.id, { ...m, count: 0 }]));
+    for (const [section] of sections) for (const item of data[section] ?? []) {
+      const m = byModule.get(item.moduleId);
+      if (m) m.count++;
     }
-
+    const modules = [...byModule.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'));
+    const module = byModule.get(selected) ?? modules[0];
+    if (!module) { body.append(el('p', 'studio-sub', '还没有可回顾的模块')); return; }
+    selected = module.id;
+    const picker = el('div', 'weekly-modules');
+    const label = el('label', '', '模块');
+    const select = el('select', 'text-field');
+    select.setAttribute('aria-label', '选择回顾模块');
+    for (const m of modules) {
+      const option = el('option', '', m.name + ' · ' + m.count);
+      option.value = m.id;
+      select.append(option);
+    }
+    select.value = selected;
+    select.onchange = () => {
+      selected = select.value; category = 'work'; draw();
+      body.querySelector('select')?.focus({ preventScroll: true });
+    };
+    label.append(select);
+    picker.append(label, button('打开模块', () => onJumpModule(module.id, 'overview'), 'btn btn-ghost is-sm'));
+    body.append(picker);
     const grid = el('div', 'weekly-grid');
-    grid.append(
-      buildColumn('本周推进', work, 'work'),
-      buildColumn('方法变化', methods, 'methods'),
-      buildColumn('能力检验', ability, 'ability'),
-    );
-    pad.append(grid);
-
-    if (sourcePreview) {
-      const { item, res } = sourcePreview;
-      const card = el('section', 'studio-card');
-      card.dataset.weeklySource = 'open';
-      const sh = el('div', 'studio-head');
-      sh.append(el('h3', '', `出处核验 · ${item.moduleId} / ${res.key || item.source?.key}`));
-      const sbar = el('div', 'studio-bar');
-      if (onJumpModule && item.moduleId) {
-        const go = el('button', 'btn btn-brass', '前往模块查看 ↗'); go.type = 'button'; go.style.height = '30px';
-        go.onclick = () => onJumpModule(item.moduleId, item.source?.key);
-        sbar.append(go);
-      }
-      const cls = el('button', 'ghost-btn', '关闭'); cls.type = 'button';
-      cls.onclick = () => { sourcePreview = null; draw(); };
-      sbar.append(cls);
-      sh.append(sbar);
-      card.append(sh, el('pre', 'diff-box', res.text || '（无内容）'));
-      pad.append(card);
+    const ledger = el('section', 'weekly-ledger');
+    const tabs = el('nav', 'weekly-tabs');
+    tabs.setAttribute('aria-label', '记录类型');
+    for (const [key, text] of sections) {
+      const items = (data[key] ?? []).filter(i => i.moduleId === selected);
+      const tab = button(text + ' ' + items.length, () => {
+        category = key; draw(); body.querySelector('[data-review-tab="' + key + '"]')?.focus({ preventScroll: true });
+      });
+      tab.dataset.reviewTab = key;
+      tab.setAttribute('aria-pressed', String(key === category));
+      tabs.append(tab);
     }
+    ledger.append(tabs);
+    const group = (data[category] ?? []).filter(i => i.moduleId === selected);
+    if (!group.length) ledger.append(el('p', 'weekly-empty studio-sub', '本周暂无这类记录'));
+    for (const item of group) {
+      const row = button('', () => showReviewSource(root, item, run.signal), 'weekly-item');
+      row.dataset.weeklyKind = item.kind;
+      row.append(el('time', '', displayDate(item.at)), el('span', 'weekly-item-title', item.label),
+        el('span', 'weekly-item-kind is-' + item.kind, titleFor(item)));
+      ledger.append(row);
+    }
+    const editor = el('aside', 'weekly-reflection');
+    makeEditor(module, editor);
+    grid.append(ledger, editor);
+    body.append(grid);
   }
 
-  void load(null);
-  return () => { ctl.abort(); root.textContent = ''; };
-}
-
-function engineSettings(engines) {
-  const card = el('section', 'studio-card');
-  card.append(el('h3', '', 'Agent 配置'), el('p', 'studio-sub', '本地推理引擎。各模块使用的引擎可在模块设置中切换。'));
-  const names = { codex: 'Codex', claude: 'Claude Code', agy: 'AGY（私域）' };
-  for (const eng of engines) {
-    const ok = eng.installed && eng.auth === 'ready';
-    const label = !eng.installed ? '未安装' : ok ? '就绪' : eng.auth === 'unauthenticated' ? '未登录' : '待验证';
-    const row = el('div', 'engine-row');
-    row.append(el('span', '', names[eng.id] || eng.label || eng.id), el('span', ok ? 'engine-tag is-ok' : 'engine-tag is-warn', label));
-    if (eng.reason) row.title = eng.reason;
-    card.append(row);
-  }
-  if (!engines.length) card.append(el('p', 'studio-sub', '尚未取得本地引擎状态。'));
-  return card;
-}
-
-export function renderSettingsStudio(root, { getTheme, onToggleTheme, showToast, getEngines }) {
-  root.textContent = '';
-  const pad = el('div', 'studio-pad');
-  pad.append(el('div', 'studio-head').appendChild(el('h1', '', '桌面与终端设置')).parentElement);
-  pad.append(engineSettings(getEngines()));
-  const redraw = () => renderSettingsStudio(root, { getTheme, onToggleTheme, showToast, getEngines });
-
-  // 1. Appearance
-  const themeCard = el('section', 'studio-card');
-  themeCard.append(el('h3', '', '外观主题'), el('p', 'studio-sub', '深炭黑适合长时间沉浸阅读，暖纸白适合明亮日光环境。'));
-  const tBtn = el('button', 'btn btn-ghost', getTheme() === 'dark' ? '切换到暖纸白（浅色）' : '切换到深炭黑（深色）');
-  tBtn.type = 'button';
-  tBtn.onclick = () => { onToggleTheme(); redraw(); };
-  themeCard.append(tBtn);
-  pad.append(themeCard);
-
-  // 2. Electron Quick Capture Shortcut
-  const scCard = el('section', 'studio-card');
-  scCard.append(el('h3', '', '全局快速速记快捷键'));
-  if (window.ordoDesktop?.getShortcutInfo) {
-    const status = el('p', 'studio-sub', '正在读取快捷键状态…');
-    scCard.append(status);
-    window.ordoDesktop.getShortcutInfo().then(info => {
-      status.textContent = `当前快捷键：${info.accelerator || '未设置'} · ${info.registered ? '已注册生效' : (info.enabled ? '未注册（可能与其他软件冲突）' : '已停用')}`;
-      const row = el('div', 'pair-form');
-      const inp = el('input', 'text-field'); inp.value = info.accelerator || 'CommandOrControl+Shift+O';
-      const save = el('button', 'btn btn-brass', '保存快捷键'); save.type = 'button';
-      save.onclick = async () => {
-        const res = await window.ordoDesktop.setShortcut({ enabled: true, accelerator: inp.value.trim() });
-        showToast?.(res.registered ? `已启用快捷键 ${res.accelerator}` : (res.error || '注册失败'));
-        redraw();
-      };
-      const off = el('button', 'btn btn-ghost', info.enabled ? '停用快捷键' : '启用快捷键'); off.type = 'button';
-      off.onclick = async () => {
-        await window.ordoDesktop.setShortcut({ enabled: !info.enabled, accelerator: inp.value.trim() });
-        showToast?.(!info.enabled ? '已启用全局速记' : '已停用全局速记');
-        redraw();
-      };
-      row.append(inp, save, off);
-      scCard.append(row);
-    }).catch(() => { status.textContent = '读取快捷键状态失败。'; });
-  } else {
-    scCard.append(el('p', 'studio-sub', '全局速记快捷键在 ORDO 桌面客户端（Electron）中可用。'));
-  }
-  pad.append(scCard);
-
-  // 3. Phone Pairing
-  const pairCard = el('section', 'studio-card');
-  pairCard.append(el('h3', '', '手机伴侣连接'));
-  if (window.ordoDesktop?.getPhonePairing) {
-    const infoEl = el('div', 'field-stack');
-    infoEl.append(el('p', 'studio-sub', '正在获取手机配对信息…'));
-    pairCard.append(infoEl);
-    window.ordoDesktop.getPhonePairing().then(p => {
-      infoEl.textContent = '';
-      if (p?.url) infoEl.append(el('p', 'studio-sub', `局域网访问地址：${p.url}`));
-      if (p?.code) infoEl.append(el('p', 'studio-sub', `一次性配对码：${p.code}`));
-      if (!p?.url && !p?.code) infoEl.append(el('p', 'studio-sub', p?.note || '请在桌面端运行配对命令后用手机浏览器扫码或输入配对码。'));
-    }).catch(() => { infoEl.textContent = '暂无法读取手机配对信息。'; });
-  } else {
-    pairCard.append(el('p', 'studio-sub', '在 ORDO 桌面端查看局域网地址与一次性配对码，私域模块永远不会向手机端暴露。'));
-  }
-  pad.append(pairCard);
-
-  root.append(pad);
-  return () => { root.textContent = ''; };
+  void load();
+  return () => { run?.abort(); editorCtl?.abort(); root.replaceChildren(); };
 }

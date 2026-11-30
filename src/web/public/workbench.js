@@ -29,13 +29,14 @@ export function createWorkbench({ getState, submit, putDraft, render, gate, auth
     document.documentElement.dataset.theme = next;
     themeBtn.innerHTML = next === 'dark' ? SUN_SVG : MOON_SVG;
     themeBtn.setAttribute('aria-label', next === 'dark' ? '切换到浅色主题' : '切换到深色主题');
-    themeBtn.title = next === 'dark' ? '切换浅色（暖纸）' : '切换深色（炭黑）';
+    themeBtn.title = next === 'dark' ? '切换浅色主题' : '切换深色主题';
     const meta = document.querySelector('meta[name=theme-color]');
-    if (meta) meta.content = next === 'dark' ? '#0f0f0e' : '#f6f4ef';
+    const tokens = getComputedStyle(document.documentElement);
+    const color = tokens.getPropertyValue('--bg').trim();
+    if (meta) meta.content = color;
     if (window.ordoDesktop?.setTitleBarColors) {
-      const tokens = getComputedStyle(document.documentElement);
       void window.ordoDesktop.setTitleBarColors({
-        color: tokens.getPropertyValue('--bg').trim(),
+        color,
         symbolColor: tokens.getPropertyValue('--t1').trim(),
       }).catch(error => console.warn('窗口按钮配色未同步', error));
     }

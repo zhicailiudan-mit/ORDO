@@ -30,30 +30,30 @@ function language(filename = '') {
 
 function theme(dark) {
   if (themes.has(dark)) return themes.get(dark);
-  const ink = dark ? '#eeece6' : '#1b1a17', muted = dark ? '#85837b' : '#6f6c64';
-  const brass = dark ? '#cfae78' : '#8d6a33', green = dark ? '#8eb399' : '#2d6a47';
+  const ink = dark ? '#f3f5f5' : '#191c1d', muted = dark ? '#a5adaf' : '#535f64';
+  const signal = dark ? '#d5e1e7' : '#254861', green = dark ? '#9bd6ba' : '#22634c';
   const extension = [EditorView.theme({
-    '&': { height: '100%', minHeight: '7rem', color: ink, colorScheme: dark ? 'dark' : 'light', backgroundColor: dark ? '#0f0f0e' : '#f6f4ef' },
+    '&': { height: '100%', minHeight: '7rem', color: ink, colorScheme: dark ? 'dark' : 'light', backgroundColor: dark ? '#222425' : '#f1f2f2' },
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--mono, ui-monospace, monospace)', fontSize: '13px', lineHeight: '1.7' },
-    '.cm-content': { padding: '10px 0', caretColor: brass },
+    '.cm-content': { padding: '10px 0', caretColor: signal },
     '.cm-line': { padding: '0 14px' },
-    '.cm-gutters': { color: muted, backgroundColor: dark ? '#131312' : '#f0ede5', borderColor: dark ? '#272724' : '#e2ddd2' },
-    '.cm-cursor': { borderLeftColor: brass },
-    '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: dark ? '#201f1c' : '#ebe7de' },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: dark ? '#4a3e2b' : '#e3d4b9' },
-    '.ordo-targetLine': { backgroundColor: dark ? '#302819' : '#eee0c4', boxShadow: 'inset 3px 0 ' + brass },
-    '.cm-panels': { color: ink, backgroundColor: dark ? '#201f1c' : '#f0ede5' },
-    '.cm-textfield, .cm-button': { color: ink, background: dark ? '#171715' : '#fffefb', borderColor: muted },
+    '.cm-gutters': { color: muted, backgroundColor: dark ? '#2e3031' : '#e1e3e3', borderColor: dark ? '#424648' : '#d4d8d9' },
+    '.cm-cursor': { borderLeftColor: signal },
+    '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: dark ? '#353839' : '#e4e7e8' },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: dark ? '#47565f' : '#cee0ec' },
+    '.ordo-targetLine': { backgroundColor: dark ? '#343f45' : '#dae7ef', boxShadow: 'inset 3px 0 ' + signal },
+    '.cm-panels': { color: ink, backgroundColor: dark ? '#2e3031' : '#e1e3e3' },
+    '.cm-textfield, .cm-button': { color: ink, background: dark ? '#353839' : '#ffffff', borderColor: muted },
     '.cm-mergeView': { height: '100%', overflow: 'auto' },
     '.cm-mergeViewEditor': { minWidth: '0' },
   }, { dark }), syntaxHighlighting(HighlightStyle.define([
-    { tag: [tags.keyword, tags.operatorKeyword], color: brass },
+    { tag: [tags.keyword, tags.operatorKeyword], color: signal },
     { tag: [tags.string, tags.regexp], color: green },
     { tag: [tags.number, tags.bool, tags.null], color: dark ? '#d8ac6c' : '#9a6418' },
     { tag: [tags.comment, tags.meta], color: muted },
-    { tag: [tags.typeName, tags.className, tags.tagName, tags.propertyName, tags.attributeName], color: dark ? '#ddc39a' : '#7a5a26' },
-    { tag: tags.heading, color: brass, fontWeight: 'bold' },
+    { tag: [tags.typeName, tags.className, tags.tagName, tags.propertyName, tags.attributeName], color: dark ? '#baccd6' : '#35546a' },
+    { tag: tags.heading, color: signal, fontWeight: 'bold' },
     { tag: tags.link, color: green, textDecoration: 'underline' },
     { tag: tags.strong, fontWeight: 'bold' }, { tag: tags.emphasis, fontStyle: 'italic' },
     { tag: tags.invalid, color: dark ? '#e2624f' : '#b8412f' },

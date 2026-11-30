@@ -7,7 +7,8 @@ import { prepareEngineChange, applyEngineChange } from '../core/engine-settings.
 import { listAssets, readAsset, writeAsset } from '../core/asset-store.js';
 import { permitResource, listResources, registerResource, resourceKey, readDirectory, readResourceText, openPDF } from '../core/resources.js';
 import { readNotes, editNotes, validateAnchor } from '../core/notes.js';
-import { weeklyReview, reviewSource, updateGap } from '../core/weekly-review.js';
+import { weeklyReview, reviewSource, updateGap, moduleGaps } from '../core/weekly-review.js';
+import { growthSnapshot } from '../core/growth.js';
 import { prepareExport, commitExport, prepareImport, commitImport } from '../core/module-package.js';
 import { packageDirectory } from '../core/package-validation.js';
 import { ephemeralTokens } from '../core/ephemeral-tokens.js';
@@ -220,6 +221,7 @@ export function productRoutes(workspace, presenter, view) {
       return result;
     }
     if (segments[0] === 'weekly-review') return weeklyReview(workspace, query);
+    if (segments[0] === 'growth') return growthSnapshot(workspace);
     if (segments[0] === 'import' || segments[0] === 'import-preview') return packageRoute(context, null, segments[0]);
     if (!segments[1]) {
       if (method === 'POST') { const result = await createModule(workspace, input); await changed(); return result; }
@@ -231,9 +233,27 @@ export function productRoutes(workspace, presenter, view) {
     if (operation === 'resolve-ref') return resolveResourceReference(workspace, module, query.ref);
     if (operation === 'resources') return resourceRoute(context, module, segments[3], segments[4]);
     if (operation === 'notes') return noteRoute(context, module, segments[3]);
+    if (operation === 'weekly-note') {
+      const day = query.weekOf;
+      if (!day || new Date(day + 'T12:00:00').getDay() !== 1) throw invalid('需选择自然周的周一。');
+      const check = current => {
+        if (isPrivateModule(current) || current.archivedAt) throw failure(404, 'NOT_FOUND', '此模块没有周复盘入口。');
+      };
+      check(module);
+      const id = 'review-' + day, data = await readNotes(module);
+      const item = data.items.find(n => n.id === id) ?? null;
+      if (method === 'GET') return { version: data.version, item };
+      if (!input.judgment.trim()) throw invalid('请写下你的复盘。');
+      const result = await editNotes(workspace, module, item ? 'PATCH' : 'POST', id, {
+        expectedVersion: input.expectedVersion, anchor: null, quote: '', judgment: '周复盘 · ' + day + '\n\n' + input.judgment.trim(),
+      }, current => { check(current); guard(current, { write: true }); });
+      await changed();
+      return result;
+    }
     if (operation === 'export-preview' || operation === 'export') return packageRoute(context, module, operation);
     if (operation === 'review-source') return reviewSource(workspace, module.id, query);
     if (operation === 'gaps') {
+      if (method === 'GET') return { gaps: module.archivedAt ? [] : await moduleGaps(module, { dueOnly: true }) };
       const result = await updateGap(module, segments[3], input, current => guard(current, { write: true }));
       await changed(); return result;
     }

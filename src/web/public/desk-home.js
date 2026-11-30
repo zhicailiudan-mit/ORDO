@@ -1,4 +1,4 @@
-import { updateGapReminder } from './api-v1.js';
+import { growthPanel } from './growth-panel.js';
 import { el } from './detail-ui.js';
 import { drawCloseChanges } from './change-record.js';
 
@@ -38,21 +38,18 @@ function buildResumeCard(rc, { busy, onSelectModule, onBrowseRead, onOpenRoute, 
   const card = el('section', 'resume-card');
   card.dataset.resumeModule = rc.moduleId;
 
+  const name = rc.name || rc.moduleId;
+  const titleText = cleanPrefix(rc.title || rc.status, /^STATUS\s*:\s*/iu) || name;
   const eyebrow = el('div', 'resume-eyebrow');
-  eyebrow.append(
-    el('span', '', '接着上次'),
-    el('span', 'resume-sep', '/'),
-    el('span', '', rc.name || rc.moduleId),
-  );
+  eyebrow.append(el('span', '', name === titleText ? '当前断点' : name));
   if (rc.live) {
     eyebrow.append(
       el('span', 'resume-sep', '/'),
-      el('span', 'resume-live', rc.unsettledTurns > 0 ? `保活中 · ${rc.unsettledTurns} 轮未收尾` : '会话保活中 · 0 秒接回'),
+      el('span', 'resume-live', rc.unsettledTurns > 0 ? `保活中 · ${rc.unsettledTurns} 轮未收尾` : '保活中'),
     );
   }
   card.append(eyebrow);
 
-  const titleText = cleanPrefix(rc.title || rc.status, /^STATUS\s*:\s*/iu) || rc.name || rc.moduleId;
   card.append(el('h2', 'resume-title', titleText));
 
   const summaryText = String(rc.summary || '').trim();
@@ -86,7 +83,7 @@ function buildResumeCard(rc, { busy, onSelectModule, onBrowseRead, onOpenRoute, 
   goBtn.type = 'button';
   goBtn.disabled = busy;
   goBtn.dataset.resumeAction = 'continue';
-  goBtn.append(document.createTextNode('继续'), el('span', 'kbd', '↵'));
+  goBtn.append(document.createTextNode('继续讨论'), el('span', 'kbd', '↵'));
   goBtn.onclick = () => onSelectModule(rc.moduleId);
   actions.append(goBtn);
 
@@ -117,70 +114,9 @@ function buildResumeCard(rc, { busy, onSelectModule, onBrowseRead, onOpenRoute, 
   return card;
 }
 
-function buildSideCard(state, { onOpenExam, onOpenWeekly, onRefresh, onToast }) {
-  const side = el('aside', 'desk-side-card');
-  const gaps = Array.isArray(state.gapReminders) ? state.gapReminders : [];
-
-  if (gaps.length) {
-    const head = el('h3', 'desk-side-title');
-    head.append(el('span', '', '待复验盲区'), el('span', '', `${gaps.length} 项到期`));
-    side.append(head);
-    for (const g of gaps.slice(0, 3)) {
-      const item = el('div', 'gap-item');
-      item.dataset.gapId = g.id;
-      item.append(
-        el('div', 'gap-topic', g.topic || '知识点复验'),
-        el('div', 'gap-detail', g.detail || ''),
-        el('div', 'gap-meta', `${g.moduleId} · 计划复验 ${g.dueOn || ''}`),
-      );
-      const acts = el('div', 'gap-actions');
-      const go = el('button', 'btn btn-brass', '去自测');
-      go.type = 'button'; go.style.height = '28px'; go.style.fontSize = '12.5px';
-      go.onclick = () => onOpenExam?.(g.moduleId, g.topic);
-      const snooze = el('button', 'btn btn-ghost', '延后 7 天');
-      snooze.type = 'button'; snooze.style.height = '28px'; snooze.style.fontSize = '12.5px';
-      snooze.onclick = async () => {
-        snooze.disabled = true;
-        try {
-          const nextDue = new Date(Date.now() + 7 * 86400_000);
-          const dueOn = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, '0')}-${String(nextDue.getDate()).padStart(2, '0')}`;
-          await updateGapReminder(g.moduleId, g.id, { expectedVersion: g.version, action: 'snooze', dueOn });
-          onToast?.('已延后 7 天提醒');
-          onRefresh?.();
-        } catch (e) { onToast?.(e.message || '操作失败'); snooze.disabled = false; }
-      };
-      const dismiss = el('button', 'btn btn-ghost', '忽略');
-      dismiss.type = 'button'; dismiss.style.height = '28px'; dismiss.style.fontSize = '12.5px';
-      dismiss.onclick = async () => {
-        dismiss.disabled = true;
-        try {
-          await updateGapReminder(g.moduleId, g.id, { expectedVersion: g.version, action: 'dismiss' });
-          onToast?.('已忽略该复验提醒');
-          onRefresh?.();
-        } catch (e) { onToast?.(e.message || '操作失败'); dismiss.disabled = false; }
-      };
-      acts.append(go, snooze, dismiss);
-      item.append(acts);
-      side.append(item);
-    }
-  }
-
-  const reviewHead = el('h3', 'desk-side-title');
-  reviewHead.append(el('span', '', '本周回顾'));
-  if (onOpenWeekly) {
-    const wLink = el('button', 'resume-more', '查看 ›');
-    wLink.setAttribute('aria-label', '查看本周回顾');
-    wLink.type = 'button'; wLink.style.marginTop = '0';
-    wLink.onclick = onOpenWeekly;
-    reviewHead.append(wLink);
-  }
-  side.append(reviewHead, el('p', 'gap-detail', gaps.length ? '从能力检验回看原始证据。' : '暂无到期复验。可回看本周的记录、方法变化与能力检验。'));
-  return side;
-}
-
 export function renderDeskHome(container, {
   state, busy, onSelectModule, onBrowseRead, onOpenRoute, onOpenExam,
-  onNewModule, onImportModule, onOpenWeekly, onRefresh, onToast,
+  onNewModule, onImportModule, onBrowseModule, onHygiene,
 }) {
   const receiptText = typeof state.receipt === 'string' ? state.receipt.trim() : '';
   const changeKey = JSON.stringify([state.receiptChange, state.receiptUpdates, state.receiptPendingMemory ?? null]);
@@ -189,6 +125,11 @@ export function renderDeskHome(container, {
   const prevChanges = container.querySelector('.close-changes');
   const savedChanges = prevChanges?.dataset.key === changeKey ? prevChanges : null;
 
+  const previousGrowth = container.querySelector('.growth-panel');
+  const previousDirectory = container.querySelector('.module-directory');
+  const query = previousDirectory?.querySelector('input')?.value || '';
+  const openGroups = new Map([...previousDirectory?.querySelectorAll('.module-group') ?? []].map(g => [g.dataset.group, g.open]));
+  const resumeFilterFocus = previousDirectory?.querySelector('input') === document.activeElement;
   container.textContent = '';
   const wrap = el('div', 'lobby-wrap');
 
@@ -230,24 +171,29 @@ export function renderDeskHome(container, {
   }
 
   const modules = Array.isArray(state.modules) ? state.modules : [];
-  if (state.resumeCard && typeof state.resumeCard === 'object' && state.resumeCard.moduleId) {
-    const heroGrid = el('div', 'home-hero-grid');
-    heroGrid.append(
-      buildResumeCard(state.resumeCard, { busy, onSelectModule, onBrowseRead, onOpenRoute, onOpenExam }),
-      buildSideCard(state, { onOpenExam, onOpenWeekly, onRefresh, onToast }),
-    );
-    wrap.append(heroGrid);
-  } else if (modules.length) {
-    wrap.append(buildSideCard(state, { onOpenExam, onOpenWeekly, onRefresh, onToast }));
+  const hero = el('div', 'home-hero-grid');
+  if (state.resumeCard?.moduleId) {
+    hero.append(buildResumeCard(state.resumeCard, { busy, onSelectModule, onBrowseRead, onOpenRoute, onOpenExam }));
+  }
+  if (state.clientRole === 'desktop' && state.capabilities?.readResources) {
+    const key = state.workspaceRevision + ':' + formatToday();
+    hero.append(previousGrowth?.dataset.growthKey === key ? previousGrowth : growthPanel(key, onHygiene));
+  }
+  if (hero.children.length) {
+    hero.classList.toggle('is-single', hero.children.length === 1);
+    wrap.append(hero);
   }
 
+  const directory = el('section', 'module-directory');
   const secHead = el('div', 'lobby-section-label');
-  secHead.append(el('span', '', '全部模块'), el('span', '', String(modules.length)));
-  wrap.append(secHead);
+  const title = el('h2', '', '全部模块');
+  title.append(el('span', '', String(modules.length)));
+  secHead.append(title);
+  directory.append(secHead);
+  wrap.append(directory);
 
   if (!modules.length) {
-    const empty = el('div', 'empty-state', '书桌还是空的。先立一条清晰主线，不建无头收藏夹——选一个配方开始：');
-    wrap.append(empty);
+    directory.append(el('p', 'studio-sub', '还没有模块'));
     const grid = el('div', 'onboard-grid');
     for (const r of ONBOARD_RECIPES) {
       const card = el('button', 'onboard-card');
@@ -256,52 +202,57 @@ export function renderDeskHome(container, {
       card.onclick = () => onNewModule?.(r.recipe);
       grid.append(card);
     }
-    wrap.append(grid);
+    directory.append(grid);
     container.append(wrap);
     return;
   }
 
+  const search = el('input', 'module-search');
+  search.type = 'search';
+  search.placeholder = '筛选模块';
+  search.setAttribute('aria-label', '筛选模块');
+  search.value = query;
+  secHead.append(search);
   const list = el('div', 'module-list');
-  for (const mod of modules) {
-    const card = el('button', 'module-card');
-    card.type = 'button';
-    card.disabled = busy;
-    card.dataset.moduleId = mod.id;
-    if (mod.locked) card.dataset.locked = 'true';
-    if (mod.live) card.dataset.live = 'true';
-
-    const top = el('div', 'module-card-top');
-    const nameEl = el('span', 'module-name');
-    if (mod.live) nameEl.append(el('span', 'module-live-dot'));
-    nameEl.append(document.createTextNode(mod.name || mod.id));
-    if (mod.locked) nameEl.insertAdjacentHTML('beforeend', LOCK_SVG);
-
-    const metaText = mod.live ? '保活中' : mod.locked ? '私域' : '›';
-    const metaEl = el('span', mod.live ? 'module-meta is-live' : 'module-meta', metaText);
-    top.append(nameEl, metaEl);
-
-    const statusText = mod.locked
-      ? '私人谈话 · 内容不在大厅显示'
-      : cleanPrefix(mod.status, /^STATUS\s*:\s*/iu) || '点击进入开始';
-    const statusEl = el('span', 'module-status', statusText);
-
-    const foot = el('div', 'module-foot');
-    if (mod.recipe && RECIPE_LABELS[mod.recipe]) foot.append(el('span', 'recipe-pill', RECIPE_LABELS[mod.recipe]));
-    if (mod.evolvePaused) foot.append(el('span', 'recipe-pill', '自动复盘已暂停'));
-
-    card.append(top, statusEl);
-    if (foot.childElementCount) card.append(foot);
-    card.addEventListener('click', () => onSelectModule(mod.id));
-    list.append(card);
+  const grouped = (mod) => mod.locked ? 'private-life' : mod.recipe || 'project';
+  function draw() {
+    list.replaceChildren();
+    const q = search.value.trim().toLowerCase();
+    for (const [recipe, label] of Object.entries(RECIPE_LABELS)) {
+      const matches = modules.filter(m => grouped(m) === recipe &&
+        (!q || (m.name + ' ' + m.id + ' ' + m.status).toLowerCase().includes(q)));
+      if (!matches.length) continue;
+      const group = el('details', 'module-group');
+      group.dataset.group = recipe;
+      group.open = Boolean(q) || (openGroups.get(recipe) ?? modules.length <= 4);
+      const header = el('summary');
+      header.append(el('strong', '', label), el('span', 'module-group-count', matches.length),
+        el('span', 'module-group-preview', matches.slice(0, 3).map(m => m.name).join(' / ')));
+      header.onclick = () => { if (!q) openGroups.set(recipe, !group.open); };
+      group.append(header);
+      for (const mod of matches) {
+        const card = el('button', 'module-card');
+        card.type = 'button';
+        card.disabled = busy;
+        card.dataset.moduleId = mod.id;
+        if (mod.locked) card.dataset.locked = 'true';
+        if (mod.live) card.dataset.live = 'true';
+        const name = el('span', 'module-name', mod.name || mod.id);
+        if (mod.locked) name.insertAdjacentHTML('beforeend', LOCK_SVG);
+        const status = cleanPrefix(mod.status, /^STATUS\s*:\s*/iu);
+        card.append(name, el('span', 'module-status', !mod.locked && status !== mod.name ? status : ''),
+          el('span', 'module-meta', mod.live ? '保活中' : mod.evolvePaused ? '复盘已暂停' : '›'));
+        card.onclick = () => state.clientRole === 'desktop' && onBrowseModule ? onBrowseModule(mod.id) : onSelectModule(mod.id);
+        group.append(card);
+      }
+      list.append(group);
+    }
+    if (!list.childElementCount) list.append(el('p', 'studio-sub', '没有匹配的模块'));
   }
-  wrap.append(list);
+  search.oninput = draw;
+  draw();
+  directory.append(list);
 
-  const hint = el('div', 'lobby-foothint');
-  for (const [k, label] of [['↵', '继续上次'], ['↑↓', '选模块'], ['Ctrl K', '命令与文件']]) {
-    const item = el('span');
-    item.append(el('span', 'kbd', k), document.createTextNode(label));
-    hint.append(item);
-  }
-  wrap.append(hint);
   container.append(wrap);
+  if (resumeFilterFocus) search.focus({ preventScroll: true });
 }

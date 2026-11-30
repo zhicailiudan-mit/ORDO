@@ -128,6 +128,7 @@ export async function verifySessionAuth(page, { task = null, shots = {} } = {}) 
 
       // 3. Authorized desktop in module with draft + image survives 503 draining + SSE drop + host restart.
       await page.click('.module-card[data-module-id="os"]');
+      await page.click('[data-browse-action="enter-discuss"]');
       await shows('#content', '这是已保存的对话内容。');
       await page.fill('#message-input', '重启期间必须保留的草稿');
       await page.setInputFiles('#image-input', [fileURLToPath(new URL('../src/web/public/icon-180.png', import.meta.url))]);

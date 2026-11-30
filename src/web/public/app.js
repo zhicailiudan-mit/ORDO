@@ -20,7 +20,9 @@ import { renderReaderStudio } from './reader-view.js';
 import { renderNotesStudio } from './notes-view.js';
 import { renderMethodStudio } from './method-studio.js';
 import { renderPersonaStudio } from './persona-view.js';
-import { renderSettingsStudio, renderWeeklyStudio } from './weekly-view.js';
+import { renderWeeklyStudio } from './weekly-view.js';
+import { renderSettingsStudio } from './settings-view.js';
+import { renderModuleOverview } from './module-overview.js';
 
 const els = queryEls();
 const STICK_THRESHOLD = 72;
@@ -35,6 +37,7 @@ const store = {
 };
 
 let studioKey = '';
+let settingsReturn = null;
 let unmountStudio = () => {};
 
 const isExamLocked = s => Boolean(s && (s.exam || s.examRequest || s.mode === 'EXAM'));
@@ -187,8 +190,18 @@ function setStage(stage) {
 
 function openGlobalView(viewName) {
   if (isExamLocked(store.state)) return;
+  if (viewName === 'settings' && store.navView !== 'settings') {
+    settingsReturn = { navView: store.navView, browseModuleId: store.browseModuleId, stageTab: store.stageTab };
+  }
   workbench.backToStream(); inspector.close();
   store.navView = viewName; store.browseModuleId = null;
+  renderAll();
+}
+
+function backFromSettings() {
+  if (!settingsReturn) return goHome();
+  Object.assign(store, settingsReturn);
+  settingsReturn = null;
   renderAll();
 }
 
@@ -200,7 +213,7 @@ const deskNav = createDeskNav({
       actions.leaveToLobby();
     } else goHome();
   },
-  onOpenModule: id => openModuleView(id, 'discuss'),
+  onOpenModule: id => openModuleView(id, 'overview'),
   onOpenGlobal: viewName => openGlobalView(viewName),
   onNewModule: (recipe = 'study') => moduleModals.openNewModuleModal({
     defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, 'discuss'); },
@@ -271,7 +284,8 @@ function renderModuleBar() {
   const mod = s.modules?.find(m => m.id === modId);
   const isPrivateLife = mod?.recipe === 'private-life';
   els.stageTabs.querySelectorAll('button[data-stage]').forEach(b => {
-    b.setAttribute('aria-pressed', String(b.dataset.stage === store.stageTab));
+    const unmounted = store.stageTab === 'discuss' && s.module !== modId;
+    b.setAttribute('aria-pressed', String(b.dataset.stage === (unmounted ? 'overview' : store.stageTab)));
     if (b.dataset.stage === 'notes') b.textContent = isPrivateLife ? '生活时间线' : '我的笔记';
   });
   if (mod?.evolvePaused) {
@@ -320,7 +334,7 @@ function softSync() {
     modelDisabledReason: modelGate().reason, closeDisabledReason: closeGate().reason, leaveDisabledReason: leaveGate().reason,
   });
   deskNav.render({
-    state: store.state, visible: Boolean(store.state && !store.authRequired && !isExamLocked(store.state)),
+    state: store.state, visible: Boolean(store.state && !store.authRequired && !isExamLocked(store.state) && store.navView !== 'settings'),
     navView: store.navView, browseModuleId: store.browseModuleId,
   });
   renderModuleBar();
@@ -384,12 +398,10 @@ function renderAll({ snapBottom = false } = {}) {
   }
   if (store.navView === 'weekly') {
     conversation.reset(); updateComposerControls(); updateJump();
-    return mountStudio('global:weekly', root => renderWeeklyStudio(root, {
-      onJumpModule: (modId, sourceKey) => {
-        openModuleView(modId, sourceKey === 'notes.md' ? 'notes' : 'discuss');
-        if (sourceKey && sourceKey !== 'notes.md') inspector.openTab(sourceKey.startsWith('skills/') ? 'methods' : 'memory');
-      },
-      showToast: msg => overlays.showToast(msg),
+    const moduleScope = JSON.stringify(store.state.modules?.filter(m => !m.locked).map(m => [m.id, m.name]));
+    return mountStudio('global:weekly:' + moduleScope, root => renderWeeklyStudio(root, {
+      getModules: () => (store.state?.modules ?? []).filter(m => !m.locked),
+      onJumpModule: (id, stage) => openModuleView(id, stage),
     }));
   }
   if (store.navView === 'settings') {
@@ -397,6 +409,7 @@ function renderAll({ snapBottom = false } = {}) {
     return mountStudio('global:settings', root => renderSettingsStudio(root, {
       getTheme: () => workbench.theme, onToggleTheme: () => workbench.toggleTheme(), showToast: msg => overlays.showToast(msg),
       getEngines: () => store.state?.engines ?? [],
+      onBack: backFromSettings,
     }));
   }
 
@@ -407,6 +420,7 @@ function renderAll({ snapBottom = false } = {}) {
     renderDeskHome(els.content, {
       state: store.state, busy: store.actionBusy || store.connStatus !== 'connected',
       onSelectModule: id => actions.enterModule(id),
+      onBrowseModule: id => openModuleView(id, 'overview'),
       onBrowseRead: id => openModuleView(id, 'read'),
       onOpenRoute: id => actions.enterModule(id, () => workbench.openRoute()),
       onOpenExam: (id, topic) => actions.enterModule(id, () => workbench.openExam(topic)),
@@ -414,9 +428,7 @@ function renderAll({ snapBottom = false } = {}) {
         defaultRecipe: recipe, state: store.state, onCreated: mod => { deskNav.refreshArchived(); openModuleView(mod.id, 'discuss'); },
       }),
       onImportModule: () => moduleModals.openImportModal({ onImported: mod => { deskNav.refreshArchived(); if (mod?.id) openModuleView(mod.id, 'discuss'); } }),
-      onOpenWeekly: () => openGlobalView('weekly'),
-      onRefresh: () => void conn.refreshStateNow(),
-      onToast: msg => overlays.showToast(msg),
+      onHygiene: () => actions.sendCommand('/incident list'),
     });
     updateComposerControls(); updateJump(); if (left) els.main.scrollTop = 0;
     return;
@@ -426,6 +438,19 @@ function renderAll({ snapBottom = false } = {}) {
   const modId = store.browseModuleId || store.state.module;
   if (!modId) { store.navView = 'home'; return renderAll(); }
   const modMeta = store.state.modules?.find(m => m.id === modId);
+  if (store.state.clientRole === 'desktop' && (store.stageTab === 'overview' || store.stageTab === 'discuss' && store.state.module !== modId)) {
+    conversation.reset(); store.activeModule = null; updateComposerControls(); updateJump();
+    return mountStudio(`overview:${modId}:${store.state.workspaceRevision}`, root => renderModuleOverview(root, {
+      moduleId: modId, meta: modMeta, canRead: store.state.capabilities?.readResources,
+      enter: () => store.state.module === modId ? setStage('discuss') : actions.enterModule(modId),
+      onStage: (stage, target) => {
+        if (stage === 'read' && target) store.readerJumpTarget = target;
+        setStage(stage);
+      },
+      onExam: topic => actions.enterModule(modId, () => workbench.openExam(topic)),
+      onRoute: () => inspector.openTab('route'),
+    }));
+  }
 
   if (store.stageTab === 'read') {
     conversation.reset(); updateComposerControls(); updateJump();
@@ -524,7 +549,8 @@ function applyServerState(next) {
 bindAppEvents({
   els, store, drafts, actions, conn, overlays, inputDrawer, inspector, deskNav, modelPicker, workbench,
   onBackClick: () => {
-    if (store.navView === 'module' && store.browseModuleId === store.state?.module && store.state?.module) actions.leaveToLobby();
+    if (store.navView === 'settings') backFromSettings();
+    else if (store.navView === 'module' && store.browseModuleId === store.state?.module && store.state?.module) actions.leaveToLobby();
     else goHome();
   },
   onStageSelect: stage => setStage(stage),

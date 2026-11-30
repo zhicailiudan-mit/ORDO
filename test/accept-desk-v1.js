@@ -97,6 +97,11 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       await shows('#scope-label', '上次断点');
       await shows('#scope-label', '操作系统');
       assert.equal(await page.evaluate(() => document.querySelector('.lobby-wrap').innerText.includes('本地推理引擎')), false);
+      await page.waitForSelector('.growth-cell', { state: 'visible' });
+      assert.deepEqual(await page.evaluate(() => [
+        document.querySelectorAll('.growth-cell').length,
+        document.querySelector('.lobby-wrap').innerText.includes('待复验'),
+      ]), [84, false]);
       await page.focus('#nav-resizer');
       await page.press('#nav-resizer', 'End');
       assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 320);
@@ -117,9 +122,12 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       assert.equal(await page.evaluate(() => document.querySelector('#desk-nav').offsetWidth), 256);
       await page.press('#nav-resizer', 'ArrowLeft');
       await page.click('[data-nav-global="settings"]');
-      await shows('#studio-view', 'Agent 配置');
+      await shows('.settings-trail', '通用');
+      await page.fill('.settings-search', 'Claude');
+      await page.press('.settings-search', 'Enter');
       await shows('#studio-view', 'Claude Code');
-      await page.click('[data-nav-global="home"]');
+      await shot('deskSettings', 1920, 1080);
+      await page.click('.settings-back');
       await shows('.home-title', '总览');
       const homeCheck = await page.evaluate(() => {
         const nav = document.querySelector('#desk-nav');
@@ -138,11 +146,14 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
       assert.equal(homeCheck.dupGoal, false, '不能出现「目标 方向：」重复前缀');
       await noOverflow('1920-home');
       await shot('desk1920Home', 1920, 1080);
+      await page.click('#theme-btn');
+      await shot('deskLightHome', 1920, 1080);
+      await page.click('#theme-btn');
 
       // 2. Offline New Module Wizard (0 model calls)
       await page.click('[data-home-action="new-module"]');
       await shows('#modal-title', '新建研究模块');
-      await shows('#modal-body', '不建无头收藏夹');
+      await shows('#modal-body', '怎样写目标');
       await page.click('#modal-body [data-recipe="reading"]');
       await page.fill('#modal-body input[placeholder*="操作系统"]', '论文精读');
       await page.fill('#modal-body input[placeholder*="os-lab"]', 'papers');
@@ -216,6 +227,10 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
 
       // 7. Enter live os module -> Click in-answer citation -> Auto-open Right Inspector "对照" with CM6 target line highlight!
       await page.click('#desk-nav [data-nav-module="os"]');
+      await shows('.module-overview', '对比 swtch() 与 trapret');
+      await shows('.module-gap-list', '调度锁交接');
+      await shows('.module-holdings', 'xv6');
+      await shot('deskOverview', 1920, 1080);
       await page.click('[data-browse-action="enter-discuss"]');
       await shows('#content', '为什么 child->lock 不能由 fork 直接释放');
       await page.click('#inspector-close');
@@ -260,14 +275,34 @@ export async function verifyDeskV1Web(page, { shots = {} } = {}) {
 
       await page.click('#desk-nav [data-nav-global="weekly"]');
       await shows('#studio-view', '本周回顾');
+      await page.waitForSelector('.weekly-modules select', { state: 'visible' });
+      await page.evaluate(() => {
+        const sel = document.querySelector('.weekly-modules select');
+        sel.value = 'papers'; sel.dispatchEvent(new Event('change'));
+      });
       await shows('#studio-view .weekly-grid', '离线速记');
-      await page.click('#studio-view .weekly-item');
+      await page.click('#studio-view .weekly-item[data-weekly-kind="note"]');
       await shows('#studio-view [data-weekly-source="open"]', '离线速记：先画状态迁移再读源码');
+      await page.press('[data-weekly-source="open"] button', 'Enter');
+      await page.click('.weekly-editor > summary');
+      await page.fill('.weekly-note-input', '判断：先辨明锁的所有权。下一步：画出一条脱锁反例。');
+      await page.click('.weekly-note-form button[type="submit"]');
+      await shows('.weekly-editor', '已保存到模块笔记');
       await noOverflow('1920-weekly');
       await shot('desk1920Weekly', 1920, 1080);
+      await page.click('[data-nav-global="home"]');
+      await page.click('#desk-nav [data-nav-global="weekly"]');
+      await page.waitForSelector('.weekly-modules select', { state: 'visible' });
+      await page.evaluate(() => {
+        const sel = document.querySelector('.weekly-modules select');
+        sel.value = 'papers'; sel.dispatchEvent(new Event('change'));
+      });
+      await shows('.weekly-editor > summary', '已保存');
+      assert.match(await page.evaluate(() => document.querySelector('.weekly-note-input').value), /脱锁反例/u);
 
       // 9. Split-screen 960x900 & Mobile 390x844 zero-overflow check
       await page.click('#desk-nav [data-nav-module="os"]');
+      await page.click('#stage-tabs button[data-stage="discuss"]');
       await shows('#content', '为什么 child->lock 不能由 fork 直接释放');
       await setView(960, 900, false);
       await noOverflow('960-split');
@@ -313,6 +348,9 @@ if ((process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
     const task = await taskSpace('ORDO V1 Desk acceptance'), page = task.page('p1'), dir = process.env.ORDO_V1_SHOTS_DIR || '';
     const shots = dir ? {
       desk1920Home: join(dir, 'v1-1920-home.png'),
+      deskLightHome: join(dir, 'v1-1920-home-light.png'),
+      deskSettings: join(dir, 'v1-1920-settings.png'),
+      deskOverview: join(dir, 'v1-1920-overview.png'),
       desk1920Cm6Ref: join(dir, 'v1-1920-cm6-ref.png'),
       desk1920ThreeCol: join(dir, 'v1-1920-three-col.png'),
       desk1920Weekly: join(dir, 'v1-1920-weekly.png'),

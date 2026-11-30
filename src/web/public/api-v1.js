@@ -64,8 +64,16 @@ export const previewExcerpt = (m, body) =>
   apiRequest('POST', `/api/modules/${enc(m)}/excerpt-preview`, { body, fallback: '生成摘录预览失败' });
 
 // Weekly Review, Source Jump & GAP Reminders
+export const fetchGrowth = signal =>
+  apiRequest('GET', '/api/growth', { signal, fallback: '读取成长记录失败' });
+export const fetchModuleGaps = (m, signal) =>
+  apiRequest('GET', `/api/modules/${enc(m)}/gaps`, { signal, fallback: '读取复验提醒失败' });
 export const fetchWeeklyReview = (weekOf = null, signal) =>
   apiRequest('GET', '/api/weekly-review', { query: weekOf ? { weekOf } : null, signal, fallback: '读取本周回顾失败' });
+export const fetchWeeklyNote = (m, weekOf, signal) =>
+  apiRequest('GET', `/api/modules/${enc(m)}/weekly-note`, { query: { weekOf }, signal, fallback: '读取周复盘失败' });
+export const saveWeeklyNote = (m, weekOf, body) =>
+  apiRequest('PUT', `/api/modules/${enc(m)}/weekly-note`, { query: { weekOf }, body, fallback: '保存周复盘失败' });
 export const fetchReviewSource = (m, key, id = null, signal) =>
   apiRequest('GET', `/api/modules/${enc(m)}/review-source`, { query: id ? { key, id } : { key }, signal, fallback: '读取出处片段失败' });
 export const updateGapReminder = (m, g, body) =>

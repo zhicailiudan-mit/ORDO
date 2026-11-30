@@ -44,11 +44,11 @@ export function renderTopbar(els, {
   els.app.classList.toggle('in-module', inModule);
 
   if (els.navToggle) {
-    els.navToggle.hidden = authRequired || !state || isExam;
+    els.navToggle.hidden = authRequired || !state || isExam || navView === 'settings';
   }
 
   // Back button (<): pure leave to Home (never settles active session).
-  els.backBtn.hidden = authRequired || !showScope || isExam;
+  els.backBtn.hidden = authRequired || !showScope || isExam || navView === 'settings';
   els.backBtn.disabled = isLiveModule && Boolean(leaveDisabledReason);
   els.backBtn.title = (isLiveModule && leaveDisabledReason) || '返回总览（暂离，不结束本次）';
 

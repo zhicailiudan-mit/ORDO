@@ -39,7 +39,7 @@ export function renderNotesStudio(root, { moduleId, isPrivateLife = false, onJum
     const head = el('div', 'studio-head');
     head.append(
       el('h1', '', isPrivateLife ? '生活时间线' : '我的笔记'),
-      el('span', 'studio-sub', `${notes.length} 条记录 · 纯本地保存，不消耗模型额度`),
+      el('span', 'studio-sub', `${notes.length} 条`),
     );
     pad.append(head);
 
@@ -48,7 +48,7 @@ export function renderNotesStudio(root, { moduleId, isPrivateLife = false, onJum
     const ta = el('textarea', 'field-textarea');
     ta.style.minHeight = '76px';
     ta.dataset.notesInput = 'quick-judgment';
-    ta.placeholder = isPrivateLife ? '只看不写等于零推进——记下今天的一件事、真实感受或收口判断…' : '只看不写等于零推进——离线记下你的第一性理解、反例或阶段判断…';
+    ta.placeholder = isPrivateLife ? '记下今天的一件事…' : '写下自己的判断或反例…';
     const foot = el('div', 'studio-bar');
     foot.style.justifyContent = 'flex-end';
     const addBtn = el('button', 'btn btn-brass', '保存笔记'); addBtn.type = 'button'; addBtn.dataset.notesAction = 'add';
@@ -74,7 +74,7 @@ export function renderNotesStudio(root, { moduleId, isPrivateLife = false, onJum
     pad.append(comp);
 
     if (!notes.length) {
-      pad.append(el('div', 'empty-state', '还没有笔记。可以在上方直接记录，或在「阅读」/「讨论」中摘录段落。'));
+      pad.append(el('div', 'empty-state', '还没有笔记'));
       return;
     }
 

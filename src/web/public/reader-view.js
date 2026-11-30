@@ -67,7 +67,7 @@ export function renderReaderStudio(root, {
     const r = activeSelectionRange();
     if (trayStatusEl) {
       trayStatusEl.textContent = r
-        ? `已选第 ${r.startLine}${r.endLine !== r.startLine ? '–' + r.endLine : ''} 行 · 只看不写等于零推进`
+        ? `已选第 ${r.startLine}${r.endLine !== r.startLine ? '–' + r.endLine : ''} 行`
         : '在正文中拖选段落（支持 Ctrl+F 页内搜索），即可摘录笔记或直接发问';
     }
     if (askBtnRef) askBtnRef.disabled = !r;
@@ -112,10 +112,7 @@ export function renderReaderStudio(root, {
     treeEl.hidden = true;
     mainEl.textContent = '';
     const pad = el('div', 'studio-pad');
-    pad.append(
-      el('h2', '', '还没有绑定本地资料'),
-      el('p', 'studio-sub', '绑定本机源码、PDF 或 Markdown 教材后，可在此零模型离线阅读、检索与摘录；只看不写等于零推进，随时把自己的判断落成笔记。'),
-    );
+    pad.append(el('h2', '', '还没有绑定本地资料'));
     if (canManage) {
       const bar = el('div', 'studio-bar');
       if (window.ordoDesktop?.pickResource) {
@@ -125,7 +122,7 @@ export function renderReaderStudio(root, {
         bd.onclick = () => void bindViaNative('directory');
         bar.append(bf, bd);
       } else {
-        bar.append(el('p', 'studio-sub', '在 ORDO 桌面客户端中点击即可打开系统文件选择器绑定本机文件或文件夹。'));
+        bar.append(el('p', 'studio-sub', '在桌面应用中绑定资料'));
       }
       pad.append(bar);
     }
@@ -376,7 +373,7 @@ export function renderReaderStudio(root, {
     const notePanel = el('div', 'pair-form');
     notePanel.hidden = !noteTrayOpen;
     const jIn = el('input', 'text-field');
-    jIn.placeholder = '只看不写等于零推进——写下你自己的判断、反例或质疑';
+    jIn.placeholder = '我的判断、反例或质疑';
     jIn.dataset.readerInput = 'note-judgment';
     const save = el('button', 'btn btn-brass', '保存摘录笔记'); save.type = 'button'; save.dataset.readerAction = 'save-note';
     save.onclick = async () => {
@@ -423,7 +420,7 @@ export function renderReaderStudio(root, {
 
     const tray = el('div', 'excerpt-tray');
     const qIn = el('input', 'text-field'); qIn.placeholder = `粘贴或记下第 ${pdfPage} 页摘录原文…`;
-    const jIn = el('input', 'text-field'); jIn.placeholder = '只看不写等于零推进——写下你的判断或质疑';
+    const jIn = el('input', 'text-field'); jIn.placeholder = '我的判断或质疑';
     const row = el('div', 'excerpt-tray-row');
     const ask = el('button', 'btn btn-brass', '用这段问'); ask.type = 'button'; ask.style.height = '30px';
     ask.onclick = async () => {

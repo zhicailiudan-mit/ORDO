@@ -81,7 +81,7 @@ export function roleProjection(presenter, snapshot, workspace) {
         ['module.yaml', 'state.md', 'goal.md', 'memory.md', 'notes.md', 'skills', 'memory', 'evidence', 'sessions/evolution.json'])]);
       if (!isPrivateModule(module)) phone.push([module.id, await visibleMetadata(module.directory, ['module.yaml', 'state.md'])]);
     }
-    desktop.push(await visibleMetadata(join(workspace, 'global'), ['persona.md', 'memory.md', 'skills']));
+    desktop.push(await visibleMetadata(join(workspace, 'global'), ['persona.md', 'memory.md', 'skills', 'incidents.json']));
     metadata = { desktop, phone };
   };
   return project;

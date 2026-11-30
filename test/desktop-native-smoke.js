@@ -34,14 +34,14 @@ app.whenReady().then(async()=>{
       for(let i=0;i<40 && colors.at(-1)?.color!==color;i++)await delay(50);
       assert.deepEqual(colors.at(-1),{color,symbolColor});
     };
-    await expectColors('#0f0f0e','#eeece6');
+    await expectColors('#222425','#f3f5f5');
     await main.webContents.executeJavaScript('document.querySelector("#theme-btn").click()');
-    await expectColors('#f6f4ef','#1b1a17');
+    await expectColors('#f1f2f2','#191c1d');
     colors.length=0;
     await main.loadURL(status.url+'/');
-    await expectColors('#f6f4ef','#1b1a17');
+    await expectColors('#f1f2f2','#191c1d');
     await main.webContents.executeJavaScript('document.querySelector("#theme-btn").click()');
-    await expectColors('#0f0f0e','#eeece6');
+    await expectColors('#222425','#f3f5f5');
     assert.equal(await main.webContents.executeJavaScript('window.ordoDesktop.setTitleBarColors({color:"red",symbolColor:"#ffffff"}).then(()=>false,e=>e.message.startsWith("INVALID:"))'),true);
     const shortcut=await main.webContents.executeJavaScript('window.ordoDesktop.getShortcutInfo()');assert.equal(typeof shortcut.registered,'boolean');
     const created=await main.webContents.session.fetch(status.url+'/api/modules',{method:'POST',headers:{Origin:status.url,'Content-Type':'application/json'},body:JSON.stringify({id:'reading',name:'Native reading',recipe:'reading'})});assert.equal(created.status,201);

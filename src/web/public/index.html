@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f0f0e">
+  <meta name="theme-color" content="#222425">
   <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="/styles/notebook.css">
   <link rel="stylesheet" href="/styles/markdown.css">
   <link rel="stylesheet" href="/styles/studio.css">
+  <link rel="stylesheet" href="/styles/review.css">
+  <link rel="stylesheet" href="/styles/settings.css">
   <link rel="stylesheet" href="/styles/overlays.css">
 </head>
 <body>
@@ -76,6 +78,7 @@
       <div id="desk-center" class="desk-center">
         <div id="module-bar" class="module-bar" hidden>
           <nav id="stage-tabs" class="stage-tabs" aria-label="模块工作区">
+            <button type="button" data-stage="overview" aria-pressed="false">概览</button>
             <button type="button" data-stage="discuss" aria-pressed="true">讨论</button>
             <button type="button" data-stage="read" aria-pressed="false">阅读</button>
             <button type="button" data-stage="notes" aria-pressed="false">我的笔记</button>

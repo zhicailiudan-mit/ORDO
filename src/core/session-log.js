@@ -72,6 +72,20 @@ export async function hasJournalWork(directory, after = 0) {
   return (await readJournal(directory, { after, limit: 1 })).turns.length > 0;
 }
 
+export function reviewTurns(directory, { start = '', end = '', id, datesOnly = false } = {}) {
+  return readSnapshot(directory, 0, async (file, through) => {
+    const result = [];
+    for await (const { event, seq } of records(file, 0, through, true)) {
+      if (event.kind !== 'complete' || (id && event.id !== id)) continue;
+      if (start && event.at < start || end && event.at >= end) continue;
+      const record = await turn(file, checked(event), seq, through);
+      if (record.mode !== 'EXAM') result.push(datesOnly ? event.at : { ...record, at: event.at });
+      if (id) break;
+    }
+    return result;
+  });
+}
+
 function excerpt(text, budget) {
   return text.length <= budget ? text : text.slice(0, budget / 2) + '…〔节选〕…' + text.slice(-budget / 2);
 }

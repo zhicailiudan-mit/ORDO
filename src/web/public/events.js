@@ -119,11 +119,12 @@ export function bindAppEvents({
       return;
     }
     if (!store.state || store.navView !== 'home' || store.authRequired || overlays.active || e.target.matches('input,textarea,button,summary,select')) return;
-    const cards = [...els.content.querySelectorAll('.module-card')];
+    const cards = [...els.content.querySelectorAll('.module-group[open] .module-card:not(:disabled)')];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       store.lobbyIndex = e.key === 'ArrowDown' ? Math.min(store.lobbyIndex + 1, cards.length - 1) : Math.max(store.lobbyIndex - 1, -1);
       cards.forEach((c, i) => c.classList.toggle('is-kbd-selected', i === store.lobbyIndex));
+      cards[store.lobbyIndex]?.scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (store.lobbyIndex >= 0 && cards[store.lobbyIndex]) cards[store.lobbyIndex].click();
@@ -144,7 +145,7 @@ export function bindAppEvents({
       }
       els.app.classList.toggle('kbd-open', window.innerHeight - h > 120);
     }
-    deskNav.syncResize(Boolean(store.state && !store.authRequired && store.state.mode !== 'EXAM' && !store.state.examRequest));
+    deskNav.syncResize(Boolean(store.state && !store.authRequired && store.state.mode !== 'EXAM' && !store.state.examRequest && store.navView !== 'settings'));
     inspector.sync();
     drafts.updateComposerHeightVar();
     if (!workbench.reviewing && store.stickToBottom && store.state?.module && store.stageTab === 'discuss') requestAnimationFrame(scrollToBottom);

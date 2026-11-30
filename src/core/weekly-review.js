@@ -1,11 +1,12 @@
 import { readdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { scanModules, isPrivateModule, readModule } from './modules.js';
+import { scanModules, isPrivateModule, readModule, findModule } from './modules.js';
 import { readNotes } from './notes.js';
-import { moduleLedger } from './workbench.js';
+import { examPasses } from './workbench.js';
+import { methodView } from './change-view.js';
 import { localDay } from './persona.js';
 import { snapshotFile, readScopedText, versionOf, failure, casEdit } from './cas-store.js';
-import { recentJournal } from './session-log.js';
+import { reviewTurns } from './session-log.js';
 import { readEvolution } from './evolution-store.js';
 
 const midnight = day => new Date(day + 'T00:00:00').toISOString();
@@ -52,10 +53,10 @@ export async function updateGap(module, id, input, guard = () => {}) {
   return { version: file.version };
 }
 
-async function moduleItems(module) {
-  const [notes, ledger, gaps, turns, book] = await Promise.all([
-    readNotes(module), moduleLedger(module), moduleGaps(module, { includeDismissed: true }),
-    recentJournal(module.directory), readEvolution(module.directory),
+async function moduleItems(module, range) {
+  const [notes, passes, gaps, turns, book] = await Promise.all([
+    readNotes(module), examPasses(module.directory, module.id, { limit: Infinity }), moduleGaps(module, { includeDismissed: true }),
+    range?.skipTurns ? [] : reviewTurns(module.directory, range), readEvolution(module.directory),
   ]);
   const items = [];
   function add(kind, at, label, source, evidenceLevel, text) {
@@ -63,20 +64,27 @@ async function moduleItems(module) {
     items.push({ moduleId: module.id, kind, at: new Date(at).toISOString(), label, source, evidenceLevel, text });
   }
   for (const note of notes.items) {
+    if (/^review-\d{4}-\d\d-\d\d$/u.test(note.id)) continue;
     add('note', note.createdAt, note.judgment.slice(0, 100) || note.quote.slice(0, 100),
       { key: 'notes.md', id: note.id }, 'recorded', [note.quote, note.judgment].filter(Boolean).join('\n\n'));
   }
-  for (const evidence of ledger.evidence) {
+  for (const evidence of passes) {
     if (Number.isNaN(Date.parse(evidence.at))) continue;
-    const gapId = evidence.kind === 'GAP' ? gaps.find(gap => gap.topic === evidence.topic && gap.confirmedOn === evidence.at)?.id : null;
-    add(evidence.kind.toLowerCase(), midnight(evidence.at), evidence.topic,
-      { key: evidence.source, id: gapId ?? null }, 'independent', evidence.detail);
+    add('pass', midnight(evidence.at), evidence.topic, { key: evidence.source, id: null }, 'independent', evidence.detail);
   }
-  for (const method of ledger.methods) {
+  for (const gap of gaps) {
+    add('gap', midnight(gap.confirmedOn), gap.topic, { key: gap.source, id: gap.id }, 'independent', gap.detail);
+  }
+  for (const record of book.history) {
+    if (!record.file?.startsWith('skills/') && !['consolidation', 'global_promotion'].includes(record.kind)) continue;
+    const method = methodView(record);
     add('method', method.at, method.file, { key: 'sessions/evolution.json', id: method.id },
       'notApplicable', [method.reason, method.before, method.after].join('\n\n'));
   }
-  for (const turn of turns.filter(item => item.status === 'complete' && item.mode !== 'EXAM')) {
+  for (const turn of turns) {
+    const question = turn.user.trim();
+    add('discussion', turn.at, question.replace(/\s+/gu, ' ').slice(0, 100) || '附件讨论',
+      { key: 'sessions/active.jsonl', id: turn.id }, 'recorded', [question, turn.assistant].join('\n\n'));
     for (const skill of turn.skills ?? []) {
       add('delivery', turn.at, skill.path + ' · ' + skill.version, { key: skill.path, id: turn.id },
         'notApplicable', '实际投递：' + skill.path + ' @ ' + skill.version);
@@ -94,7 +102,7 @@ async function moduleItems(module) {
   });
   for (const entry of evidence.filter(item => item.isFile() && /^[a-zA-Z0-9_-]+\.md$/u.test(item.name))) {
     const key = 'evidence/' + entry.name;
-    if (ledger.evidence.some(item => item.source === key)) continue;
+    if (passes.some(item => item.source === key)) continue;
     const file = await snapshotFile(module.directory, key);
     const info = await lstat(file.path);
     const date = /^\d{4}-\d\d-\d\d/u.exec(entry.name)?.[0];
@@ -103,9 +111,9 @@ async function moduleItems(module) {
   return items;
 }
 
-export async function reviewItems(workspace) {
+async function reviewItems(workspace, range) {
   const modules = (await scanModules(workspace)).filter(module => !isPrivateModule(module));
-  return (await Promise.all(modules.map(moduleItems))).flat();
+  return (await Promise.all(modules.map(module => moduleItems(module, range)))).flat();
 }
 
 export async function weeklyReview(workspace, { weekOf = localDay() } = {}) {
@@ -115,7 +123,8 @@ export async function weeklyReview(workspace, { weekOf = localDay() } = {}) {
   end.setDate(end.getDate() + 7);
   const result = { weekStart: localDay(start), weekEndExclusive: localDay(end),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, work: [], methods: [], ability: [] };
-  const items = (await reviewItems(workspace)).filter(item => Date.parse(item.at) >= start && Date.parse(item.at) < end)
+  const items = (await reviewItems(workspace, { start: start.toISOString(), end: end.toISOString() }))
+    .filter(item => Date.parse(item.at) >= start && Date.parse(item.at) < end)
     .sort((a, b) => b.at.localeCompare(a.at));
   for (const { text, ...item } of items) {
     const section = ['pass', 'gap'].includes(item.kind) ? 'ability' : ['method', 'delivery', 'observation'].includes(item.kind) ? 'methods' : 'work';
@@ -125,7 +134,10 @@ export async function weeklyReview(workspace, { weekOf = localDay() } = {}) {
 }
 
 export async function reviewSource(workspace, moduleId, { key, id }) {
-  const item = (await reviewItems(workspace)).find(entry => entry.moduleId === moduleId && entry.source.key === key && entry.source.id === (id ?? null));
+  const module = await findModule(workspace, moduleId);
+  const range = key === 'sessions/active.jsonl' ? { id } : { skipTurns: key !== 'sessions/evolution.json' && !key.startsWith('skills/') };
+  const item = !isPrivateModule(module) && (await moduleItems(module, range))
+    .find(entry => entry.source.key === key && entry.source.id === (id ?? null));
   if (!item) throw failure(404, 'NOT_FOUND', '此回顾来源不存在。');
   return { moduleId, key, id: id ?? null, label: item.label, text: item.text.slice(0, 8192), line: null, truncated: item.text.length > 8192 };
 }

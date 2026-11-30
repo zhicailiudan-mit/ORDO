@@ -4,8 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {callHost} from '../web/resident-control.js';
 export function createWindow(kind,onHidden) {
   const win=new BrowserWindow({width:kind==='main'?1440:520,height:kind==='main'?960:360,minWidth:kind==='main'?840:360,
-    show:false,backgroundColor:'#17191b',title:kind==='main'?'ORDO':'快速记录',
-    ...(kind==='main'&&process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{height:40,color:'#17191b',symbolColor:'#eeeeee'}}:{}),
+    show:false,backgroundColor:'#222425',title:kind==='main'?'ORDO':'快速记录',
+    ...(kind==='main'&&process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{height:40,color:'#222425',symbolColor:'#f3f5f5'}}:{}),
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false,
       preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),partition:kind==='main'?'persist:ordo-desktop':'ordo-capture-'+randomUUID(),additionalArguments:['--ordo-window-kind='+kind]}});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));

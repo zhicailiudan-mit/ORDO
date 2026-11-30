@@ -96,7 +96,7 @@ export function createOverlays({
     if (!exam && s && Object.hasOwn(s, 'modelSettings')) {
       cmds.push({ g: '设置', t: '模型与推理强度', a: '/model', run: () => onOpenModel() });
     }
-    cmds.push({ g: '设置', t: getTheme() === 'dark' ? '切换浅色（暖纸）' : '切换深色（炭黑）', a: '', run: () => onToggleTheme() });
+    cmds.push({ g: '设置', t: getTheme() === 'dark' ? '切换浅色主题' : '切换深色主题', a: '', run: () => onToggleTheme() });
     return cmds;
   }
 

@@ -81,11 +81,13 @@ export function createModuleModals({ dialog, titleEl, bodyEl, closeBtn, onRefres
     idInput.addEventListener('input', () => { idTouched = Boolean(idInput.value.trim()); });
 
     const goalField = el('div', 'field');
-    goalField.append(el('label', '', '目标主干与验收边界（建议填写，不建无头收藏夹）'));
+    goalField.append(el('label', '', '目标（可选）'));
     const goalInput = el('textarea', 'field-textarea');
-    goalInput.placeholder = '先立主干再深挖（例如：读通进程调度与页表，能闭卷讲清上下文切换）。';
+    goalInput.placeholder = '想做到什么？';
     goalInput.style.minHeight = '76px';
-    goalField.append(goalInput);
+    const goalHelp = el('details', 'settings-detail');
+    goalHelp.append(el('summary', '', '怎样写目标'), el('p', 'studio-sub', '写下你要能独立完成的事和判断通过的标准。例如：能用 xv6 源码讲清上下文切换的保存边界。'));
+    goalField.append(goalInput, goalHelp);
 
     const errEl = el('p', 'panel-error'); errEl.hidden = true;
     const foot = el('div', 'confirm-actions');

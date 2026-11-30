@@ -31,7 +31,7 @@ function gaps(memory) {
   return rows.reverse();
 }
 
-async function examPasses(directory,moduleId) {
+export async function examPasses(directory,moduleId,{limit=20}={}) {
   const dir=join(directory,'evidence');
   const st=await lstat(dir).catch(err=>{if(err.code!=='ENOENT')throw err;});
   if(!st?.isDirectory())return [];
@@ -39,7 +39,7 @@ async function examPasses(directory,moduleId) {
     .map(f=>f.name).sort().reverse();
   const receipts=[];
   for(const name of files) {
-    if(receipts.length===20)break;
+    if(receipts.length===limit)break;
     const file=join(dir,name), entry=await lstat(file);
     if(!entry.isFile()||entry.nlink!==1||entry.size>64000)continue;
     const fd=await open(file,'r');

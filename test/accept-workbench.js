@@ -37,7 +37,7 @@ export async function verifyDirectoryLayout(page) {
     assert.equal(layout.overflow, false, '书桌首页不能出现横向溢出：'+JSON.stringify(layout));
     if (width >= 1280) {
       assert.ok(layout.navWidth >= 200, '宽屏桌面应展示左侧导航栏：'+JSON.stringify(layout));
-      assert.ok(layout.wrapWidth >= 760 && layout.wrapWidth <= 1160, '宽屏桌面书桌应舒展利用画布而非死锁在 720px：'+JSON.stringify(layout));
+      assert.ok(layout.wrapWidth >= 760 && layout.wrapWidth <= 1512, '宽屏总览应展开而不过分拉长：'+JSON.stringify(layout));
     } else if (width >= 840) {
       assert.ok(layout.navWidth >= 48, '分屏桌面保留紧凑左侧栏：'+JSON.stringify(layout));
     } else {

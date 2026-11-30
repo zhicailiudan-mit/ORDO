@@ -57,7 +57,8 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes('进化'),'手机不枚举私域');
       await page.goto(web.desktopURL());await shows('.module-list','进化');
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes(privateState));
-      await activate('[data-module-id="evolution"]');await shows('#model-label','hydrogen');await shows('#model-label','高');
+      await activate('[data-module-id="evolution"]');await activate('[data-browse-action="enter-discuss"]');
+      await shows('#model-label','hydrogen');await shows('#model-label','高');
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes('Codex'));
       assert.equal(threads,0,'进入模块本身不启动推理');
       const send=async text=>{
@@ -92,6 +93,7 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       const newFile=join(dir,'skills/next-step.md');
       await assert.rejects(readFile(newFile),{code:'ENOENT'});
       await activate('[data-module-id="evolution"]');await shows('#scope-label','evolution');
+      await activate('[data-browse-action="enter-discuss"]');
       await page.fill('#message-input','/evolve');await activate('#send-btn');await shows('.approval-text','next-step.md');
       await activate('#more-btn');await page.waitForSelector('#mobile-sheet',{state:'visible'});
       await page.evaluate(()=>[...document.querySelectorAll('#mobile-sheet button')].find(b=>b.textContent.includes('收尾本次'))?.click());
