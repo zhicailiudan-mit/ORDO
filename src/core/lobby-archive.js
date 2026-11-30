@@ -1,3 +1,4 @@
+import { isPrivateModule } from './modules.js';
 import { proposeArchive } from './archive.js';
 import { saveArchive } from './archive-files.js';
 import { savedProgress } from './progress.js';
@@ -75,10 +76,10 @@ export function lobbyArchive(s) {
       s.notice = '当前处于 EXAM 考核中，请先用 /exam end 结案落盘，或用 /exam abort 取消后再 /close。';
       return;
     }
-    if (!action.review || s.module.foreground?.provider === 'agy') {
+    if (!action.review || isPrivateModule(s.module)) {
       const current = s.dialogue, directory = s.module.directory;
       await s.refreshIfChanged();
-      const privateModule = s.module.foreground?.provider === 'agy' || s.routingChanged;
+      const privateModule = isPrivateModule(s.module) || s.routingChanged;
       let receipt = privateModule ? '已结束本次交流。' : '';
       if (current.completedTurns.length) {
         s.busy = s.closing = true; s.notice = '正在请本模块原会话收尾…'; s.onChange();
@@ -89,6 +90,7 @@ export function lobbyArchive(s) {
       if (s.stopped) return;
       if (current.lostTurns) receipt += ' 原先失联会话的原话保留，未另建线程补审。';
       const summary = privateModule ? '' : await savedProgress(directory);
+      s.receiptPrivate=privateModule;
       return s.returnAfterArchive([receipt, summary].filter(Boolean).join('\n\n'), privateModule ? null : s.review.changeReceipt);
     }
     const current = s.dialogue;

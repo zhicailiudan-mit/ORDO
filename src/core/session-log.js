@@ -14,13 +14,13 @@ export function createJournal(directory) {
       pending.set(id, start);
       return id;
     },
-    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note, updateBasis, turnState, episode } = {}) {
+    async finish(id, { text = '', interrupted = false, skills = [], modelRun, note, updateBasis, turnState, episode, evolvePaused = false } = {}) {
       const start = pending.get(id);
       if (!start) throw new Error('不能重复结算或结算其他会话的输入。');
       pending.delete(id);
       try {
         const range = await appendEvent(directory, { kind: interrupted ? 'interrupted' : 'complete', id, start, text, skills, modelRun, note, updateBasis,
-          ...(!interrupted && turnState && {turnState}), ...(!interrupted && episode && {episode}) });
+          ...(!interrupted && turnState && {turnState}), ...(!interrupted && episode && {episode}), ...(evolvePaused && {evolvePaused:true}) });
         return range[0] + range[1];
       } catch (error) { pending.set(id, start); throw error; }
     },
@@ -50,6 +50,7 @@ async function turn(file, event, seq, end) {
     skills: event.skills ?? [], ...(event.note && {note:event.note}), ...(event.modelRun && { modelRun: event.modelRun }), status: kind === 'input' ? 'unfinished' : kind, seq,
     ...(event.updateBasis && {updateBasis:event.updateBasis}),
     ...(event.turnState && {turnState:event.turnState}), ...(event.episode && {episode:event.episode}),
+    ...(event.evolvePaused && {evolvePaused:true}),
   };
 }
 
@@ -95,11 +96,12 @@ export function recentJournal(directory, { limit = 30, after = 0, settled = {} }
   });
 }
 
-export async function recoveryTurns(directory, after = 0, settled = {}) {
-  return (await recentJournal(directory, { limit: 4, after, settled })).map((t) => ({
+export async function recoveryTurns(directory, after = 0, settled = {}, { restricted = false } = {}) {
+  return (await recentJournal(directory, { limit: 4, after, settled }))
+    .filter(t => !restricted || t.status === 'complete' && t.mode !== 'EXAM').map((t) => ({
     mode: t.mode, status: t.status, user: excerpt(t.user, 640), assistant: excerpt(t.assistant, 1320),
     ...(t.attachments.length && { attachments: t.attachments.slice(0, 4).map(({ type, ref, path }) =>
-      ({ type, ref, path: excerpt(path ?? '', 180) })) }),
+      ({ type, ref, ...(!restricted && { path: excerpt(path ?? '', 180) }) })) }),
   }));
 }
 

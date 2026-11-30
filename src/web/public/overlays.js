@@ -15,7 +15,7 @@ const ICONS = {
 };
 
 export function createOverlays({
-  els, getState, getWorkbench, isBlocked, onSelectModule, onLeaveLobby, onConfirmClose,
+  els, getState, getWorkbench, getDesk, isBlocked, onSelectModule, onLeaveLobby, onConfirmClose,
   onSendCmd, onOpenModel, onToggleTheme, getTheme, onCloseOther,
 }) {
   let active = '', pIdx = 0, pItems = [], toastTimer = null;
@@ -45,15 +45,36 @@ export function createOverlays({
   }
 
   function buildCommands() {
-    const s = getState(), wb = getWorkbench(), inMod = Boolean(s?.module), exam = locked(s);
-    const caps = s?.capabilities || {}, cmds = [];
+    const s = getState(), wb = getWorkbench(), desk = getDesk?.() || {};
+    const inMod = Boolean(s?.module), exam = locked(s), caps = s?.capabilities || {}, cmds = [];
+    const curBrowse = desk.browseModuleId || s?.module;
+
+    if (curBrowse && !exam) {
+      cmds.push({ g: '当前模块工作区', t: '讨论', a: 'stage:discuss', run: () => desk.setStage?.('discuss') });
+      cmds.push({ g: '当前模块工作区', t: '阅读本地资料', a: 'stage:read', run: () => desk.setStage?.('read') });
+      cmds.push({ g: '当前模块工作区', t: '我的笔记', a: 'stage:notes', run: () => desk.setStage?.('notes') });
+      cmds.push({ g: '当前模块工作区', t: '右栏 · 四层记忆编辑', a: 'inspector:memory', run: () => desk.openInspector?.('memory') });
+      cmds.push({ g: '当前模块工作区', t: '右栏 · 方法编辑与启停', a: 'inspector:methods', run: () => desk.openInspector?.('methods') });
+      if (caps.manage) cmds.push({ g: '当前模块工作区', t: '模块设置（引擎 / 导出 / 归档）', a: 'settings', run: () => desk.openModuleSettings?.(curBrowse) });
+    }
     if (inMod) {
-      if (caps.exam && !exam) cmds.push({ g: '本模块', t: '闭卷自测', a: '/exam', run: () => wb.openExam() });
-      if (exam) cmds.push({ g: '本模块', t: '本场自测（交卷 / 放弃）', a: '/exam end', run: () => wb.openExam() });
-      if (!exam && caps.goalMap) cmds.push({ g: '本模块', t: wb.view === 'route' ? '回到对话' : '学习路线', a: '', run: () => wb.view === 'route' ? wb.backToStream() : wb.openRoute() });
-      if (!exam && (caps.ledger || caps.profile)) cmds.push({ g: '本模块', t: '方法变化', a: '/evolve', run: () => caps.ledger ? wb.openMethods() : onSendCmd('/evolve') });
-      if (!exam && caps.profile) cmds.push({ g: '本模块', t: '个人近况', a: '/profile', run: () => onSendCmd('/profile') });
-      if (!exam) cmds.push({ g: '本模块', t: '收尾本次', a: '/close', run: () => openCloseDialog() });
+      if (caps.exam && !exam) cmds.push({ g: '本模块会话', t: '闭卷自测', a: '/exam', run: () => wb.openExam() });
+      if (exam) cmds.push({ g: '本模块会话', t: '本场自测（交卷 / 放弃）', a: '/exam end', run: () => wb.openExam() });
+      if (!exam && caps.goalMap) cmds.push({ g: '本模块会话', t: wb.view === 'route' ? '回到对话' : '学习路线', a: '', run: () => wb.view === 'route' ? wb.backToStream() : wb.openRoute() });
+      if (!exam && (caps.ledger || caps.profile)) cmds.push({ g: '本模块会话', t: '方法变化', a: '/evolve', run: () => caps.ledger ? wb.openMethods() : onSendCmd('/evolve') });
+      if (!exam && caps.profile) cmds.push({ g: '本模块会话', t: '个人近况', a: '/profile', run: () => onSendCmd('/profile') });
+      if (!exam) cmds.push({ g: '本模块会话', t: '收尾本次', a: '/close', run: () => openCloseDialog() });
+    }
+    if (!exam) {
+      cmds.push({ g: '研究书桌', t: '我的书桌（首页）', a: '/list', run: () => desk.goHome?.() || onLeaveLobby() });
+      if (caps.manage) {
+        cmds.push({ g: '研究书桌', t: '新建研究模块', a: 'new', run: () => desk.openNewModule?.() });
+        cmds.push({ g: '研究书桌', t: '导入模块包', a: 'import', run: () => desk.openImportModule?.() });
+      }
+      cmds.push({ g: '研究书桌', t: '方法库', a: 'methods', run: () => desk.openGlobal?.('methods') });
+      cmds.push({ g: '研究书桌', t: '我的画像', a: 'persona', run: () => desk.openGlobal?.('persona') });
+      cmds.push({ g: '研究书桌', t: '本周回顾', a: 'weekly', run: () => desk.openGlobal?.('weekly') });
+      cmds.push({ g: '研究书桌', t: '桌面与快捷键设置', a: 'settings', run: () => desk.openGlobal?.('settings') });
     }
     if (isLocalDesktopOrigin() && !exam) {
       if (inMod) {
@@ -68,9 +89,8 @@ export function createOverlays({
     }
     if (!exam) {
       for (const m of s?.modules || []) {
-        if (m.id !== s.module) cmds.push({ g: '前往', t: m.name || m.id, a: '/use ' + m.id, run: () => onSelectModule(m.id) });
+        if (m.id !== s.module) cmds.push({ g: '前往模块', t: m.name || m.id, a: '/use ' + m.id, run: () => onSelectModule(m.id) });
       }
-      if (inMod) cmds.push({ g: '前往', t: '返回大厅（暂离保活）', a: '/list', run: () => onLeaveLobby() });
       cmds.push({ g: '卫生', t: '查看卫生台账', a: '/incident list', run: () => onSendCmd('/incident list') });
     }
     if (!exam && s && Object.hasOwn(s, 'modelSettings')) {

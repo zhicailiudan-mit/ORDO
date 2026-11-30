@@ -32,6 +32,7 @@ export function createWorkbench({ getState, submit, putDraft, render, gate, auth
     themeBtn.title = next === 'dark' ? '切换浅色（暖纸）' : '切换深色（炭黑）';
     const meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.content = next === 'dark' ? '#0f0f0e' : '#f6f4ef';
+    window.dispatchEvent(new CustomEvent('ordo:theme', { detail: next }));
   }
   function toggleTheme() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';

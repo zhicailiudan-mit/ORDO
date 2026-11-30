@@ -22,7 +22,7 @@ const WRITING_TARGET_B = {
 async function verifyPwaShellAssets(baseUrl) {
   const pubDir = fileURLToPath(new URL('../src/web/public/', import.meta.url));
   const sw = await (await fetch(baseUrl + '/sw.js')).text();
-  assert.match(sw, /ordo-shell-0\.5\.0-[a-f0-9]{8}/u);
+  assert.match(sw, /ordo-shell-\d+\.\d+\.\d+-[a-f0-9]{8}/u);
   const listed = new Set(JSON.parse(/const SHELL_ASSETS = new Set\((\[[^;]+\])\);/u.exec(sw)[1]));
   const files = await readdir(pubDir, { recursive:true });
   for (const name of files) {

@@ -6,7 +6,7 @@ import { openWeb } from '../src/web/http.js';
 import { withWorkspace } from './workspace-fixture.js';
 import { profileMarker } from '../src/core/profile.js';
 
-// Exercise the actual phone page. The model sees only synthetic material; it cannot make a network request.
+// A phone never sees a private module. Its local desktop owner can use the same narrow viewport.
 export function verifyEvolutionWeb(page, {activate,shows}) {
   return withWorkspace(async workspace=>{
     const dir=join(workspace,'modules/evolution'), vault=join(workspace,'person.md');
@@ -53,7 +53,9 @@ export function verifyEvolutionWeb(page, {activate,shows}) {
       }});
     const web=await openWeb(p,{workspace,port:0,deviceTrust:async()=>'fixture-phone'});
     try {
-      await page.goto(web.url);await shows('.module-list','进化');
+      await page.goto(web.url);await shows('.module-list','操作系统');
+      assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes('进化'),'手机不枚举私域');
+      await page.goto(web.desktopURL());await shows('.module-list','进化');
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes(privateState));
       await activate('[data-module-id="evolution"]');await shows('#model-label','hydrogen');await shows('#model-label','高');
       assert.ok(!(await page.evaluate(()=>document.body.innerText)).includes('Codex'));

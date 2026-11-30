@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { skillStampTargets } from './skills.js';
 import { memoryTopics } from './memory-topics.js';
 
-const globalFiles = ['operator.md', 'memory.md', 'focus.md', 'hygiene.md', 'incidents.json', 'quotes.md'];
+const globalFiles = ['persona.md', 'operator.md', 'memory.md', 'focus.md', 'hygiene.md', 'incidents.json', 'quotes.md'];
 
 export async function workspaceStamp(workspace, modules, active) {
   const skillTargets = await skillStampTargets(workspace, active?.directory);
@@ -15,7 +15,7 @@ export async function workspaceStamp(workspace, modules, active) {
     ...modules.flatMap(({ directory }) => ['module.yaml', 'state.md'].map((file) => join(directory, file))),
     ...(active ? ['memory.md', 'memory', 'goal.md', 'evidence', 'quotes.md', ...topics.map(t=>'memory/'+t.topic+'.md')].map((file) => join(active.directory, file)) : []),
   ];
-  return (await Promise.all(files.map(async (file) => {
+  return new Date().toDateString()+'|'+(await Promise.all(files.map(async (file) => {
     try {
       const { mtimeNs, ctimeNs, size } = await stat(file, { bigint: true });
       return `${mtimeNs}:${ctimeNs}:${size}`;

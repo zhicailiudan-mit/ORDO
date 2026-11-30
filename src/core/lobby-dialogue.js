@@ -1,3 +1,4 @@
+import { isPrivateModule } from './modules.js';
 import { liveIncidentNotice, openIncidents, recordAutoIncidents } from './incidents.js';
 
 export function lobbyDialogue(s) {
@@ -15,7 +16,7 @@ export function lobbyDialogue(s) {
       result = await current.speak(input, (text) => { s.reply = text; s.onChange(); }, attachments, {
         mode: s.exam ? 'EXAM' : s.module.id === 'ops' && openIncidents(s.incidents).length ? 'GATE' : 'EXPLORE',
         boundSkills: s.exam ? [s.exam.gate] : [], excerpt,
-        index: !s.exam && s.module.foreground?.provider !== 'agy' ? {
+        index: !s.exam && !isPrivateModule(s.module) ? {
           skills: s.mounted.loadedSkills.map(s => s.contextPath), resources: Object.keys(s.module.resources ?? {}),
           context: [...(s.mounted.hasGoal ? ['goal.md · 目标摘要与标题索引'] : []), 'state.md · 当前断点', ...(s.mounted.hasMemory ? ['memory.md · 模块记忆'] : [])],
         } : undefined,
@@ -30,6 +31,7 @@ export function lobbyDialogue(s) {
     } finally {
       s.reply = '';
     }
+    if (isPrivateModule(s.module) || s.module.evolvePaused) return;
     if ((!result.flags.length && !result.reopens.length) || s.stopped) return;
     try {
       const update = await recordAutoIncidents(s.workspace, result.flags, result.reopens);

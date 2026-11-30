@@ -1,7 +1,8 @@
-/* ORDO v0.5.0 — Design Tokens (Precision Personal Research Notebook) */
+/* ORDO V1.0.0 — Design Tokens (Desktop-First Three-Column Research Desk) */
 :root,
 html[data-theme="dark"] {
   --bg: #0f0f0e;
+  --nav-bg: #131312;
   --raise: #171715;
   --raise-2: #201f1c;
   --inset: #0b0b0a;
@@ -37,10 +38,11 @@ html[data-theme="dark"] {
   --sans: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
-  --col: 680px;
-  --lobby-col: 720px;
-  --route-col: 880px;
-  --bar-h: 52px;
+  --bar-h: 48px;
+  --ordo-title-pad-r: 14px;
+  --nav-w: 240px;
+  --insp-w: 400px;
+  --prose-measure: 72ch;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --vv-height: 100dvh;
   --vv-top: 0px;
@@ -50,11 +52,12 @@ html[data-theme="dark"] {
 
 html[data-theme="light"] {
   --bg: #f6f4ef;
+  --nav-bg: #f0ede5;
   --raise: #fffefb;
-  --raise-2: #efece4;
-  --inset: #f0ede5;
-  --line: #e4e0d6;
-  --line-2: #cfcabe;
+  --raise-2: #ebe7de;
+  --inset: #edeae1;
+  --line: #e2ddd2;
+  --line-2: #ccc6b9;
 
   --t1: #1b1a17;
   --t2: #46443e;
@@ -82,6 +85,11 @@ html[data-theme="light"] {
   --scrim: rgba(30, 28, 24, 0.28);
   --shadow: 0 18px 48px rgba(40, 34, 20, 0.16), 0 2px 6px rgba(40, 34, 20, 0.08);
   color-scheme: light;
+}
+
+html[data-native-overlay] {
+  --bar-h: env(titlebar-area-height, 44px);
+  --ordo-title-pad-r: max(144px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 144px)) + 8px));
 }
 
 @keyframes pulse-soft {

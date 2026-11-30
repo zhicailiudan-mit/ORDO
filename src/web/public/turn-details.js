@@ -7,6 +7,8 @@ const tag = (name, cls, text) => {
   return e;
 };
 
+const cleanPrefix = (v, re) => String(v || '').replace(re, '').trim();
+
 export function drawLearningFocus(node, state) {
   const t = !state.exam && !state.examRequest && state.mode !== 'EXAM' && !state.approval && hasLearningTarget(state.learningTarget)
     ? state.learningTarget : null;
@@ -39,14 +41,16 @@ export function drawBrief(section, state) {
   const brief = state.brief;
   section.hidden = !brief || state.exam || state.examRequest || state.mode === 'EXAM';
   if (section.hidden) { section.replaceChildren(); section.dataset.key = ''; return; }
-  const key = JSON.stringify([state.module, brief.checkpoint, brief.status, brief.goal]);
+  const nextAct = cleanPrefix(brief.nextAction || brief.checkpoint, /^(?:下一步|NEXT)\s*[:：]\s*/iu);
+  const title = cleanPrefix(brief.title || brief.status, /^STATUS\s*:\s*/iu);
+  const goal = cleanPrefix(brief.goalLabel || brief.goal, /^(?:方向|目标|GOAL)\s*[:：]\s*/iu);
+  const key = JSON.stringify([state.module, nextAct, title, goal]);
   if (key === section.dataset.key) return;
   section.dataset.key = key;
   section.replaceChildren();
   const meta = tag('div', 'intro-meta');
   const seen = new Set();
-  for (const [label, value] of [['断点', brief.checkpoint], ['状态', brief.status], ['目标', brief.goal]]) {
-    const clean = String(value || '').replace(/^STATUS\s*:\s*/iu, '').trim();
+  for (const [label, clean] of [['断点', nextAct], ['当前', title], ['目标', goal]]) {
     if (!clean || seen.has(clean)) continue;
     seen.add(clean);
     const item = tag('span');

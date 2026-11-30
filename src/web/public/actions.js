@@ -84,7 +84,6 @@ export function createActions({ store, els, drafts, conn, closeGate, onSoftSync,
     return ok;
   }
 
-  // Left-top < button: pure keepalive return to Lobby (never settles, preserves unsent draft in parkedDrafts).
   function leaveToLobby() {
     const s = store.state;
     if (closeGate().blocked || !s?.module) return;
@@ -97,7 +96,6 @@ export function createActions({ store, els, drafts, conn, closeGate, onSoftSync,
     });
   }
 
-  // Right-side "收尾" confirm: settles current session & returns to Lobby.
   function settleAndClose() {
     const s = store.state;
     if (closeGate().blocked || !s?.module) return;
@@ -130,23 +128,28 @@ export function createActions({ store, els, drafts, conn, closeGate, onSoftSync,
     if (store.actionBusy || s?.busy || s?.approval || store.connStatus !== 'connected' || !s?.module) return;
     const targetModule = s.module, targetRevision = s.closeRevision, targetScope = draftScope(s);
     const rawText = els.messageInput.value, text = rawText.trim(), pendingAttachment = drafts.attached;
-    if (!text && !pendingAttachment) return;
+    const pendingExcerpt = drafts.excerpt?.moduleId === targetModule ? drafts.excerpt : null;
+    if (!text && !pendingAttachment && !pendingExcerpt) return;
 
     if (pendingAttachment && /^\/(?:close|list|quit)(?:\s|$)/iu.test(text)) {
       store.localError = '导航命令不能附带图片，请先移除图片。';
       onSoftSync(); return;
     }
-    if (!pendingAttachment && text === '/close') {
-      if (!hasCloseSupport(s)) { store.localError = '此版本请点左上角返回大厅。'; onSoftSync(); return; }
+    if (pendingExcerpt && text.startsWith('/')) {
+      store.localError = '携带摘录时不能发送斜杠命令，请先移除摘录。';
+      onSoftSync(); return;
+    }
+    if (!pendingAttachment && !pendingExcerpt && text === '/close') {
+      if (!hasCloseSupport(s)) { store.localError = '此版本请点左上角返回书桌。'; onSoftSync(); return; }
       await exitModule('close', { targetModule, targetRevision, scoped: true, clearDraft: true, expectedText: rawText, expectedAttachment: null });
       return;
     }
-    if (!pendingAttachment && text === '/list' && hasCloseSupport(s)) {
+    if (!pendingAttachment && !pendingExcerpt && text === '/list' && hasCloseSupport(s)) {
       await exitModule('list', { targetModule, targetRevision, scoped: true, clearDraft: true, expectedText: rawText, expectedAttachment: null });
       return;
     }
 
-    const fp = draftFingerprint(targetModule, text, pendingAttachment);
+    const fp = draftFingerprint(targetModule, text, pendingAttachment, pendingExcerpt?.token || '');
     const actionId = drafts.pendingSend?.fingerprint === fp ? drafts.pendingSend.id : uid();
     drafts.pendingSend = { fingerprint: fp, id: actionId, module: targetModule, text, hadImage: Boolean(pendingAttachment) };
 
@@ -159,8 +162,10 @@ export function createActions({ store, els, drafts, conn, closeGate, onSoftSync,
       }
       const payload = { id: actionId, action: 'send', module: targetModule, closeRevision: targetRevision, text };
       if (imageId) payload.imageId = imageId;
+      if (pendingExcerpt?.token) payload.excerptToken = pendingExcerpt.token;
       await postAction(payload);
       drafts.clearDraftIfMatching(targetScope, rawText, pendingAttachment);
+      if (pendingExcerpt) drafts.clearExcerpt();
       if (drafts.pendingSend?.id === actionId) drafts.pendingSend = null;
       store.stickToBottom = true;
       requestAnimationFrame(() => onScrollBottom());

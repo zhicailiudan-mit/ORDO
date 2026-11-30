@@ -1,3 +1,5 @@
+import { isPrivateModule,engineOf,trustedEngineering } from './modules.js';
+import { personaContext } from './persona.js';
 import { createProfileDesk } from './profile.js';
 import { loadModuleContext, readFocus } from './context.js';
 import { createDialogue } from './dialogue.js';
@@ -10,8 +12,10 @@ import { formatRecovery, recoveryTurns } from './session-log.js';
 import { learningMaterialStamp } from './learning-target.js';
 import { readResumeCards } from './resume-card.js';
 
-const sameRoute = (a, b) => a && b && (a.foreground?.provider ?? 'codex') === (b.foreground?.provider ?? 'codex') && a.profile === b.profile;
-const sessionFields = ['module', 'dialogue', 'review', 'profile', 'mounted', 'body', 'baseContext', 'learningStamp', 'recovered', 'reviewHint', 'lastStamp', 'editWarning'];
+const routeIdentity = module => JSON.stringify({engine:engineOf(module),private:isPrivateModule(module),profile:module.profile,
+  privateGrant:module.privateGrant,disabledSkillFiles:module.disabledSkillFiles,recipe:module.recipe});
+const sameRoute = (a, b) => a && b && routeIdentity(a)===routeIdentity(b);
+const sessionFields = ['module', 'dialogue', 'review', 'profile', 'mounted', 'body', 'baseContext', 'learningStamp', 'recovered', 'reviewHint', 'lastStamp', 'editWarning','persona'];
 
 export function lobbySession(s) {
   async function refresh() {
@@ -23,12 +27,12 @@ export function lobbySession(s) {
     const next = await loadModuleContext(s.workspace, target, { managed: true });
     const visible = {
       id: target.id, name: target.name, status: next.status, foreground: target.foreground,
-      state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
+      checkpoint:next.checkpoint,engine:engineOf(target),private:isPrivateModule(target),evolvePaused:target.evolvePaused??false, state: next.state, hasMemory: next.hasMemory, hasGoal: Boolean(next.goal), loadedSkills: next.skills,
       goalDigest: next.goal?.digest,
     };
     return {
       ...next, learningStamp: await learningMaterialStamp(target.directory, next.skills),
-      visible: { ...visible, ...await s.describeModule?.(target, visible) }
+      visible: { ...visible, ...await s.describeModule?.(target, visible), checkpointProjection:next.checkpoint,statusLine:next.checkpoint.title,checkpoint:next.checkpoint.nextAction??'' }
     };
   }
 
@@ -47,9 +51,10 @@ export function lobbySession(s) {
     const nextReview = await moduleReview(s.workspace, target.directory);
     const stamp = await workspaceStamp(s.workspace, s.modules, target);
     const [next, nextQuotes, history] = await Promise.all([s.readMount(target), readQuotePools(s.workspace, target),
-    target.foreground?.provider === 'agy' ? [] : recoveryTurns(target.directory, nextReview.book.cursor, nextReview.book.closures)]);
+    isPrivateModule(target) ? [] : recoveryTurns(target.directory, nextReview.book.cursor, nextReview.book.closures,
+      { restricted: engineOf(target) !== 'codex' || !trustedEngineering(target) })]);
     if (s.stopped) return;
-    s.module = target;
+    s.module = target; s.receiptPrivate=false;s.persona=await personaContext(s.workspace,target);
     s.review = nextReview;
     s.recovered = formatRecovery(history);
 
@@ -68,9 +73,9 @@ export function lobbySession(s) {
     const desk = s.profile;
     s.dialogue = createDialogue({
       workspace: s.workspace, directory: s.module.directory, context: s.baseContext, stewardContext: next.stewardContext, connect: s.connect,
-      learning: target.id !== 'ops' && target.foreground?.provider !== 'agy',
+      learning: target.id !== 'ops' && !isPrivateModule(target), moduleConfig:()=>s.module,
       foreground: () => s.module.foreground, proposeProfile: desk?.propose,
-      retrieveProfile: target.foreground?.provider === 'agy' && desk?.retrieve
+      retrieveProfile: engineOf(target)==='agy' && (target.privateGrant?.profileTopics?.length || target.foreground?.provider==='agy') && desk?.retrieve && (args=>{if(target.privateGrant&&!target.privateGrant.profileTopics.includes(args.topic))throw Error('此档案话题未获授权。');return desk.retrieve(args);})
     });
     s.body = moduleWelcome(s.module, next);
     s.onChange();
@@ -83,8 +88,8 @@ export function lobbySession(s) {
     const [nextModules, nextIncidents] = await readOverview(s.workspace);
     const current = s.module && nextModules.find(({ id }) => id === s.module.id);
     if (s.module && !current) throw new Error(`当前模块 ${s.module.id} 的 module.yaml 不可用。`);
-    s.routingChanged = Boolean(s.module && ((s.module.foreground?.provider ?? 'codex') !== (current.foreground?.provider ?? 'codex') || s.module.profile !== current.profile));
-    if (s.routingChanged) throw new Error('模块的提供方或档案目标已更换。请先 /list 回大厅再进入，原话已保存。');
+    s.routingChanged = Boolean(s.module && !sameRoute(s.module,current));
+    if (s.routingChanged) {await s.dialogue?.close();throw new Error('模块的提供方或资料授权已更换。请先 /list 回大厅再进入，原话已保存。');}
     const [next, nextQuotes] = await Promise.all([current && s.readMount(current), readQuotePools(s.workspace, current)]);
     const focus = next ? next.focus : (await Promise.all([readFocus(s.workspace), readHygiene(s.workspace)]))[0];
     [s.modules, s.incidents] = [nextModules, nextIncidents];
@@ -93,6 +98,8 @@ export function lobbySession(s) {
     if (next) {
       s.module = current;
       s.mounted = { ...next.visible, recent: s.mounted?.recent };
+      const persona=await personaContext(s.workspace,current);
+      if(persona!==s.persona) {await s.dialogue.close();s.persona=persona; await s.mount(current);return;}
       const context = [next.context, s.recovered].filter(Boolean).join('\n\n');
       if (next.learningStamp !== s.learningStamp) s.dialogue.clearLearningTarget();
       s.learningStamp = next.learningStamp;

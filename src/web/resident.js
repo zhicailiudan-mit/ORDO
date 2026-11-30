@@ -29,6 +29,7 @@ async function ready(dir, oldPid, timeout = 14000) {
 }
 export async function startResident(dir = residentDir, module, preference) {
   const c = await configuration(dir);
+  if(c.headless)return (await import('./resident-launcher.js')).ensureResident({dir,workspace:c.workspace,port:c.port});
   let terminal = await live(c);
   if (!terminal) {
     try {
@@ -47,6 +48,7 @@ export async function attachIfEnabled(module, dir = residentDir) {
   const s = await startResident(dir,module);
   console.log('ORDO 已常驻：' + s.url + '\n关闭查看窗口或按 Ctrl+\\ 分离，手机保持连接。');
   if (!process.stdin.isTTY || !process.stdout.isTTY) return true;
+  if(c.headless) {await (await import('./resident-attach.js')).attachResidentTerminal(dir,c.workspace);return true;}
   if (module && s.module !== module) console.log('保留现有会话；可在大厅手动选择模块。');
   const viewer = spawn(c.hc,['attach',s.address],{stdio:'inherit'});
   const code = await new Promise((ok,fail) => viewer.once('error',fail).once('exit',ok));
@@ -92,7 +94,10 @@ async function host(dir) {
 }
 export async function restartResident(dir = residentDir) {
   const first = await callHost(dir,'restart');
-  if (first.blocked) return {queued:true,reason:first.blocked};
+  if (first.blocked) {
+    const config=await configuration(dir);
+    return config.headless?{queued:false,blocked:first.blocked}:{queued:true,reason:first.blocked};
+  }
   return ready(dir,first.pid);
 }
 // One-shot migration for an already-running host that cannot itself guard an
@@ -122,6 +127,7 @@ export async function waitForLobbyRestart(pid, dir=residentDir) {
 }
 export async function replaceResident(dir = residentDir) {
   const c = await configuration(dir);
+  if(c.headless)return restartResident(dir);
   for (;;) {
     const s = await callHost(dir,'replace');
     if (s.queued) throw Error('宿主已有维护请求，请先等它结束。');

@@ -58,13 +58,19 @@ export async function readGoal(directory) {
   }
   const lines = source.split(/\r\n?|\n/u);
   const { headings, summary } = indexOfGoal(lines);
-  if (summary) return { path, headings, digest: digestOf(summary), anchored: true };
+  if (summary) {
+    const offset=lines.findIndex(l=>l.trim()===start)+1;
+    return { path, headings, digest: digestOf(summary), anchored: true,
+      digestLines:summary.map((text,i)=>({text,line:offset+i+1})) };
+  }
   const section = headings.findLast(({ level }) => level === '##');
   const following = section && headings.find(({ line }) => line > section.line);
   const tail = section && lines.slice(section.line, following ? following.line - 1 : undefined);
   const digest = tail?.some((line) => line.trim() && !/^\s*<!--/u.test(line))
     ? digestOf(lines.slice(section.line - 1, following ? following.line - 1 : undefined)) : digestOf(lines.slice(0, 15));
-  return { path, headings, digest, anchored: false };
+  const offset=tail?.some(l=>l.trim()&&!/^\s*<!--/u.test(l)) ? section.line-1 : 0;
+  return { path, headings, digest, anchored: false,
+    digestLines:lines.slice(offset,offset+15).map((text,i)=>({text,line:offset+i+1})) };
 }
 
 export function formatGoal(goal) {

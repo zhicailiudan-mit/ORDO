@@ -42,7 +42,7 @@ test('静态缓存自动递归清单与 SemVer 内容哈希：子目录、模板
     await writeFile(join(dir,path),text);
   const sw=async()=>String((await readShell(dir))('sw.js'));
   const cache=text=>/const SHELL_CACHE = "([^"]+)";/u.exec(text)[1];
-  const first=await sw();assert.match(cache(first),/^ordo-shell-0\.5\.0-[a-f0-9]{8}$/u);
+  const first=await sw();assert.match(cache(first),/^ordo-shell-\d+\.\d+\.\d+-[a-f0-9]{8}$/u);
   const assets=JSON.parse(/const SHELL_ASSETS = new Set\((\[[^;]+\])\);/u.exec(first)[1]);
   assert.deepEqual(assets,['/','/extra.css','/index.html','/styles/test.css']);
   assert.equal(cache(await sw()),cache(first),'相同输入稳定');

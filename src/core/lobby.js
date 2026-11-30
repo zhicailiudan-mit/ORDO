@@ -1,3 +1,4 @@
+import { isPrivateModule,engineOf } from './modules.js';
 import { openModuleSession } from '../adapters/module-session.js';
 import { resolveOpenTarget } from './open-target.js';
 import { workspaceStamp } from './workspace-refresh.js';
@@ -14,7 +15,7 @@ import { lobbyDialogue } from './lobby-dialogue.js';
 
 export async function openLobby(workspace, { connect = openModuleSession, openFile, describeModule, initialModule } = {}) {
   const s = { workspace, connect, openFile, describeModule, desks: new Map(), baseContext: '', recovered: '', reviewHint: '', body: '', notice: '', reply: '', busy: false, stopped: false, onChange: () => { }, briefVersion: 0 };
-  s.agentName = () => s.module?.foreground?.provider === 'agy' ? 'agy' : 'Codex';
+  s.agentName = () => s.module ? ({codex:'Codex',claude:'Claude',agy:'agy'}[engineOf(s.module)]??'本地') : 'ORDO';
   Object.assign(s, lobbyView(s));
   Object.assign(s, lobbySession(s));
   Object.assign(s, lobbyExam(s));
@@ -42,7 +43,7 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
         return;
       }
       case 'exam':
-        if (s.module.foreground?.provider === 'agy') { s.notice = '私人交流模块不进行 EXAM 考核。'; return; }
+        if (isPrivateModule(s.module)) { s.notice = '私人交流模块不进行 EXAM 考核。'; return; }
         if (learningTarget !== undefined) {
           if (action.action !== 'start' || action.topic || attachments?.length || !sameLearningTarget(learningTarget, s.dialogue.learningTarget))
             throw Error('学习范围已变化，请重新预览当前目标。');
@@ -136,7 +137,8 @@ export async function openLobby(workspace, { connect = openModuleSession, openFi
   }
   return {
     snapshot: s.snapshot,
-    turnChange(id) { return s.module && !s.exam && !s.examRequest && !s.routingChanged && s.module.foreground?.provider !== 'agy' ? s.review?.changeFor(id) ?? null : null; },
+    async releaseModule(id) {if(s.module?.id===id){await s.release();s.module=s.mounted=undefined;await s.showLobby();s.onChange();}else if(s.parked?.module.id===id){await s.parked.dialogue.close();s.parked=undefined;}},
+    turnChange(id) { return s.module && !s.exam && !s.examRequest && !s.routingChanged && !isPrivateModule(s.module) ? s.review?.changeFor(id) ?? null : null; },
     turnInput(id) { return !s.exam && !s.examRequest && !s.routingChanged && s.module ? s.dialogue?.readTurnInput(id) ?? null : null; },
     listen(listener) {
       s.onChange = listener;

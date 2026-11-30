@@ -85,7 +85,7 @@ test('resumeCard 冷态选 active/state 最新工程模块，私域即使最新�
   await utimes(join(os,'sessions/active.jsonl'),3000,3000);
   const p=await createPresenter(workspace,{refreshEvery:0}),b=bridge(p);
   try {
-    assert.deepEqual(b.snapshot().resumeCard,{moduleId:'os',name:'操作系统',status:'ORDO_M1_CONTEXT_OK',checkpoint:'下一步：查验状态交接。',
+    assert.deepEqual(b.snapshot().resumeCard,{moduleId:'os',name:'操作系统',title:'ORDO_M1_CONTEXT_OK',summary:'',nextAction:'查验状态交接。',goalRef:{file:'goal.md',line:5},goalLabel:'能解释新机制',status:'ORDO_M1_CONTEXT_OK',checkpoint:'查验状态交接。',
       goal:'能解释新机制',hasGoal:true,canExam:true,live:false,unsettledTurns:0});
     for(const id of ['private','evolution']) {
       const m=b.snapshot().modules.find(m=>m.id===id);assert.equal(m.locked,true);assert.equal(m.status,'');assert.equal(m.live,false);

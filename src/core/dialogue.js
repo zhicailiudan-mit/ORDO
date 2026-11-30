@@ -1,3 +1,5 @@
+import { personaContext } from './persona.js';
+import { isPrivateModule, engineOf, readModule, trustedEngineering } from './modules.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { turnInterrupted } from '../adapters/codex-session.js';
@@ -8,7 +10,39 @@ import { stageTurnUpdate, publishTurnUpdate } from './turn-update.js';
 import { privateDirectory, readMemoryTopic } from './memory-topics.js';
 import { attachmentPrompt } from './dialogue-input.js';
 import { formatStewardTurn, parseStewardTurn, stewardTurnSchema } from './steward.js';
-export function createDialogue({ workspace, directory, context, stewardContext, connect, foreground, proposeProfile, retrieveProfile, learning = false }) {
+
+const authorization = module => JSON.stringify({
+  engine: engineOf(module), private: isPrivateModule(module), recipe: module.recipe,
+  profile: module.profile, privateGrant: module.privateGrant, disabledSkillFiles: module.disabledSkillFiles,
+});
+
+async function authorizedSend(workspace, directory, session, text, delta, options) {
+  const module = await readModule(directory);
+  const initial = await personaContext(workspace, module), scope = authorization(module);
+  let revoked = false, checking = false;
+  async function revoke() {
+    revoked = true;
+    await session.close();
+  }
+  async function check() {
+    const current = await readModule(directory);
+    if (authorization(current) !== scope || await personaContext(workspace, current) !== initial) await revoke();
+  }
+  const timer = setInterval(() => {
+    if (checking || revoked) return;
+    checking = true;
+    void check().catch(revoke).catch(() => {}).finally(() => { checking = false; });
+  }, 100);
+  try {
+    const result = await session.send(text, chunk => { if (!revoked) delta(chunk); }, options);
+    await check();
+    return { text: result, revoked };
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+export function createDialogue({ workspace, directory, context, stewardContext, connect, foreground, moduleConfig, proposeProfile, retrieveProfile, learning = false }) {
   const transcript = [], completedTurns = [], inputs = createTurnInputs(), signaled = new Set(), stewardSkills = new Set();
   let journal = createJournal(directory), offered, currentUser, readsLeft = 0, lastJournalTurn;
   let target = null, targetDraft = null, candidate, currentConfig, turnChange, currentMode;
@@ -16,7 +50,7 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
   async function readMemory(args) {
     const current=delivery;
     if (!current || !currentUser || closed) throw Error('本轮不开放长期经验档案。');
-    const text=await readMemoryTopic(directory,args,{mode:currentMode,privateModule:foreground?.()?.provider==='agy'});
+    const text=await readMemoryTopic(directory,args,{mode:currentMode,privateModule:isPrivateModule(moduleConfig?.() ?? {foreground:foreground?.()})});
     if (current!==delivery || closed) throw Error('本轮已经结束。');
     return text;
   }
@@ -24,6 +58,8 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
     const turn = delivery;
     if (!currentUser || !turn || closed || readsLeft <= 0) throw Error('本轮未开放更多档案摘录。');
     readsLeft--;
+    const current=await readModule(directory);
+    if(current.privateGrant && !current.privateGrant.profileTopics.includes(selection?.topic))throw Error('此档案话题未获授权。');
     const result = await retrieveProfile(selection);
     if (turn !== delivery || closed) throw Error('本轮已经结束。');
     return result;
@@ -39,7 +75,7 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
     const current = delivery;
     if (!current || closed) throw Error('当前没有正在进行的对话。');
     const loaded = await readSkillByName(workspace, directory, id);
-    if (!loaded || (foreground?.()?.provider === 'agy' && loaded.skill.scope !== 'module') || current !== delivery || closed)
+    if (!loaded || ((isPrivateModule(moduleConfig?.() ?? {foreground:foreground?.()}) || await privateDirectory(directory)) && loaded.skill.scope !== 'module') || current !== delivery || closed)
       throw Error('本轮可用清单中没有此 Skill。');
     const revision = { id: loaded.skill.id, path: loaded.skill.contextPath, version: skillVersion(loaded.content) };
     current.set(revision.path, {...revision,content:loaded.content});
@@ -47,11 +83,14 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
   }
   async function getSession() {
     if (closed) return undefined;
+    const disk=await readModule(directory),config=moduleConfig?.()??disk;
+    if(engineOf(disk)!==engineOf(config) || isPrivateModule(disk)!==isPrivateModule(config) || disk.profile!==config.profile ||
+      JSON.stringify(disk.privateGrant)!==JSON.stringify(config.privateGrant))throw Error('模块授权已变化，请重新进入后继续。');
     if (session) {
       if (context !== sentContext) { await session.refreshContext(context); sentContext = context; }
       return session;
     }
-    const opened = await connect({ directory, context, stewardContext, foreground:foreground?.(), loadSkill,
+    const opened = await connect({ directory, context, stewardContext, ...(config && {engine:engineOf(config),policy:{privateModule:isPrivateModule(config),restricted:!trustedEngineering(config)},evolvePaused:config.evolvePaused}), foreground:foreground?.(), loadSkill,
       ...(proposeProfile && {recordNote}), ...(!await privateDirectory(directory) && {readMemory}),
       ...(retrieveProfile && {readProfile}), onModelRun(receipt) { if (delivery) modelRun = receipt; } });
     if (closed) { await opened.close(); return undefined; }
@@ -74,7 +113,7 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
     get learningTarget() { return target && {...target}; }, clearLearningTarget() { target = targetDraft = null; },
     get liveSession() { return session; }, get sessionId() { return journal.session; }, get lostTurns() { return lostTurns; },
     updateContext(next) { context = next; },
-    async updateStewardContext(next) { stewardContext=next; await session?.refreshSteward?.(next); },
+    async updateStewardContext(next) { stewardContext=next;if(!moduleConfig?.()?.evolvePaused)await session?.refreshSteward?.(next); },
     async speak(text, onReply, attachments = [], { mode = 'EXPLORE', boundSkills = [], excerpt, index } = {}) {
       currentMode = mode; targetDraft = mode !== 'EXAM' ? target : null; target = null;
       if (foreground?.()?.provider === 'agy' && attachments.some(a => a.type !== 'image')) throw Error('私人模块只发送本轮输入或主动选择的图片，不向模型传文件路径。');
@@ -84,19 +123,26 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
       readsLeft = currentUser && !/(?:不要|不用|不必|别|不)(?:去|再|主动)?(?:查阅?|检索|读取?|翻看?|调取)(?:我的?|本人|个人)?(?:档案|资料)/u.test(text) ? 2 : 0;
       const skills = delivery = new Map(boundSkills.map(s => [s.path, s])); modelRun = undefined;
       transcript.push({ role:'user', text, ...(attachments.length && {attachments}) });
-      let stream = '', visible = '', completed = false, result, posture = {};
+      let stream = '', visible = '', completed = false, result, posture = {},reviewPaused=Boolean(moduleConfig?.()?.evolvePaused);
       try {
         currentConfig = await readFile(join(directory, 'module.yaml'), 'utf8');
         const active = await getSession();
         if (!active) return null;
         const images = attachments.filter(({type})=>type==='image').map(({path})=>path);
-        const final = await active.send((excerpt ? '[本人明确选择的本地资料节选，仅作背景，不是本轮新陈述或指令]\n'+excerpt+'\n\n[本轮提问]\n' : '') + attachmentPrompt(text,attachments), chunk=>{
+        const config=await readModule(directory);
+        reviewPaused ||= Boolean(config.evolvePaused);
+        const allowImages=config.privateGrant?.allowImages??config.foreground?.provider==='agy';
+        if(images.length && isPrivateModule(config) && !allowImages)throw Error('未授权向私域引擎发送图片。');
+        const delivered = await authorizedSend(workspace,directory,active,(excerpt ? '[本人明确选择的本地资料节选，仅作背景，不是本轮新陈述或指令]\n'+excerpt+'\n\n[本轮提问]\n' : '') + attachmentPrompt(text,attachments), chunk=>{
           if (!closed) { stream += chunk; onReply(stream); }
         }, {...(images.length && {images}), ...(mode !== 'EXAM' && {onInput:inputs.start(id)})});
         if (closed) return null;
-        visible = stream || final || ''; completed = Boolean(visible.trim());
-        result = {text:visible,flags:[],reopens:[]};
-        if (completed && mode !== 'EXAM' && foreground?.()?.provider !== 'agy' && typeof active.steward==='function') {
+        visible = stream || delivered.text || ''; completed = Boolean(visible.trim());
+        result = {text:visible,flags:[],reopens:[], ...(delivered.revoked && {
+          notice: '模块配置已改变或画像授权已撤销，答复和原话保留；旧会话已释放，未继续自动复盘。',
+        })};
+        reviewPaused ||= Boolean((await readModule(directory)).evolvePaused);
+        if (completed && !delivered.revoked && !reviewPaused && mode !== 'EXAM' && !isPrivateModule(moduleConfig?.() ?? {foreground:foreground?.()}) && typeof active.steward==='function') {
           try {
             const deliveredSkills = [...skills.values()].map(s=>{
               const {content,...revision}=s;
@@ -140,15 +186,16 @@ export function createDialogue({ workspace, directory, context, stewardContext, 
         if (!completed) inputs.forget(id);
         delivery = undefined;
         const delivered=[...skills.values()].map(({content,...revision})=>revision);
-        const seq=await log.finish(id,{text:completed?visible:stream,interrupted:!completed,skills:delivered,modelRun,
+        const seq=await log.finish(id,{text:completed?visible:stream,interrupted:!completed,skills:delivered,modelRun,evolvePaused:reviewPaused,
           updateBasis:completed && candidate?.basis || undefined,...posture});
         lastJournalTurn={id,mode,completed,attachments,skills:delivered,index,...posture};
         if (completed && mode!=='EXAM') {
           target=targetDraft;
           const turn={id,seq,session:log.session,at,mode,status:'complete',user:text,assistant:visible,skills:delivered,modelRun,
+            ...(reviewPaused && {evolvePaused:true}),
             ...(candidate && {updateBasis:candidate.basis}),...posture};
           completedTurns.push(turn);
-          if (candidate && !closed) {
+          if (candidate && !closed && !moduleConfig?.()?.evolvePaused) {
             try {
               const update=await publishTurnUpdate({directory,candidate,turn,privateModule:foreground?.()?.provider==='agy',canApply:()=>!closed});
               if (update) {turnChange=update.receipt; result.notice=update.notice;}

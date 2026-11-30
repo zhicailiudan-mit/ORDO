@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixture } from './v1-fixture.js';
+import { validate } from '../src/web/request-guards.js';
+import { createPresenter } from '../src/tui/presenter.js';
+import { withWorkspace } from './workspace-fixture.js';
+import { recentJournal } from '../src/core/session-log.js';
+import { createJournal, recoveryTurns } from '../src/core/session-log.js';
+import { readModule, moduleDetail } from '../src/core/modules.js';
+
+test('引擎预览是纯本地计划；正本漂移拒应用，应用后仍不创建模型进程', () => fixture(async ({ workspace, request }) => {
+  let module = (await request('/api/modules', 'POST', { id: 'reading', name: '阅读', recipe: 'reading' })).data;
+  assert.match(module.permissionLabel, /受限只读/u);
+  const choice = { expectedVersion: module.version, engine: 'claude', model: null, effort: null, privateGrant: null };
+  let preview = await request('/api/modules/reading/engine-preview', 'POST', choice);
+  assert.equal(preview.status, 200); validate('EnginePreview', preview.data);
+  assert.ok(preview.data.carry.some(item => item.ref === 'state.md'));
+  await writeFile(join(workspace, 'modules/reading/state.md'), 'STATUS: 已由另一窗口修改\n');
+  const stale = await request('/api/modules/reading/engine-apply', 'POST', { expectedVersion: module.version, previewToken: preview.data.previewToken });
+  assert.equal(stale.status, 409); assert.equal(stale.data.code, 'STALE');
+  assert.equal((await request('/api/modules/reading')).data.engine, 'codex');
+  preview = await request('/api/modules/reading/engine-preview', 'POST', choice);
+  const applied = await request('/api/modules/reading/engine-apply', 'POST', { expectedVersion: module.version, previewToken: preview.data.previewToken });
+  assert.equal(applied.status, 200); assert.equal(applied.data.engine, 'claude');
+  assert.match(applied.data.permissionLabel, /无工具/u);
+  validate('ModuleDetail', applied.data);
+  assert.equal((await request('/api/state')).data.provider, null);
+}));
+
+test('详情权限说明区分受信工程、受限引擎和纯本地记录，且属于正式机器契约', () => withWorkspace(async workspace => {
+  for (const id of ['os', 'ops']) {
+    const detail = await moduleDetail(await readModule(join(workspace, 'modules', id)));
+    validate('ModuleDetail', detail);
+    assert.equal(detail.permissionLabel, '本机受信工程权限（与当前系统账户同权）');
+  }
+  const path = join(workspace, 'modules/os/module.yaml');
+  await writeFile(path, 'name: 本地阅读\nengine: null\n');
+  const detail = await moduleDetail(await readModule(join(workspace, 'modules/os')));
+  validate('ModuleDetail', detail); assert.match(detail.permissionLabel, /纯本地.*不连接模型/u);
+}));
+
+test('引擎计划绑定缺失资产与全局方法目录，受限接续不带考场、断轮或本机附件路径', () => fixture(async ({ workspace, request }) => {
+  const module = (await request('/api/modules', 'POST', { id: 'reading', name: '阅读', recipe: 'reading' })).data;
+  const directory = join(workspace, 'modules/reading');
+  const journal = createJournal(directory);
+  const id = await journal.begin({ text: '普通完成轮', attachments: [{ type: 'image', ref: 'image #1', path: 'C:/private/attachment.png' }] });
+  await journal.finish(id, { text: '有界原话', interrupted: false, skills: [] });
+  const exam = await journal.begin({ text: 'EXAM_SECRET', mode: 'EXAM', attachments: [] });
+  await journal.finish(exam, { text: 'EXAM_ANSWER', interrupted: false, skills: [] });
+  await journal.begin({ text: 'UNFINISHED_SECRET', attachments: [] });
+  const recovered = JSON.stringify(await recoveryTurns(directory, 0, {}, { restricted: true }));
+  assert.match(recovered, /普通完成轮/u); assert.doesNotMatch(recovered, /EXAM_|UNFINISHED_|C:\/private/u);
+  const choice = { expectedVersion: module.version, engine: 'claude', model: null, effort: null, privateGrant: null };
+  const preview = async () => request('/api/modules/reading/engine-preview', 'POST', choice);
+  let plan = await preview(); assert.equal(plan.status, 200);
+  assert.ok(plan.data.carry.some(item => item.kind === 'turn'));
+  assert.ok(plan.data.carry.some(item => item.ref === 'global/operator.md'));
+  await writeFile(join(directory, 'goal.md'), '# 新建目标\n下一件小事\n');
+  assert.equal((await request('/api/modules/reading/engine-apply', 'POST', { expectedVersion: module.version, previewToken: plan.data.previewToken })).status, 409);
+  plan = await preview();
+  await mkdir(join(workspace, 'global/skills'));
+  await writeFile(join(workspace, 'global/skills/added.md'), '# 新增方法\n');
+  assert.equal((await request('/api/modules/reading/engine-apply', 'POST', { expectedVersion: module.version, previewToken: plan.data.previewToken })).status, 409);
+}));
+
+test('同源、JSON、角色、重复 query 和 EXAM 门禁覆盖所有资产改写方法', () => fixture(async ({ workspace, p, phone, request }) => {
+  let module = (await request('/api/modules', 'POST', { id: 'study', name: '学科', recipe: 'study' })).data;
+  assert.equal((await request('/api/modules/study', 'PATCH', { expectedVersion: module.version, name: '改名' }, undefined, { Origin: 'https://evil.test' })).status, 403);
+  assert.equal((await request('/api/modules/study/archive', 'PUT', { expectedVersion: module.version, archived: true }, phone)).status, 403);
+  assert.equal((await request('/api/modules?includeArchived=true&includeArchived=false')).status, 400);
+  assert.equal((await request('/api/events?compact=1&compact=1')).status, 400);
+  assert.equal((await request('/api/ledger?module=study&module=study&revision=anything')).status, 400);
+  assert.equal((await request('/api/modules/study', 'PATCH', { expectedVersion: module.version, name: '改名' }, undefined, { 'Content-Type': 'text/plain' })).status, 415);
+  await mkdir(join(workspace, 'global/skills'));
+  await writeFile(join(workspace, 'global/skills/active-gate.md'), '闭卷门禁');
+  await p.refreshWorkspace(); await p.submit('/use study'); await p.submit('/exam');
+  assert.equal((await request('/api/assets?scope=module&moduleId=study')).status, 409);
+  assert.equal((await request('/api/weekly-review')).status, 409);
+  assert.equal((await request('/api/modules/study/notes', 'POST', { expectedVersion: null, id: 'n-blocked', anchor: null, quote: '', judgment: '不能绕过考核速记' })).status, 409);
+}));
+
+test('周回顾分账、来源白名单和 GAP 提醒 CAS 合并保留整份复盘账本', () => fixture(async ({ workspace, p, request }) => {
+  await request('/api/modules', 'POST', { id: 'study', name: '学科', recipe: 'study' });
+  const module = join(workspace, 'modules/study');
+  await writeFile(join(module, 'memory.md'), '<!-- ORDO:EXAM_GAP 2026-11-01 topic -->\n- 还未核对边界\n<!-- /ORDO:EXAM_GAP -->\n');
+  await mkdir(join(module, 'sessions'));
+  await writeFile(join(module, 'sessions/evolution.json'), JSON.stringify({ cursor: 0, pending: null, history: [], recent: [], sentinel: '保留已有账本字段' }));
+  await request('/api/modules/study/notes', 'POST', { expectedVersion: null, id: 'n-review', anchor: null, quote: '', judgment: '零模型速记' });
+  const review = await request('/api/weekly-review'); validate('Weekly', review.data);
+  assert.equal(review.data.work[0].evidenceLevel, 'recorded');
+  const source = await request('/api/modules/study/review-source?key=notes.md&id=n-review');
+  assert.equal(source.data.text, '零模型速记');
+  assert.equal((await request('/api/modules/study/review-source?key=module.yaml')).status, 404);
+  await p.refreshWorkspace(); await p.submit('/use study');
+  const state = (await request('/api/state')).data; validate('State', state);
+  const gap = state.gapReminders[0]; assert.ok(gap);
+  const saved = await request('/api/modules/study/gaps/' + gap.id, 'PUT', { expectedVersion: gap.version, action: 'snooze', dueOn: '2099-01-01' });
+  assert.equal(saved.status, 200);
+  assert.equal(JSON.parse(await readFile(join(module, 'sessions/evolution.json'), 'utf8')).sentinel, '保留已有账本字段');
+  assert.equal((await request('/api/modules/study/gaps/' + gap.id, 'PUT', { expectedVersion: gap.version, action: 'dismiss' })).status, 409);
+  assert.equal((await request('/api/state')).data.gapReminders.length, 0);
+}));
+
+test('暂停回合不在恢复后的原会话收尾中补审，普通原话仍可读', () => withWorkspace(async workspace => {
+  await writeFile(join(workspace, 'modules/os/module.yaml'), 'name: 学科\nevolvePaused: true\n');
+  const reviews = [];
+  const presenter = await createPresenter(workspace, { initialModule: 'os', refreshEvery: 0, connect: async () => ({
+    close() {}, refreshContext() {}, send(_text, delta) { delta('普通答复'); return '普通答复'; },
+    steward(text) { reviews.push(text); return JSON.stringify({ state: null, memories: [], proposal: null, observations: [] }); },
+  }) });
+  try {
+    await presenter.submit('暂停期间的专属原话'); assert.equal(reviews.length, 0);
+    await presenter.submit('/evolve on'); await presenter.submit('恢复之后的新问题');
+    await presenter.submit('/close'); assert.equal(reviews.length, 2);
+    assert.ok(reviews.every(text => !text.includes('暂停期间的专属原话')));
+    const turns = await recentJournal(join(workspace, 'modules/os'));
+    assert.equal(turns.find(turn => turn.user === '暂停期间的专属原话').evolvePaused, true);
+  } finally { await presenter.shutdown(); }
+}));
+
+test('安全存量 Unicode 方法可读但不可覆盖；CRLF 保护区经浏览器 LF 编辑不丢字节', () => fixture(async ({ workspace, request }) => {
+  await request('/api/modules', 'POST', { id: 'study', name: '学科', recipe: 'study' });
+  await mkdir(join(workspace, 'modules/study/skills'));
+  await writeFile(join(workspace, 'modules/study/skills/旧方法.md'), '# 可读旧方法\n');
+  const legacy = (await request('/api/asset?scope=module&moduleId=study&key=' + encodeURIComponent('skills/旧方法.md'))).data;
+  assert.equal(legacy.editable, false); assert.match(legacy.content, /可读/u);
+  const memory = '正文\r\n<!-- ORDO:EXAM_GAP 2026-11-01 topic -->\r\n- 已确认盲区\r\n<!-- /ORDO:EXAM_GAP -->\r\n';
+  await writeFile(join(workspace, 'modules/study/memory.md'), memory);
+  const path = '/api/asset?scope=module&moduleId=study&key=memory.md', original = (await request(path)).data;
+  assert.equal((await request(path, 'PUT', { expectedVersion: original.version, mode: 'text', content: memory.replaceAll('\r\n', '\n').replace('正文', '本人校订正文') })).status, 200);
+  assert.match(await readFile(join(workspace, 'modules/study/memory.md'), 'utf8'), /topic -->\r\n- 已确认盲区\r\n/u);
+}));

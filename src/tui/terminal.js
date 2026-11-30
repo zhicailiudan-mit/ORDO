@@ -215,6 +215,7 @@ export async function driveTerminal(lobby, { input = process.stdin, output = pro
   function keypress(text, key = {}) {
     pointer.cancel();
     const name = key.name;
+    if (resident && key.sequence === '\x1c') return wait.resolve();
     if (key.ctrl && (name === 'c' || name === 'd')) return resident ? showPointerNotice(resident.leaveHint) : wait.resolve();
     const view = lobby.snapshot();
     if (view.modelMenu) {

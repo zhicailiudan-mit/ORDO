@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createJournal } from '../src/core/session-log.js';
+import { createPresenter } from '../src/tui/presenter.js';
+import { openWeb } from '../src/web/http.js';
+import { withWorkspace } from './workspace-fixture.js';
+
+export async function verifyDeskV1Web(page, { shots = {} } = {}) {
+  const shot = async (k, w, h) => {
+    if (!shots[k]) return;
+    const raw = await page.cdp('Page.captureScreenshot', {
+      format: 'png', clip: { x: 0, y: 0, width: w, height: h, scale: 1 }, fromSurface: true,
+    });
+    await writeFile(shots[k], Buffer.from(raw.data, 'base64'));
+  };
+  const setView = async (w, h, m = false) => {
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, mobile: m, deviceScaleFactor: 1 });
+    await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: m });
+  };
+  const shows = async (s, n) => {
+    try { await page.waitForFunction(([sel, str]) => document.querySelector(sel)?.innerText.includes(str), [s, n], { timeout: 8000 }); }
+    catch (e) {
+      const txt = await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => '');
+      throw Error(`未显示 ${s} → ${n}，当前页面：${txt}`, { cause: e });
+    }
+  };
+  const noOverflow = async label => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `横向溢出：${label}`);
+
+  await withWorkspace(async workspace => {
+    const osDir = join(workspace, 'modules/os');
+    // External clean directory for real xv6-like C source registration (strictly outside workspace)
+    const extRoot = await mkdtemp(join(tmpdir(), 'ordo-desk-res-'));
+    await mkdir(join(extRoot, 'kernel'), { recursive: true });
+    const procLines = Array.from({ length: 100 }, (_, i) => {
+      const n = i + 1;
+      if (n === 72) return '  acquire(&child->lock);';
+      if (n === 73) return '  child->state = RUNNABLE; // ORDO_TARGET_LINE_73';
+      if (n === 74) return '  release(&child->lock);';
+      return `// kernel/proc.c line ${n}`;
+    }).join('\n') + '\n';
+    await writeFile(join(extRoot, 'kernel/proc.c'), procLines);
+
+    await writeFile(join(osDir, 'module.yaml'), [
+      'name: 操作系统',
+      'recipe: study',
+      'resources:',
+      `  xv6: ${JSON.stringify(extRoot)}`,
+      'resourceMeta:',
+      '  xv6:',
+      '    label: xv6',
+      '    kind: directory',
+    ].join('\n') + '\n');
+    await writeFile(join(osDir, 'state.md'), [
+      'STATUS: 进程调度与上下文切换边界核对——这是一段很长的旧版首行摘要，用来验证 V1 四字段投影不会把 200 字直接塞进大号粗体 H2 导致 9 行巨型标题压垮整个首屏，同时保证下一步和目标不会出现前缀重复。',
+      '下一步：对比 swtch() 与 trapret 的寄存器保存边界',
+    ].join('\n'));
+    await writeFile(join(osDir, 'goal.md'), '# 操作系统学习路线\n**最终目标：** 独立说清进程调度与页表隔离。\n## Phase 1：进程\n### 调度与锁\n**阶段目标：** 分清持锁与释放边界。\n**主要学习任务：**\n1. 进程状态迁移\n2. 调度器切出\n');
+    await writeFile(join(osDir, 'memory.md'), '<!-- ORDO:EXAM_GAP 2026-11-01 调度锁交接 -->\n- 未说明 child->lock 由调度器释放\n<!-- /ORDO:EXAM_GAP -->\n- 先看对象所有权再读函数细节\n');
+    await writeFile(join(osDir, 'skills/active-gate.md'), '闭卷独立作答。');
+    const journal = createJournal(osDir);
+    await journal.finish(await journal.begin({ text: '为什么 child->lock 不能由 fork 直接释放？' }), {
+      text: '因为子进程尚未完成上下文切入，对照 `xv6:kernel/proc.c:73`，必须由调度器在 `swtch()` 之后释放。\n\n```c xv6:kernel/proc.c\n72  acquire(&child->lock);\n73  child->state = RUNNABLE;\n74  release(&child->lock);\n```',
+    });
+
+    let modelCalls = 0;
+    const p = await createPresenter(workspace, {
+      refreshEvery: 0,
+      connect: async () => ({
+        async close() {}, refreshContext() {},
+        async send(text, emit) { modelCalls++; const r = `收到：${text.slice(0, 24)}`; emit(r); return r; },
+      }),
+    });
+    const web = await openWeb(p, { workspace, port: 0, deviceTrust: async () => null });
+
+    try {
+      await setView(1920, 1080, false);
+      await page.goto(web.desktopURL());
+      await page.evaluate(() => {
+        window.__cspErrors = [];
+        document.addEventListener('securitypolicyviolation', e => {
+          const fromSelf = !e.sourceFile || e.sourceFile.startsWith(location.origin);
+          if (fromSelf || /^(?:style|script|font|worker)-src/u.test(e.violatedDirective)) {
+            window.__cspErrors.push(e.violatedDirective + ':' + e.blockedURI);
+          }
+        });
+        window.addEventListener('error', e => window.__cspErrors.push('ERR:' + e.message));
+      });
+
+      // 1. Wide 1920x1080 Home ("我的书桌"): Left Rail + 2-column Hero + Engine card + clean 4-field projection
+      await shows('.home-title', '我的书桌');
+      await shows('#desk-nav', '操作系统');
+      await shows('.resume-card', '对比 swtch() 与 trapret');
+      await shows('.desk-side-card', '本地推理引擎');
+      await shows('.desk-side-card', 'Claude Code');
+      const homeCheck = await page.evaluate(() => {
+        const nav = document.querySelector('#desk-nav');
+        const wrap = document.querySelector('.lobby-wrap');
+        const meta = document.querySelector('.resume-meta')?.innerText || '';
+        return {
+          navW: nav.offsetWidth,
+          wrapW: wrap.offsetWidth,
+          dupNext: /下一步\s+下一步/.test(meta),
+          dupGoal: /目标\s+(?:方向|目标)[:：]/.test(meta),
+        };
+      });
+      assert.ok(homeCheck.navW >= 220, '1920px 桌面必须显示左侧导航栏');
+      assert.ok(homeCheck.wrapW >= 900, '1920px 书桌首页应舒展铺开：' + JSON.stringify(homeCheck));
+      assert.equal(homeCheck.dupNext, false, '不能出现「下一步 下一步：」重复前缀');
+      assert.equal(homeCheck.dupGoal, false, '不能出现「目标 方向：」重复前缀');
+      await noOverflow('1920-home');
+      await shot('desk1920Home', 1920, 1080);
+
+      // 2. Offline New Module Wizard (0 model calls)
+      await page.click('[data-home-action="new-module"]');
+      await shows('#modal-title', '新建研究模块');
+      await shows('#modal-body', '不建无头收藏夹');
+      await page.click('#modal-body [data-recipe="reading"]');
+      await page.fill('#modal-body input[placeholder*="操作系统"]', '论文精读');
+      await page.fill('#modal-body input[placeholder*="os-lab"]', 'papers');
+      await page.click('[data-modal-action="create-module"]');
+      await shows('#desk-nav', '论文精读');
+      assert.equal(modelCalls, 0, '离线创建模块不能调用任何模型');
+
+      // 3. Offline Notes CRUD
+      await page.click('#stage-tabs button[data-stage="notes"]');
+      await shows('#studio-view', '我的笔记');
+      await page.fill('[data-notes-input="quick-judgment"]', '离线速记：先画状态迁移再读源码');
+      await page.click('[data-notes-action="add"]');
+      await shows('#studio-view .note-card', '离线速记：先画状态迁移再读源码');
+
+      // 4. Right Resizable Inspector: CodeMirror 6 Asset Editor + 409 STALE CM6 MergeView + Draft Preservation
+      await page.click('#inspector-toggle');
+      await page.click('#inspector-tabs button[data-itab="memory"]');
+      await shows('#inspector-body', 'L0 模块断点');
+      await page.click('#inspector-body [data-mem-layer="memory"]');
+      await shows('#inspector-body', 'L1 热核记忆');
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-mem-input="memory.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')), undefined, { timeout: 8000 });
+      // Focus CM6 editor inside ShadowRoot & type real user draft
+      await page.evaluate(() => {
+        const cm = document.querySelector('[data-mem-input="memory.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content');
+        cm.focus();
+      });
+      await page.keyboard.type('我的未保存草稿内容（409不能丢）');
+      // External disk edit to force 409 STALE
+      await writeFile(join(workspace, 'modules/papers/memory.md'), '# 磁盘外部修改\n- 外部写入条目\n');
+      await page.click('#inspector-body [data-mem-action="save-text"]');
+      await shows('#inspector-body [data-stale-conflict="true"]', '409 STALE');
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-stale-conflict="true"] [data-cm-merge="memory.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-editor')), undefined, { timeout: 8000 });
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-mem-input="memory.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')), undefined, { timeout: 8000 });
+      const cmStaleState = await page.evaluate(() => {
+        const merge = document.querySelector('[data-stale-conflict="true"] [data-cm-merge="memory.md"] .ordo-codemirror')?.shadowRoot;
+        const ed = document.querySelector('[data-mem-input="memory.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')?.textContent || '';
+        return { hasMerge: Boolean(merge?.querySelector('.cm-editor')), draft: ed };
+      });
+      assert.equal(cmStaleState.hasMerge, true, '409 冲突必须挂载 CodeMirror 6 MergeViewer');
+      assert.ok(cmStaleState.draft.includes('我的未保存草稿内容（409不能丢）'), '409 STALE 必须完整保留 CM6 未保存草稿：' + cmStaleState.draft);
+
+      // Keyboard resize inspector resizer
+      await page.focus('#inspector-resizer');
+      await page.press('#inspector-resizer', 'End');
+      const inspW = await page.evaluate(() => document.querySelector('#desk-inspector').offsetWidth);
+      assert.ok(inspW >= 540, '键盘 End 应将右栏调至最大宽度 560px：' + inspW);
+
+      // 5. Skill Studio CM6 Editor + CM6 MergeViewer Diff
+      await page.click('#inspector-tabs button[data-itab="methods"]');
+      await shows('#inspector-body', '新建方法');
+      await page.fill('#inspector-body [data-method-input="new-skill"]', 'paper-check');
+      await page.click('#inspector-body [data-method-action="create"]');
+      await shows('#inspector-body [data-skill-editor="skills/paper-check.md"]', '编辑 skills/paper-check.md');
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-skill-input="skills/paper-check.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')), undefined, { timeout: 8000 });
+      await page.evaluate(() => {
+        document.querySelector('[data-skill-input="skills/paper-check.md"] .ordo-codemirror').shadowRoot.querySelector('.cm-content').focus();
+      });
+      await page.keyboard.type('补充第一性原理检查');
+      await page.click('#inspector-body [data-method-action="toggle-diff"]');
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-cm-merge="skills/paper-check.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-editor')), undefined, { timeout: 8000 });
+      const hasSkillMerge = await page.evaluate(() => Boolean(document.querySelector('[data-cm-merge="skills/paper-check.md"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-editor')));
+      assert.equal(hasSkillMerge, true, '方法编辑差异对照应渲染 CodeMirror 6 MergeViewer');
+
+      // 6. Module Settings: Cross-Engine Switch Preview
+      await page.click('#module-settings-btn');
+      await shows('#modal-title', '模块设置');
+      await shows('#modal-body', '推理引擎');
+      await page.click('[data-settings-action="preview-engine"]');
+      await shows('#modal-body .caps-table', '流式回复');
+      await page.click('#modal-close');
+
+      // 7. Enter live os module -> Click in-answer citation -> Auto-open Right Inspector "对照" with CM6 target line highlight!
+      await page.click('#desk-nav [data-nav-module="os"]');
+      await page.click('[data-browse-action="enter-discuss"]');
+      await shows('#content', '为什么 child->lock 不能由 fork 直接释放');
+      await page.click('#inspector-close');
+      assert.equal(await page.evaluate(() => document.querySelector('#desk-inspector').hidden), true);
+
+      // Click source citation in assistant reply -> resolves via /resolve-ref -> opens CM6 Viewer in Right Inspector & highlights line 73
+      await page.click('button.tok-gutter[data-source-ref="xv6:kernel/proc.c:73"]');
+      await page.waitForFunction(() => {
+        const sr = document.querySelector('#desk-inspector [data-pinned-viewer="cm6"] .ordo-codemirror')?.shadowRoot;
+        const hl = sr?.querySelector('.ordo-targetLine');
+        return Boolean(hl && hl.textContent.includes('ORDO_TARGET_LINE_73'));
+      }, undefined, { timeout: 8000 });
+      assert.equal(await page.evaluate(() => document.querySelector('#inspector-tabs button[data-itab="source"]')?.getAttribute('aria-pressed')), 'true');
+      await noOverflow('1920-cm6-ref');
+      await shot('desk1920Cm6Ref', 1920, 1080);
+
+      // Jump from Inspector "对照" -> Main Reader CM6 Viewer with line 73 highlighted
+      await page.click('#inspector-body [data-pin-action="jump-reader"]');
+      await page.waitForFunction(() => {
+        const sr = document.querySelector('#studio-view [data-reader-viewer="cm6"] .ordo-codemirror')?.shadowRoot;
+        const hl = sr?.querySelector('.ordo-targetLine');
+        return Boolean(hl && hl.textContent.includes('ORDO_TARGET_LINE_73'));
+      }, undefined, { timeout: 8000 });
+
+      // Switch back to discuss + check Route tab & Goal CM6 inline editor
+      await page.click('#stage-tabs button[data-stage="discuss"]');
+      await page.click('#inspector-tabs button[data-itab="route"]');
+      await shows('#inspector-body', '调度与锁');
+      await noOverflow('1920-three-col');
+      await shot('desk1920ThreeCol', 1920, 1080);
+      await page.click('#inspector-body [data-route-action="toggle-goal-edit"]');
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-goal-editor="cm6"] .ordo-codemirror')?.shadowRoot?.querySelector('.cm-content')), undefined, { timeout: 8000 });
+
+      // 8. My Persona Studio ("我的画像") & Weekly Review ("本周回顾")
+      await page.click('#desk-nav [data-nav-global="persona"]');
+      await shows('#studio-view', '我的画像');
+      await page.click('[data-persona-action="add"]');
+      await page.fill('#studio-view textarea', '先画所有权边界再讲细节');
+      await page.click('[data-persona-action="save"]');
+      await shows('#toast', '个人画像已保存');
+      await page.waitForFunction(() => document.querySelector('#studio-view textarea')?.value === '先画所有权边界再讲细节', undefined, { timeout: 8000 });
+
+      await page.click('#desk-nav [data-nav-global="weekly"]');
+      await shows('#studio-view', '本周回顾');
+      await shows('#studio-view .weekly-grid', '离线速记');
+      await page.click('#studio-view .weekly-item');
+      await shows('#studio-view [data-weekly-source="open"]', '离线速记：先画状态迁移再读源码');
+      await noOverflow('1920-weekly');
+      await shot('desk1920Weekly', 1920, 1080);
+
+      // 9. Split-screen 960x900 & Mobile 390x844 zero-overflow check
+      await page.click('#desk-nav [data-nav-module="os"]');
+      await shows('#content', '为什么 child->lock 不能由 fork 直接释放');
+      await setView(960, 900, false);
+      await noOverflow('960-split');
+      await shot('desk960Split', 960, 900);
+
+      await setView(390, 844, true);
+      await noOverflow('390-mobile');
+      await shot('desk390Mobile', 390, 844);
+
+      // 10. EXAM Amber Fortress teardown on desktop 1920x1080 + Zero CSP/runtime errors check
+      await setView(1920, 1080, false);
+      await page.click('#inspector-toggle');
+      assert.equal(await page.evaluate(() => document.querySelector('#desk-inspector').hidden), false);
+      await p.submit('/exam 1m 调度锁交接');
+      await shows('#exam-strip', '调度锁交接');
+      const examHidden = await page.evaluate(() => ({
+        nav: document.querySelector('#desk-nav').hidden,
+        insp: document.querySelector('#desk-inspector').hidden,
+        modBar: document.querySelector('#module-bar').hidden,
+        studio: document.querySelector('#studio-view').hidden,
+      }));
+      assert.deepEqual(examHidden, { nav: true, insp: true, modBar: true, studio: true }, 'EXAM 闭卷态必须收起左右两栏和资料区');
+      await p.submit('/exam abort');
+      await page.waitForFunction(() => document.querySelector('#exam-strip').hidden, undefined, { timeout: 8000 });
+      const cspErrors = await page.evaluate(() => window.__cspErrors || []);
+      assert.deepEqual(cspErrors, [], 'CodeMirror 6 与全流程不得触发任何 CSP 或运行时错误');
+      assert.equal(modelCalls, 1, '全流程仅闭卷开题调用 1 次模型，其余全为离线零调用');
+    } finally {
+      await web.close();
+      await p.shutdown();
+      await rm(extRoot, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 'ordo-desk-v1-');
+}
+
+if ((process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) || process.env.ORDO_RUN_V1_ACCEPT === '1') {
+  if (!globalThis.taskSpace) {
+    const code = `process.env.ORDO_RUN_V1_ACCEPT='1';process.env.ORDO_V1_SHOTS_DIR=${JSON.stringify(process.env.ORDO_V1_SHOTS_DIR || '')};await import('${import.meta.url}')`;
+    const r = spawnSync('ego-browser', ['nodejs', '-e', code], { stdio: 'inherit', windowsHide: true });
+    if (r.error) throw r.error;
+    process.exitCode = r.status ?? 1;
+  } else {
+    const task = await taskSpace('ORDO V1 Desk acceptance'), page = task.page('p1'), dir = process.env.ORDO_V1_SHOTS_DIR || '';
+    const shots = dir ? {
+      desk1920Home: join(dir, 'v1-1920-home.png'),
+      desk1920Cm6Ref: join(dir, 'v1-1920-cm6-ref.png'),
+      desk1920ThreeCol: join(dir, 'v1-1920-three-col.png'),
+      desk1920Weekly: join(dir, 'v1-1920-weekly.png'),
+      desk960Split: join(dir, 'v1-960-split.png'),
+      desk390Mobile: join(dir, 'v1-390-mobile.png'),
+    } : {};
+    if (dir) await mkdir(dir, { recursive: true });
+    try { await verifyDeskV1Web(page, { shots }); } finally { await task.finish({ keep: [] }); }
+    console.log('ORDO V1 桌面三栏研究书桌、CodeMirror 6 离线阅读/编辑/差异对照、点击引用原地跳行高亮、零 CSP 报错、多视口与 EXAM 琥珀堡垒均通过。');
+  }
+}

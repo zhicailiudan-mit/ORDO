@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {fixture} from './v1-fixture.js';
+import {validate} from '../src/web/request-guards.js';
+test('无模型阅读 PDF Range 与文本、摘录、修改判断、再打开定位',()=>fixture(async({root,workspace,web,desktop,request})=>{
+  const m=(await request('/api/modules','POST',{id:'reading',name:'阅读',recipe:'reading'})).data;
+  const source=join(root,'paper.pdf'),pdf='%PDF-1.7\n% fixture\n';await writeFile(source,pdf);
+  const owner=desktop.split('=')[1],selection=await web.issuePick(owner,'resource','reading',source);
+  let resources=await request('/api/modules/reading/resources','POST',{expectedVersion:m.version,pickToken:selection.pickToken,label:'样本文献'});
+  assert.equal(resources.status,201);validate('ResourceList',resources.data);
+  const r=resources.data.items[0],url='/api/modules/reading/resources/'+r.id+'/pdf?entry=';
+  const response=await fetch(web.url+url,{headers:{cookie:desktop,Range:'bytes=0-4'}});assert.equal(response.status,206);assert.equal(await response.text(),'%PDF-');
+  const version=response.headers.get('etag').replaceAll('"',''),anchor={kind:'pdf',resourceId:r.id,entry:'',sourceVersion:version,page:12};
+  let note=await request('/api/modules/reading/notes','POST',{expectedVersion:null,id:'n-demo',anchor,quote:'两组采用相同观察窗口。',judgment:'先核对条件。'});
+  assert.equal(note.status,201);validate('NoteResult',note.data);
+  note=await request('/api/modules/reading/notes/n-demo','PATCH',{expectedVersion:note.data.version,judgment:'补充自己的判断。'});assert.equal(note.status,200);
+  assert.deepEqual((await request('/api/modules/reading/notes/n-demo')).data.item.anchor,anchor);
+  const invalid=await fetch(web.url+url,{headers:{cookie:desktop,Range:'bytes=999-1000'}});assert.equal(invalid.status,416);
+  await writeFile(join(root,'code.txt'),'第一行\n第二行\n第三行\n');
+  const current=(await request('/api/modules/reading')).data,selected=await web.issuePick(owner,'resource','reading',join(root,'code.txt'));
+  resources=await request('/api/modules/reading/resources','POST',{expectedVersion:current.version,pickToken:selected.pickToken,label:'源码'});
+  const text=await request('/api/modules/reading/resources/'+resources.data.items[1].id+'/text?entry=&startLine=3&limit=1');assert.equal(text.data.lines[0],'第三行');
+  assert.equal((await request('/api/modules/reading/resources','POST',{expectedVersion:resources.data.version,pickToken:selected.pickToken,label:'重复选择'})).status,409);
+}));

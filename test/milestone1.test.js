@@ -41,19 +41,19 @@ test('单模块上下文只有全局规则、目标模块资料与指针', () =>
   assert.match(minimal, /\[外部资料路径\]\n无/);
 }));
 
-test('坏模块给出文件定位，不悄悄漏掉进度', () => withWorkspace(async (workspace) => {
+test('坏模块本机诊断并隔离，不阻断健康模块', () => withWorkspace(async (workspace) => {
   const directory = join(workspace, 'modules', 'os');
   const state = join(directory, 'state.md');
   await writeFile(state, '# 不是状态\n', 'utf8');
-  await assert.rejects(scanModules(workspace), /state\.md.*STATUS:/);
+  {const modules=await scanModules(workspace);assert.equal(modules.some(m=>m.id==='os'),false);assert.equal(modules.some(m=>m.id==='ops'),true);assert.equal(modules.problems[0].label,'os');}
   await writeFile(state, `${osStatus}\n${'\n'.repeat(30)}`, 'utf8');
-  await assert.rejects(scanModules(workspace), /state\.md.*30 行/);
+  {const modules=await scanModules(workspace);assert.equal(modules.some(m=>m.id==='os'),false);assert.equal(modules.some(m=>m.id==='ops'),true);assert.equal(modules.problems[0].label,'os');}
   await rm(state);
-  await assert.rejects(scanModules(workspace), /ENOENT.*state\.md/);
+  {const modules=await scanModules(workspace);assert.equal(modules.some(m=>m.id==='os'),false);assert.equal(modules.some(m=>m.id==='ops'),true);assert.equal(modules.problems[0].label,'os');}
   await writeFile(join(directory, 'module.yaml'), 'name: [', 'utf8');
-  await assert.rejects(scanModules(workspace), /module\.yaml.*YAML 解析失败/);
+  {const modules=await scanModules(workspace);assert.equal(modules.some(m=>m.id==='os'),false);assert.equal(modules.some(m=>m.id==='ops'),true);assert.equal(modules.problems[0].label,'os');}
   await writeFile(join(directory, 'module.yaml'), 'name: 模块\nforeground: {effort: high}\n');
-  await assert.rejects(scanModules(workspace), /module\.yaml.*foreground/);
+  {const modules=await scanModules(workspace);assert.equal(modules.some(m=>m.id==='os'),false);assert.equal(modules.some(m=>m.id==='ops'),true);assert.equal(modules.problems[0].label,'os');}
 }));
 
 test('启动 Codex 继承 stdio，以 Full Access 传递原样 prompt 和模块目录', async () => {

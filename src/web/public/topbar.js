@@ -1,5 +1,12 @@
 import { formatModelSummary } from './model-picker.js';
 
+const GLOBAL_TITLES = {
+  methods: '方法库',
+  persona: '我的画像',
+  weekly: '本周回顾',
+  settings: '设置',
+};
+
 export function parseHygiene(raw) {
   const text = String(raw ?? '').trim();
   const dirty = /dirty/i.test(text);
@@ -13,56 +20,75 @@ export function hasCloseSupport(state) {
   return (typeof rev === 'number' && Number.isFinite(rev)) || (typeof rev === 'string' && rev.length > 0);
 }
 
-function moduleTitleFor(state) {
-  const mod = state?.modules?.find(m => m.id === state.module);
-  return mod?.name || state?.module || '';
+function moduleTitleFor(state, moduleId) {
+  const mod = state?.modules?.find(m => m.id === moduleId);
+  return mod?.name || moduleId || '';
 }
 
-export function renderTopbar(els, { state, authRequired, connStatus, modelDisabledReason = '', closeDisabledReason = '', leaveDisabledReason = closeDisabledReason }) {
+export function renderTopbar(els, {
+  state, authRequired, connStatus, navView = 'home', browseModuleId = null,
+  inspectorOpen = false, modelDisabledReason = '', closeDisabledReason = '', leaveDisabledReason = closeDisabledReason,
+}) {
   const hygiene = state ? parseHygiene(state.hygiene) : null;
-  const inModule = Boolean(state && state.module);
+  const activeModId = state?.module || null;
+  const shownModId = navView === 'module' ? (browseModuleId || activeModId) : null;
+  const isLiveModule = Boolean(shownModId && shownModId === activeModId);
+  const inModule = Boolean(shownModId && !authRequired);
   const mode = String(state?.mode || 'EXPLORE').toUpperCase();
   const isExam = mode === 'EXAM' || Boolean(state?.examRequest);
-  const canClose = inModule && hasCloseSupport(state);
+  const canClose = isLiveModule && hasCloseSupport(state);
+  const showScope = Boolean(!authRequired && (shownModId || GLOBAL_TITLES[navView]));
 
   els.app.classList.toggle('is-dirty', Boolean(hygiene?.dirty));
   els.app.classList.toggle('is-exam', isExam);
-  els.app.classList.toggle('in-module', inModule && !authRequired);
+  els.app.classList.toggle('in-module', inModule);
 
-  // Back button (<) is pure leave-to-lobby (keepalive); hidden in Lobby and EXAM.
-  els.backBtn.hidden = authRequired || !inModule || isExam;
-  els.backBtn.disabled = Boolean(leaveDisabledReason);
-  els.backBtn.title = leaveDisabledReason || '返回大厅（暂离，不结束本次）';
+  if (els.navToggle) {
+    els.navToggle.hidden = authRequired || !state || isExam;
+  }
 
-  // Brand mark shown in Lobby/Auth; module name shown inside a module.
-  els.brandMark.hidden = Boolean(inModule && !authRequired);
+  // Back button (<): pure leave to Home (never settles active session).
+  els.backBtn.hidden = authRequired || !showScope || isExam;
+  els.backBtn.disabled = isLiveModule && Boolean(leaveDisabledReason);
+  els.backBtn.title = (isLiveModule && leaveDisabledReason) || '返回我的书桌（暂离，不结束本次）';
+
+  els.brandMark.hidden = Boolean(showScope);
   els.scopeLabel.textContent = '';
-  if (!authRequired && inModule) {
-    const title = moduleTitleFor(state);
+  if (!authRequired && shownModId) {
+    const title = moduleTitleFor(state, shownModId);
     const nameSpan = document.createElement('span');
     nameSpan.className = 'scope-name';
     nameSpan.textContent = title;
     els.scopeLabel.append(nameSpan);
-    if (title !== state.module) {
+    if (title !== shownModId) {
       const slug = document.createElement('span');
       slug.className = 'scope-slug';
-      slug.textContent = state.module;
+      slug.textContent = shownModId;
       els.scopeLabel.append(slug);
     }
-    if (mode === 'GATE') {
+    if (isLiveModule && mode === 'GATE') {
       const gate = document.createElement('span');
       gate.className = 'scope-mode-gate';
       gate.textContent = 'GATE';
       els.scopeLabel.append(gate);
     }
+  } else if (!authRequired && GLOBAL_TITLES[navView]) {
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'scope-name';
+    nameSpan.textContent = GLOBAL_TITLES[navView];
+    els.scopeLabel.append(nameSpan);
   }
 
-  // Right-side explicit "收尾" button (desktop only, separated from < back).
   els.closeBtn.hidden = authRequired || !canClose || isExam;
   els.closeBtn.disabled = Boolean(closeDisabledReason);
   els.closeBtn.title = closeDisabledReason || '收尾本次对话并整理断点';
 
-  // Connection pill only appears when offline or reconnecting.
+  if (els.inspectorToggle) {
+    els.inspectorToggle.hidden = authRequired || !shownModId || isExam;
+    els.inspectorToggle.setAttribute('aria-pressed', String(Boolean(inspectorOpen)));
+    els.inspectorToggle.title = inspectorOpen ? '收起右侧依据栏' : '展开右侧依据栏';
+  }
+
   if (!authRequired && (connStatus === 'offline' || connStatus === 'reconnecting')) {
     els.connPill.hidden = false;
     els.connPill.className = `conn-pill ${connStatus === 'offline' ? 'is-error' : 'is-reconnecting'}`;
@@ -71,19 +97,18 @@ export function renderTopbar(els, { state, authRequired, connStatus, modelDisabl
     els.connPill.hidden = true;
   }
 
-  // Management by exception: CLEAN stays silent; DIRTY lights up in vermilion.
   if (!authRequired && hygiene?.dirty) {
     els.hygienePill.hidden = false;
     els.hygienePill.textContent = '';
     const led = document.createElement('span');
     led.className = 'led';
     const match = hygiene.label.match(/\((\d+)\)/u);
+    els.hygienePill.title = '存在未闭环的工程卫生债——问题未彻底收口前不消红灯';
     els.hygienePill.append(led, document.createTextNode(match ? `卫生 ${match[1]}` : hygiene.label));
   } else {
     els.hygienePill.hidden = true;
   }
 
-  // Model chip now lives cleanly inside the Composer card (hidden in EXAM or auth).
   const showModel = Boolean(state && !authRequired && !isExam && Object.hasOwn(state, 'modelSettings'));
   els.modelBtn.hidden = !showModel;
   if (showModel) {

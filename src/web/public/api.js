@@ -7,10 +7,12 @@ export class AuthError extends Error {
 }
 
 export class ApiError extends Error {
-  constructor(message, status = 0) {
+  constructor(message, status = 0, { code = '', currentVersion = undefined } = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
+    this.currentVersion = currentVersion;
   }
 }
 
@@ -34,20 +36,28 @@ export function uid() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-async function readError(response, fallback) {
+async function readErrorPayload(response, fallback) {
   try {
     const data = await response.json();
-    if (data && typeof data.error === 'string' && data.error.trim()) return data.error.trim();
+    if (data && typeof data === 'object') {
+      const msg = typeof data.error === 'string' && data.error.trim() ? data.error.trim() : fallback;
+      return { message: msg, code: typeof data.code === 'string' ? data.code : '', currentVersion: Object.hasOwn(data, 'currentVersion') ? data.currentVersion : undefined };
+    }
   } catch { /* non-JSON body */ }
-  return fallback;
+  return { message: fallback, code: '', currentVersion: undefined };
 }
 
-async function parseJsonResponse(response, fallbackError) {
+async function readError(response, fallback) {
+  return (await readErrorPayload(response, fallback)).message;
+}
+
+export async function parseJsonResponse(response, fallbackError) {
   if (response.status === 401) {
     throw new AuthError(await readError(response, '未配对或会话已失效，请重新输入配对码。'));
   }
   if (!response.ok) {
-    throw new ApiError(await readError(response, `${fallbackError}（HTTP ${response.status}）`), response.status);
+    const err = await readErrorPayload(response, `${fallbackError}（HTTP ${response.status}）`);
+    throw new ApiError(err.message, response.status, { code: err.code, currentVersion: err.currentVersion });
   }
   const text = await response.text();
   if (!text) return {};
@@ -56,6 +66,24 @@ async function parseJsonResponse(response, fallbackError) {
   } catch {
     throw new ApiError('服务端返回了无效的数据。', response.status);
   }
+}
+
+export async function apiRequest(method, path, { query = null, body = undefined, signal = undefined, fallback = '请求失败' } = {}) {
+  const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null)) : '';
+  let response;
+  try {
+    response = await fetch(path + qs, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal,
+      ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new ApiError('无法连接到 ORDO，请检查本机服务状态。', 0);
+  }
+  return parseJsonResponse(response, fallback);
 }
 
 export async function fetchState(signal) {

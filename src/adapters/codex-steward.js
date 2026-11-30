@@ -1,12 +1,12 @@
 // A lazy, tool-free coprocessor on the Actor's existing App Server connection.
-export function codexSteward({ rpc, directory, disabledPaths, context, settings }) {
+export function codexSteward({ rpc, directory, disabledPaths, context, settings, restrictedConfig = {} }) {
   let threadId, opening, run, closed = false;
   async function start() {
     if (threadId) return;
     opening ??= rpc.request('thread/start', {
       cwd: directory, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true,
       developerInstructions: context,
-      config: { web_search: 'disabled', tools: { experimental_request_user_input: { enabled: false } },
+      config: { ...restrictedConfig, web_search: 'disabled', tools: { experimental_request_user_input: { enabled: false } },
         features: { shell_tool: false, unified_exec: false, goals: false, view_image: false, multi_agent: false },
         ...(disabledPaths.length && { skills: { config: disabledPaths.map(path => ({ path, enabled: false })) } }),
       },

@@ -23,7 +23,9 @@ export async function createPresenter(workspace, { connect = openModuleSession, 
   Object.assign(s, presenterConnection(s), presenterTurn(s));
   s.picker = createModelPicker(async () => {
     const scope = s.mounted;
-    const preset = s.core.snapshot().mounted?.foreground;
+    const mounted=s.core.snapshot().mounted,preset = mounted?.foreground;
+    if(mounted?.engine===null)throw Error('本地记录，无对话引擎。');
+    if(mounted?.engine==='claude')return {settings:preset,models:[]};
     const result = preset?.provider === 'agy' ? agyCatalog(preset) : s.connected?.models ? await s.connected.models() :
       await s.discover(s.read().modules.find(({ id }) => id === s.mounted)?.directory ?? s.workspace);
     if (scope === s.mounted && !s.disposed) { s.defaults = result.settings; s.notify(); }
@@ -82,6 +84,7 @@ export async function createPresenter(workspace, { connect = openModuleSession, 
   s.watcher?.unref?.();
   s.sync();
   return {
+    async refreshWorkspace(id,authorization=false) {if(authorization&&s.pending)await s.connected?.close();if(id && s.read().module===id)await s.core.releaseModule?.(id);await s.core.checkWorkspace();},
     snapshot() {
       const view = s.read();
       const live = s.pending?.prefix ? [{ type: 'user', text: s.pending.message, examAt: view.exam?.startedAt },
@@ -120,6 +123,8 @@ export async function createPresenter(workspace, { connect = openModuleSession, 
     sendFirst: (input) => s.submit(input, { first: true }),
     quickKey: (key) => s.submit('', { quick: key }),
     async modelCatalog() {
+      await s.core.checkWorkspace();
+      if(s.core.snapshot().routingChanged)throw Error('模块授权已变化，请重新进入后选择模型。');
       const catalog = await s.picker.catalog();
       return { ...catalog, current: s.preferred(s.core.snapshot()) ?? s.connected?.settings ?? catalog.current };
     },

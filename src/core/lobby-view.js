@@ -1,3 +1,4 @@
+import { isPrivateModule } from './modules.js';
 import { latestMethod } from './change-view.js';
 import { archivePreview } from './archive.js';
 import { examSettlementPreview } from './exam.js';
@@ -50,9 +51,9 @@ export function lobbyView(s) {
       learningTarget: !s.exam && !s.examRequest && !s.routingChanged && !s.editWarning ? s.dialogue?.learningTarget ?? null : null,
       mounted: s.mounted, workspaceUpdate: s.workspaceUpdate, editWarning: s.editWarning, revising: s.revising, modules: s.modules, incidentRecords: s.incidents,
       lastJournalTurn: s.dialogue?.lastJournalTurn,
-      latestChange: s.module && !s.exam && !s.examRequest && !s.routingChanged && s.module.foreground?.provider !== 'agy' ? latestMethod(s.review?.book) : null,
-      changeReceipt: s.module ? null : s.changeReceipt,
-      turnChange: s.module && !s.exam && !s.examRequest && !s.routingChanged && s.module.foreground?.provider !== 'agy' ? s.dialogue?.turnChange ?? s.review?.turnChange ?? null : null,
+      latestChange: s.module && !s.exam && !s.examRequest && !s.routingChanged && !isPrivateModule(s.module) ? latestMethod(s.review?.book) : null,
+      changeReceipt: s.module ? null : s.changeReceipt,receiptPrivate:Boolean(s.receiptPrivate),
+      turnChange: s.module && !s.exam && !s.examRequest && !s.routingChanged && !isPrivateModule(s.module) ? s.dialogue?.turnChange ?? s.review?.turnChange ?? null : null,
       conversation: s.body, reply: s.reply, notice: s.notice, reviewHint: s.reviewHint, activeInput: s.activeInput, briefVersion: s.briefVersion, quotes: s.quotes,
       stopped: s.stopped,
     };

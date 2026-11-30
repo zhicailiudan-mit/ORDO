@@ -1,4 +1,4 @@
-import { readModule, isPrivateModule } from '../core/modules.js';
+import { readModule, isPrivateModule,engineOf } from '../core/modules.js';
 import { moduleLedger } from '../core/workbench.js';
 import { readGoalMap } from '../core/goal-map.js';
 
@@ -12,7 +12,7 @@ export function bridgeDetails(presenter, state, invalid) {
   }
   async function diskScope(id, rev) {
     const mod = scope(id, rev), live = await readModule(mod.directory).catch(() => null);
-    if (!live || live.profile !== mod.profile || JSON.stringify(live.foreground) !== JSON.stringify(mod.foreground))
+    if (!live || isPrivateModule(live) || engineOf(live)!==engineOf(mod) || live.profile !== mod.profile || JSON.stringify(live.foreground) !== JSON.stringify(mod.foreground))
       throw invalid(409, '模块配置已改变，请重新进入。');
     return scope(id, rev);
   }

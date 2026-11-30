@@ -1,6 +1,8 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import { createHash } from 'node:crypto';
+import { readScopedText } from './cas-store.js';
 
 // A revision identifies the actual method delivered, including after a manual edit.
 export const skillVersion = (text) => createHash('sha256').update(text.replace(/^\uFEFF/u, '').trim()).digest('hex').slice(0, 20);
@@ -14,7 +16,7 @@ async function optional(read, fallback) {
   }
 }
 
-function parseFrontmatter(text) {
+export function parseSkillFrontmatter(text) {
   const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(text);
   if (!match) return {};
   const meta = {};
@@ -48,8 +50,10 @@ async function scanDirectory(root, scope) {
       path = candidate;
       stem = entry.name;
     } else continue;
-    const content = await readFile(path, 'utf8');
-    const meta = parseFrontmatter(content);
+    const candidate=await lstat(path);
+    if(!candidate.isFile()||candidate.nlink!==1)continue;
+    const content = (await readScopedText(root,file)).content;
+    const meta = parseSkillFrontmatter(content);
     const name = (meta.name || stem).trim();
     results.push({
       id: name.toLowerCase(),
@@ -69,9 +73,11 @@ export async function scanSkills(workspace, moduleDirectory) {
     scanDirectory(join(workspace, 'global', 'skills'), 'global'),
     moduleDirectory ? scanDirectory(join(moduleDirectory, 'skills'), 'module') : [],
   ]);
+  const manifest=moduleDirectory ? await optional(()=>readFile(join(moduleDirectory,'module.yaml'),'utf8'),null) : null;
+  const disabled=manifest ? parse(manifest)?.disabledSkillFiles??[] : [];
   const merged = new Map();
   for (const skill of globalSkills) merged.set(skill.id, skill);
-  for (const skill of moduleSkills) merged.set(skill.id, skill);
+  for (const skill of moduleSkills) if(!disabled.includes('skills/'+skill.file)) merged.set(skill.id, skill);
   return [...merged.values()].sort((a, b) => a.scope === b.scope
     ? a.name.localeCompare(b.name)
     : a.scope === 'module' ? -1 : 1);
@@ -92,7 +98,8 @@ export async function readSkillByName(workspace, moduleDirectory, name) {
   const skills = await scanSkills(workspace, moduleDirectory);
   const found = skills.find((skill) => skill.id === target);
   if (!found) return null;
-  const content = await readFile(found.path, 'utf8');
+  const root=found.scope==='module'?moduleDirectory:join(workspace,'global');
+  const content = (await readScopedText(root,'skills/'+found.file)).content;
   return { skill: found, content: content.replace(/^\uFEFF/u, '').trim() };
 }
 

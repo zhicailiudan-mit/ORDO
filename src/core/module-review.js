@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { decideEvolution, evolutionStatus, previewEvolution, readEvolution, recoverEvolution, reflectModule, undoEvolution } from './evolution.js';
 import { commitEvolution } from './evolution-store.js';
 import { withModuleLock } from './session-log.js';
+import { readModule,engineOf } from './modules.js';
+import { snapshotFile,failure } from './cas-store.js';
+import { changeModule } from './modules.js';
 
 const turnReceipt = r => r ? {turnId:r.turnId,method:r.method,assets:r.assets,
   ...(r.pendingMemory && {pendingMemory:r.pendingMemory})} : null;
@@ -32,6 +35,10 @@ export async function moduleReview(workspace,directory) {
       try {
         // Persist before asking. A killed host leaves an honest unresolved receipt, never a paid replay.
         await record('closing');
+        const config=await readModule(directory);
+        if(config.evolvePaused || !turns.some(turn=>!turn.evolvePaused) || !['codex','agy'].includes(engineOf(config))) {
+          await record('done');return '本次已在本机结场，答复与原话保留，未调用自动复盘。';
+        }
         const askFn=thread?.steward ? (t,s)=>thread.steward(t,{outputSchema:s}) : thread && ((t,s)=>thread.send(t,undefined,{outputSchema:s,settling:true}));
         const ask=askFn && (async(text, outputSchema)=>{
           if (!canSend()) throw Error('原会话已关闭或配置已改变。');
@@ -50,6 +57,12 @@ export async function moduleReview(workspace,directory) {
     },
     async command(cmd) {
       book=await readEvolution(directory);
+      if(['on','off'].includes(cmd)) {
+        if(book.pending)throw failure(409,'BUSY','请先处理待审提案。');
+        const m=await readModule(directory),file=await snapshotFile(directory,'module.yaml');
+        await changeModule(m,file.version,raw=>({...raw,evolvePaused:cmd==='off'}));
+        return cmd==='off'?'已暂停自动复盘，未来回合只保留答复与原话。':'已恢复自动复盘，仅影响未来回合。';
+      }
       if (cmd==='undo') {
         const message=await withModuleLock(directory,()=>undoEvolution(directory));
         book=await readEvolution(directory); return message;

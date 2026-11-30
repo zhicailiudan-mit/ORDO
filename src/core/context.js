@@ -1,3 +1,6 @@
+import { personaContext } from './persona.js';
+import { projectCheckpoint } from './checkpoint.js';
+import { trustedEngineering } from './modules.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readArchiveFile, readGlobalArchiveFile } from './archive-files.js';
@@ -39,7 +42,9 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     privateModule ? [] : memoryTopics(directory),
   ]);
   const allowedSkills = privateModule ? skills.filter(s => s.scope === 'module') : skills;
+  const persona=await personaContext(workspace,module);
   const context = [
+    persona,
     `[当前模块]\n${id} · ${name}`,
     !privateModule && `[全局工作提示词：operator.md]\n${operator.trimEnd()}`,
     !privateModule && globalMemory?.trim() && `[全局核心记忆：跨模块认知与行为校准 · global/memory.md]\n${globalMemory.trimEnd()}`,
@@ -53,11 +58,11 @@ export async function loadModuleContext(workspace, module, { hygieneSignals = tr
     memory && `[模块记忆：memory.md]\n${memory.trimEnd()}`,
     topics.length && `[模块长期经验档案目录（按需用 ordo_read_memory 读取）]\n${topics.map(t=>'- '+t.topic+'：'+t.title).join('\n')}`,
     `[可用 Skill 清单（同名时模块优先，正文按需读取）]\n${formatSkillInventory(allowedSkills)}`,
-    !privateModule && `[外部资料路径]\n${Object.entries(resources).map(([label, path]) => `${label}: ${path}`).join('\n') || '无'}`,
+    !privateModule && `${trustedEngineering(module)?'[外部资料路径]':'[外部资料索引（仅本人显式选取的片段可发送）]'}\n${Object.entries(resources).map(([label, path]) => trustedEngineering(module)?`${label}: ${path}`:label).join('\n') || '无'}`,
   ].filter(Boolean).join('\n\n');
   const stewardContext = managed && !privateModule ? buildStewardContext({id,name,goal,state,memory,hygiene,
     incidents:await readIncidents(workspace),learning:id !== 'ops'}) : undefined;
-  return { context, stewardContext, state, memory, status, focus, goal, hasMemory: Boolean(memory), skills:allowedSkills };
+  return { checkpoint:projectCheckpoint(state,name,goal),context, stewardContext, state, memory, status, focus, goal, hasMemory: Boolean(memory), skills:allowedSkills };
 }
 
 export async function assembleContext(workspace, module, options) {

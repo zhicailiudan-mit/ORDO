@@ -11,16 +11,17 @@ export function draftScope(s) {
   return s.exam || s.examRequest || s.mode === 'EXAM' ? `${s.module}\0${s.closeRevision}` : s.module;
 }
 
-export function draftFingerprint(moduleId, text, attachment) {
+export function draftFingerprint(moduleId, text, attachment, excerptToken = '') {
   const fileSig = attachment?.file
     ? `${attachment.file.name}:${attachment.file.size}:${attachment.file.lastModified}`
     : '';
-  return `${moduleId || ''}\0${text}\0${fileSig}`;
+  return `${moduleId || ''}\0${text}\0${fileSig}\0${excerptToken}`;
 }
 
 export function createDraftManager({ els, getState, onUpdate }) {
   const parkedDrafts = new Map();
   let attached = null; // { file, url, imageId }
+  let excerpt = null; // { token, label, quote, moduleId }
   let pendingSend = null; // { fingerprint, id, module, text, hadImage }
 
   function updateComposerHeightVar() {
@@ -34,6 +35,26 @@ export function createDraftManager({ els, getState, onUpdate }) {
     el.style.height = `${Math.min(150, next)}px`;
     el.style.overflowY = next > 150 ? 'auto' : 'hidden';
     updateComposerHeightVar();
+  }
+
+  function showExcerpt(next) {
+    excerpt = next;
+    if (els.excerptBar) {
+      els.excerptBar.hidden = !next;
+      if (els.excerptSource) els.excerptSource.textContent = next ? `摘录 · ${next.label || ''}` : '';
+      if (els.excerptQuote) els.excerptQuote.textContent = next ? next.quote || '' : '';
+    }
+    onUpdate?.();
+  }
+
+  function setExcerpt(next) {
+    if (next) clearAttachment();
+    showExcerpt(next || null);
+  }
+
+  function clearExcerpt() {
+    pendingSend = null;
+    showExcerpt(null);
   }
 
   function showAttachment(next) {
@@ -61,7 +82,10 @@ export function createDraftManager({ els, getState, onUpdate }) {
 
   function setAttachment(file) {
     clearAttachment();
-    if (file) showAttachment({ file, url: URL.createObjectURL(file), imageId: null });
+    if (file) {
+      showExcerpt(null);
+      showAttachment({ file, url: URL.createObjectURL(file), imageId: null });
+    }
   }
 
   function switchDraft(from, to) {
@@ -75,6 +99,7 @@ export function createDraftManager({ els, getState, onUpdate }) {
     parkedDrafts.delete(to);
     els.messageInput.value = saved?.text ?? '';
     pendingSend = saved?.pendingSend ?? null;
+    if (excerpt && excerpt.moduleId !== to) showExcerpt(null);
     showAttachment(saved?.attached ?? null);
     autoResizeTextarea(els.messageInput);
   }
@@ -91,6 +116,7 @@ export function createDraftManager({ els, getState, onUpdate }) {
     els.messageInput.value = '';
     autoResizeTextarea(els.messageInput);
     if (expectedAttachment) clearAttachment();
+    if (excerpt) clearExcerpt();
   }
 
   function clearUploadedImageIds() {
@@ -100,6 +126,7 @@ export function createDraftManager({ els, getState, onUpdate }) {
 
   function handleAuthRequired(scope) {
     pendingSend = null;
+    showExcerpt(null);
     if (isLocalDesktopOrigin()) {
       for (const saved of parkedDrafts.values()) if (saved.attached) saved.attached.imageId = null;
       if (scope && !scope.includes('\0') && (els.messageInput.value || attached)) {
@@ -129,11 +156,14 @@ export function createDraftManager({ els, getState, onUpdate }) {
     showAttachment,
     clearAttachment,
     setAttachment,
+    setExcerpt,
+    clearExcerpt,
     switchDraft,
     clearDraftIfMatching,
     clearUploadedImageIds,
     handleAuthRequired,
     get attached() { return attached; },
+    get excerpt() { return excerpt; },
     get pendingSend() { return pendingSend; },
     set pendingSend(v) { pendingSend = v; },
   };

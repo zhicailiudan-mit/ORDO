@@ -1,0 +1,165 @@
+import { basicSetup, minimalSetup } from 'codemirror';
+import { EditorState, StateField } from '@codemirror/state';
+import { EditorView, Decoration, keymap, lineNumbers, placeholder as placeholderText } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
+import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { foldGutter, foldKeymap, bracketMatching, syntaxHighlighting, HighlightStyle, LanguageDescription } from '@codemirror/language';
+import { markdown } from '@codemirror/lang-markdown';
+import { cpp } from '@codemirror/lang-cpp';
+import { javascript } from '@codemirror/lang-javascript';
+import { python } from '@codemirror/lang-python';
+import { rust } from '@codemirror/lang-rust';
+import { json } from '@codemirror/lang-json';
+import { yaml } from '@codemirror/lang-yaml';
+import { MergeView, unifiedMergeView } from '@codemirror/merge';
+import { tags } from '@lezer/highlight';
+
+const languages = [
+  ['C++', ['c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hxx'], cpp()],
+  ['JavaScript', ['js', 'mjs', 'cjs', 'jsx'], javascript({ jsx: true })],
+  ['TypeScript', ['ts', 'tsx'], javascript({ typescript: true, jsx: true })],
+  ['Python', ['py'], python()], ['Rust', ['rs'], rust()], ['JSON', ['json'], json()], ['YAML', ['yaml', 'yml'], yaml()],
+].map(([name, extensions, support]) => LanguageDescription.of({ name, extensions, alias: extensions, support }));
+const markdownSupport = markdown({ codeLanguages: languages });
+const themes = new Map();
+
+function language(filename = '') {
+  if (/\.(?:md|markdown)$/iu.test(filename)) return markdownSupport;
+  return LanguageDescription.matchFilename(languages, filename)?.support ?? [];
+}
+
+function theme(dark) {
+  if (themes.has(dark)) return themes.get(dark);
+  const ink = dark ? '#eeece6' : '#1b1a17', muted = dark ? '#85837b' : '#6f6c64';
+  const brass = dark ? '#cfae78' : '#8d6a33', green = dark ? '#8eb399' : '#2d6a47';
+  const extension = [EditorView.theme({
+    '&': { height: '100%', minHeight: '7rem', color: ink, colorScheme: dark ? 'dark' : 'light', backgroundColor: dark ? '#0f0f0e' : '#f6f4ef' },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--mono, ui-monospace, monospace)', fontSize: '13px', lineHeight: '1.7' },
+    '.cm-content': { padding: '10px 0', caretColor: brass },
+    '.cm-line': { padding: '0 14px' },
+    '.cm-gutters': { color: muted, backgroundColor: dark ? '#131312' : '#f0ede5', borderColor: dark ? '#272724' : '#e2ddd2' },
+    '.cm-cursor': { borderLeftColor: brass },
+    '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: dark ? '#201f1c' : '#ebe7de' },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: dark ? '#4a3e2b' : '#e3d4b9' },
+    '.ordo-targetLine': { backgroundColor: dark ? '#302819' : '#eee0c4', boxShadow: 'inset 3px 0 ' + brass },
+    '.cm-panels': { color: ink, backgroundColor: dark ? '#201f1c' : '#f0ede5' },
+    '.cm-textfield, .cm-button': { color: ink, background: dark ? '#171715' : '#fffefb', borderColor: muted },
+    '.cm-mergeView': { height: '100%', overflow: 'auto' },
+    '.cm-mergeViewEditor': { minWidth: '0' },
+  }, { dark }), syntaxHighlighting(HighlightStyle.define([
+    { tag: [tags.keyword, tags.operatorKeyword], color: brass },
+    { tag: [tags.string, tags.regexp], color: green },
+    { tag: [tags.number, tags.bool, tags.null], color: dark ? '#d8ac6c' : '#9a6418' },
+    { tag: [tags.comment, tags.meta], color: muted },
+    { tag: [tags.typeName, tags.className, tags.tagName, tags.propertyName, tags.attributeName], color: dark ? '#ddc39a' : '#7a5a26' },
+    { tag: tags.heading, color: brass, fontWeight: 'bold' },
+    { tag: tags.link, color: green, textDecoration: 'underline' },
+    { tag: tags.strong, fontWeight: 'bold' }, { tag: tags.emphasis, fontStyle: 'italic' },
+    { tag: tags.invalid, color: dark ? '#e2624f' : '#b8412f' },
+  ]))];
+  themes.set(dark, extension);
+  return extension;
+}
+
+function mount(parent) {
+  if (!parent?.ownerDocument || typeof parent.appendChild !== 'function') throw TypeError('CodeMirror parent must be a DOM element.');
+  const host = parent.ownerDocument.createElement('div');
+  host.className = 'ordo-codemirror';
+  parent.appendChild(host);
+  // style-mod uses constructed stylesheets in a ShadowRoot: strict style-src 'self', no inline-style exemption.
+  const root = host.attachShadow({ mode: 'open' });
+  const sheet = new parent.ownerDocument.defaultView.CSSStyleSheet();
+  sheet.replaceSync(':host { display: block; height: 100%; min-height: 0; } .cm-mergeView { height: 100%; overflow: auto; }');
+  root.adoptedStyleSheets = [sheet];
+  return { host, root };
+}
+
+const readonly = [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: '0' })];
+const readerSetup = [minimalSetup, lineNumbers(), foldGutter(), bracketMatching(), highlightSelectionMatches(),
+  keymap.of([...searchKeymap, ...foldKeymap])];
+const isDark = (parent, option) => option ?? parent.ownerDocument.documentElement.dataset.theme !== 'light';
+
+function editorHandle(view, scope, extensions, afterSet = () => {}) {
+  let destroyed = false;
+  return {
+    view, host: scope.host,
+    getValue: () => view.state.doc.toString(),
+    // Loading another asset resets undo and is deliberately silent (not a user edit/autosave).
+    setValue(doc) {
+      if (destroyed) throw Error('CodeMirror view has been destroyed.');
+      view.setState(EditorState.create({ doc, extensions }));
+      afterSet();
+    },
+    destroy() { if (!destroyed) { destroyed = true; view.destroy(); scope.host.remove(); } },
+  };
+}
+
+function targetLines(range, startLine) {
+  const [from, to] = typeof range === 'number' ? [range, range] : range ?? [];
+  if (from === undefined) return [];
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from) throw RangeError('highlightLines must be a positive line or inclusive [from, to].');
+  const lineDecoration = Decoration.line({ class: 'ordo-targetLine' });
+  function marks(state) {
+    const found = [];
+    for (let line = Math.max(1, from - startLine + 1); line <= Math.min(state.doc.lines, to - startLine + 1); line++) {
+      found.push(lineDecoration.range(state.doc.line(line).from));
+    }
+    return Decoration.set(found);
+  }
+  return StateField.define({ create: marks, update: (value, transaction) => transaction.docChanged ? marks(transaction.state) : value,
+    provide: field => EditorView.decorations.from(field) });
+}
+
+function selected(view, startLine) {
+  const { from, to } = view.state.selection.main, doc = view.state.doc;
+  const first = doc.lineAt(from), last = doc.lineAt(to > from ? to - 1 : to);
+  return { text: doc.sliceString(from, to), from, to, fromLine: first.number + startLine - 1,
+    toLine: last.number + startLine - 1, fromColumn: from - first.from + 1, toColumn: to - last.from + 1 };
+}
+
+/** highlightLines uses absolute, inclusive source line numbers; startLine labels a loaded fragment. */
+export function createCodeViewer(parent, { doc = '', filename = '', startLine = 1, highlightLines, dark, onSelection } = {}) {
+  if (!Number.isSafeInteger(startLine) || startLine < 1) throw RangeError('startLine must be positive.');
+  const extensions = [readerSetup, readonly, language(filename), theme(isDark(parent, dark)),
+    lineNumbers({ formatNumber: line => String(line + startLine - 1) }), targetLines(highlightLines, startLine),
+    EditorView.updateListener.of(update => { if (update.selectionSet || update.docChanged) onSelection?.(selected(update.view, startLine)); })];
+  const scope = mount(parent), view = new EditorView({ parent: scope.root, root: scope.root, doc, extensions });
+  function scrollToLine(line) {
+    const local = line - startLine + 1;
+    if (!Number.isInteger(local) || local < 1 || local > view.state.doc.lines) return false;
+    view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(local).from, { y: 'center' }) });
+    return true;
+  }
+  const initialLine = Array.isArray(highlightLines) ? highlightLines[0] : highlightLines;
+  const handle = editorHandle(view, scope, extensions, () => { onSelection?.(selected(view, startLine)); if (initialLine) scrollToLine(initialLine); });
+  if (initialLine) scrollToLine(initialLine);
+  return { ...handle, scrollToLine };
+}
+
+export function createCodeEditor(parent, { doc = '', filename = '', dark, placeholder = '', onChange } = {}) {
+  const extensions = [basicSetup, language(filename), theme(isDark(parent, dark)), placeholderText(placeholder),
+    keymap.of([indentWithTab]), EditorView.updateListener.of(update => { if (update.docChanged) onChange?.(update.state.doc.toString()); })];
+  const scope = mount(parent), view = new EditorView({ parent: scope.root, root: scope.root, doc, extensions });
+  return editorHandle(view, scope, extensions);
+}
+
+/** Both sides are read-only. Switch layout without losing either source: setLayout('unified' | 'split'). */
+export function createMergeViewer(parent, { before = '', after = '', filename = '', dark, layout = 'split' } = {}) {
+  const scope = mount(parent), extensions = [readerSetup, readonly, language(filename), theme(isDark(parent, dark))];
+  let current, mode, destroyed = false;
+  function setLayout(next) {
+    if (!['unified', 'split'].includes(next)) throw RangeError('Merge layout must be split or unified.');
+    if (destroyed) throw Error('Merge view has been destroyed.');
+    if (mode === next) return;
+    current?.destroy(); scope.root.replaceChildren(); mode = next;
+    current = next === 'unified'
+      ? new EditorView({ parent: scope.root, root: scope.root, doc: after,
+        extensions: [...extensions, unifiedMergeView({ original: before, mergeControls: false })] })
+      : new MergeView({ parent: scope.root, root: scope.root, a: { doc: before, extensions }, b: { doc: after, extensions },
+        highlightChanges: true, gutter: true });
+  }
+  setLayout(layout);
+  return { host: scope.host, get view() { return current; }, get layout() { return mode; }, setLayout,
+    destroy() { if (!destroyed) { destroyed = true; current.destroy(); scope.host.remove(); } } };
+}

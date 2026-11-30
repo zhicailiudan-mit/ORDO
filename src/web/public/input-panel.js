@@ -41,7 +41,7 @@ function postureBlock(posture, state) {
   return card;
 }
 
-function appendNoOriginal(body, entry, state) {
+export function appendNoOriginal(body, entry, state) {
   const posture = postureBlock(entry.basis?.posture, state);
   if (posture) body.append(posture);
   body.append(el('p', '', '这轮没有可查看的输入原文。不会用现在的文件还原。'));
@@ -60,7 +60,7 @@ function appendNoOriginal(body, entry, state) {
   body.append(d);
 }
 
-function appendSnapshot(body, data, entry, state) {
+export function appendSnapshot(body, data, entry, state) {
   const posture = postureBlock(entry.basis?.posture, state);
   if (posture) body.append(posture);
   const ctxt = data.context;

@@ -1,5 +1,5 @@
 import { liveIncidentNotice } from '../core/incidents.js';
-export const label = view => view.mounted?.foreground?.provider === 'agy' ? 'agy' : 'Codex';
+export const label = view => ({codex:'Codex',claude:'Claude',agy:'agy'}[view.mounted?.engine??view.mounted?.foreground?.provider]??'Codex');
 export const agentStart = view => '\n\n' + label(view) + ': ';
 export const brief = (source) => source.replace(/^\uFEFF/u, '').replace(/<!--[\s\S]*?-->/gu, '').split(/\r?\n/)
   .map((line) => line.trim()).filter((line) => line && !/^(?:#{1,6}(?:\s|$)|[-*_]{3,}$)/u.test(line))

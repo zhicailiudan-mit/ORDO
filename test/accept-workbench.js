@@ -11,8 +11,8 @@ import { verifyLearningTargetExam } from './accept-exam-target.js';
 export { verifyLearningTargetExam };
 
 export async function verifyDirectoryLayout(page) {
-  // v0.5.0 Precision Research Notebook: calm centered 720px lobby column across all viewports with zero overflow.
-  for (const [width,height] of [[2560,1440],[1440,900],[680,860],[390,844]]) {
+  // V1.0.0 Desktop-First Three-Column Research Desk: wide fluid desk + Left Rail on desktop, split-screen on medium, single-column on mobile.
+  for (const [width,height] of [[2560,1440],[1440,900],[960,900],[680,860],[390,844]]) {
     const metrics={width,height,mobile:width===390,deviceScaleFactor:1};
     await page.cdp('Emulation.setDeviceMetricsOverride',metrics);
     const scale=width/await page.evaluate(()=>innerWidth);
@@ -20,8 +20,10 @@ export async function verifyDirectoryLayout(page) {
       {...metrics,width:Math.round(width*scale),height:Math.round(height*scale)});
     const layout=await page.evaluate(()=>{
       const wrap=document.querySelector('.lobby-wrap'), card=document.querySelector('.module-card');
+      const nav=document.querySelector('#desk-nav');
       const status=card.querySelector('.module-status');
       return {
+        navWidth: nav && getComputedStyle(nav).display !== 'none' ? nav.offsetWidth : 0,
         wrapWidth: wrap?.offsetWidth || 0,
         cardWidth: card.offsetWidth,
         screen: innerWidth,
@@ -32,9 +34,17 @@ export async function verifyDirectoryLayout(page) {
     });
     assert.ok(layout.label.includes('全部模块'));
     assert.ok(Math.abs(layout.screen-width)<=2);
-    assert.equal(layout.overflow, false, '大厅不能出现横向溢出：'+JSON.stringify(layout));
-    assert.ok(width>=1000 ? layout.wrapWidth<=740 && layout.wrapWidth>=560 : layout.cardWidth>=width*.78,
-      '桌面居中 720px 阅读列、窄屏铺满容器：'+JSON.stringify(layout));
+    assert.equal(layout.overflow, false, '书桌首页不能出现横向溢出：'+JSON.stringify(layout));
+    if (width >= 1280) {
+      assert.ok(layout.navWidth >= 200, '宽屏桌面应展示左侧导航栏：'+JSON.stringify(layout));
+      assert.ok(layout.wrapWidth >= 760 && layout.wrapWidth <= 1160, '宽屏桌面书桌应舒展利用画布而非死锁在 720px：'+JSON.stringify(layout));
+    } else if (width >= 840) {
+      assert.ok(layout.navWidth >= 48, '分屏桌面保留紧凑左侧栏：'+JSON.stringify(layout));
+    } else {
+      assert.equal(layout.navWidth, 0, '窄屏/手机隐藏桌面左侧栏：'+JSON.stringify(layout));
+      if (width < 600) assert.ok(layout.cardWidth >= width * 0.78, '手机单列铺满容器：'+JSON.stringify(layout));
+      else assert.ok(layout.wrapWidth >= width * 0.85, '窄窗铺满容器：'+JSON.stringify(layout));
+    }
     assert.ok(layout.size>=13, '状态摘要字号可读：'+JSON.stringify(layout));
   }
 }
@@ -42,7 +52,7 @@ export async function verifyDirectoryLayout(page) {
 export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobileFocusShot,splitRouteShot}={}) {
   return withWorkspace(async workspace=>{
     const dir=join(workspace,'modules/os'), journal=createJournal(dir);
-    await writeFile(join(dir,'state.md'),'STATUS: 阅读进程创建\n接下来联系实际调度解释父、子进程。\n');
+    await writeFile(join(dir,'state.md'),'STATUS: 阅读进程创建\n下一步：接下来联系实际调度解释父、子进程。\n');
     await writeFile(join(dir,'skills/active-gate.md'),'闭卷不展示源码。');
     await writeFile(join(dir,'goal.md'),['# 内核学习路线','**最终目标：** 独立说明一个进程的运行与退出。','## Phase 1：Objects','### 进程对象','**阶段目标：**','分清不同执行实体。','**主要学习任务：**','1. 进程身份','2. 文件表','3. 内存归属','4. 状态迁移','**高层验收标准：**','- 闭卷解释调度交接。','## Phase 2：Flow','### 生命周期','**阶段目标：**','读通生命周期。','**主要学习任务：**','1. 创建路径','2. 唤醒与退出'].join('\n'));
     const question='fork 返回前，谁负责让子进程变得可运行？';
@@ -82,7 +92,10 @@ export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobil
       catch(error){throw Error('没有显示 '+sel+' → '+needle,{cause:error});}
     };
     try {
-      await page.cdp('Emulation.setDeviceMetricsOverride',{width:680,height:860,mobile:false,deviceScaleFactor:1});
+      const m680 = { width: 680, height: 860, mobile: false, deviceScaleFactor: 1 };
+      await page.cdp('Emulation.setDeviceMetricsOverride', m680);
+      const sc = 680 / await page.evaluate(() => innerWidth);
+      if (Math.abs(sc - 1) > .01) await page.cdp('Emulation.setDeviceMetricsOverride', { ...m680, width: Math.round(680 * sc), height: Math.round(860 * sc) });
       await page.cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
       await page.goto(web.desktopURL());await text('#content',question);
       assert.equal(await page.evaluate(()=>location.pathname+location.hash),'/');
@@ -92,10 +105,12 @@ export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobil
       await click(citation); assert.equal(await page.evaluate(()=>document.querySelector('#message-input').value.trim()),'kernel/proc.c:73');
       assert.equal(await page.evaluate(()=>document.querySelectorAll('.code-wrap')[1].querySelectorAll('.source-ref').length),0);
       // No snapshot was recorded for these historical rows.
+      const inputHost = await page.evaluate(() => innerWidth >= 840 ? '#desk-inspector' : '#input-drawer');
+      const inputClose = inputHost === '#desk-inspector' ? '#inspector-close' : '#input-drawer-close';
       const old='.entry-assistant:first-of-type .basis-toggle';await click(old);
-      await text('#input-drawer .input-record','没有可查看的输入原文');
-      await click('#input-drawer .input-record summary');await text('#input-drawer .input-record','example-revision');await page.press('#input-drawer-close','Escape');
-      assert.equal(await page.evaluate(()=>document.querySelector('#input-drawer').hidden && document.activeElement.classList.contains('basis-toggle')),true);
+      await text(inputHost + ' .input-record','没有可查看的输入原文');
+      await click(inputHost + ' .input-record summary');await text(inputHost + ' .input-record','example-revision');await page.press(inputClose,'Escape');
+      assert.equal(await page.evaluate(h=>document.querySelector(h).hidden && document.activeElement.classList.contains('basis-toggle'),inputHost),true);
       await text('#latest-change','先说明状态交接');await click('#latest-change');
       await text('#method-view','请先讲交接');await text('#method-view','从状态归属开始');
       await click('#method-view .source-ref');await page.waitForFunction(()=>document.querySelector('#method-view').hidden);
@@ -112,13 +127,13 @@ export function verifyWorkbench(page, {preview,inputPreview,splitFocusShot,mobil
       assert.equal(sends,0,'选路线、标记暂放只准备草稿');
       await click('#send-btn');await text('#content','这轮答复已结束。');
       const newest='.entry-assistant:last-of-type .basis-toggle';await click(newest);
-      await text('#input-drawer .input-record','用户输入');await text('#input-drawer .input-record','全貌');
-      await text('#input-drawer .input-record','先对照状态');
-      await text('#input-drawer .input-context','测试规则');
+      await text(inputHost + ' .input-record','用户输入');await text(inputHost + ' .input-record','全貌');
+      await text(inputHost + ' .input-record','先对照状态');
+      await text(inputHost + ' .input-context','测试规则');
       if(inputPreview){
         const shot=await page.cdp('Page.captureScreenshot',{format:'png',clip:{x:0,y:0,width:680,height:860,scale:1},fromSurface:true});await writeFile(inputPreview,Buffer.from(shot.data,'base64'));
       }
-      await page.press('#input-drawer-close','Escape');assert.equal(sends,1);
+      await page.press(inputClose,'Escape');assert.equal(sends,1);
       await click('#show-route');await text('.route-phase:last-child','提问引用过');
       assert.equal(await page.evaluate(()=>document.querySelector('.route-phase:first-child').textContent.includes('提问引用过')),false);
       await click('.route-phase:first-child');

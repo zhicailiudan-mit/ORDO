@@ -31,8 +31,9 @@ export const turnInterrupted = 'ORDO_TURN_INTERRUPTED';
 function interruption(message = '已中止本轮，当前模块保留。') {
   return Object.assign(new Error(message), { code: turnInterrupted });
 }
-export async function openCodexSession({ directory, context, stewardContext = '', loadSkill, readMemory, onModelRun }, connect = openCodexRpc) {
-  let threadId, active, settings, right, contextState = 'initial', closed = false;
+export async function openCodexSession({ directory, context, stewardContext = '', evolvePaused=false, policy, loadSkill, readMemory, onModelRun }, connect = openCodexRpc) {
+  let threadId, active, settings, right, disabledPaths=[],contextState = 'initial', closed = false;
+  let restrictedConfig = {};
   const steers = [];
   function tryInterrupt(run) {
     if (!run.cancelled || !run.turnId || run.interruptSent) return;
@@ -106,13 +107,25 @@ export async function openCodexSession({ directory, context, stewardContext = ''
   const useSkill=Boolean(loadSkill), targetTools = readMemory ? [readMemoryTool] : [];
   const rpc = await connect(directory, onEvent, (error) => { active?.reject(error); right?.fail(error); }, useSkill || readMemory ? tool : undefined);
   try {
+    if (policy?.restricted) {
+      const { config } = await rpc.request('config/read', { cwd: directory, includeLayers: false });
+      if (!config || typeof config !== 'object') throw Error('无法核验受限会话的本机工具配置，未启动对话。');
+      // Disable inherited external servers by name; never copy their paths, commands or credentials.
+      restrictedConfig = { mcp_servers: Object.fromEntries(Object.keys(config.mcp_servers ?? {})
+        .map(name => [name, { enabled: false }])) };
+    }
     const catalog = await rpc.request('skills/list', { cwds: [directory] }).catch(() => null);
-    const disabledPaths = [...new Set((catalog?.data ?? []).flatMap(entry => entry.skills ?? [])
+    disabledPaths = [...new Set((catalog?.data ?? []).flatMap(entry => entry.skills ?? [])
       .map(skill => skill.path).filter(path => typeof path === 'string' && path.trim()))];
     const opened = await rpc.request('thread/start', {
-      cwd: directory, sandbox: codexSandbox, approvalPolicy: 'never', ephemeral: true,
+      cwd: directory, sandbox: policy?.restricted?'read-only':codexSandbox, approvalPolicy: 'never', ephemeral: true,
       developerInstructions: context,
-      ...(disabledPaths.length && { config: { skills: { config: disabledPaths.map(path => ({ path, enabled: false })) } } }),
+      ...((policy?.restricted || disabledPaths.length) && { config: {
+        ...restrictedConfig,
+        ...(policy?.restricted && { web_search: 'disabled', tools: { experimental_request_user_input: { enabled: false } },
+          features: { shell_tool: false, unified_exec: false, goals: false, view_image: false, multi_agent: false } }),
+        ...(disabledPaths.length && { skills: { config: disabledPaths.map(path => ({ path, enabled: false })) } }),
+      } }),
       ...(useSkill && { dynamicTools: [{ type: 'function', name: 'ordo_load_skill', deferLoading: false,
         description: '按当前模块清单的 id 取得本轮使用的 Skill 正文和版本。', inputSchema: {
           type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false,
@@ -121,7 +134,7 @@ export async function openCodexSession({ directory, context, stewardContext = ''
     if (!opened.thread?.id || opened.thread.path != null) throw new Error('Codex 未创建临时会话。');
     threadId = opened.thread.id;
     settings = { model: opened.model, effort: opened.reasoningEffort };
-    right = codexSteward({ rpc, directory, disabledPaths, context: stewardContext, settings: () => settings });
+    right = evolvePaused ? undefined : codexSteward({ rpc, directory, disabledPaths, context: stewardContext, settings: () => settings, restrictedConfig });
   } catch (error) {
     await rpc.close();
     throw error;
@@ -129,8 +142,8 @@ export async function openCodexSession({ directory, context, stewardContext = ''
   return {
     get settings() { return settings; },
     async models() { return { settings, models: await modelCatalog(rpc) }; },
-    steward: (...args) => right.send(...args),
-    refreshSteward: next => right.refresh(next),
+    steward: (...args) => {right ||= codexSteward({rpc,directory,disabledPaths,context:stewardContext,settings:()=>settings,restrictedConfig});return right.send(...args);},
+    refreshSteward: next => {stewardContext=next;return right?.refresh(next);},
     async steer(note) {
       if (closed) return;
       await rpc.request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer',
@@ -193,7 +206,7 @@ export async function openCodexSession({ directory, context, stewardContext = ''
     },
     async close() {
       closed = true; steers.length = 0;
-      active?.reject(interruption('会话已关闭。')); right.close(); threadId = undefined; context = '';
+      active?.reject(interruption('会话已关闭。')); right?.close(); threadId = undefined; context = '';
       await rpc.close();
     },
   };

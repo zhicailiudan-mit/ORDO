@@ -1,10 +1,12 @@
+import { resolveRef } from './api-v1.js';
 import { extractFragmentCode } from './connection.js';
 
 export function bindAppEvents({
-  els, store, drafts, actions, conn, overlays, inputDrawer, modelPicker, workbench,
-  distBottom, scrollToBottom, updateJump, updateComposerControls, renderAll, softSync, stickThreshold,
+  els, store, drafts, actions, conn, overlays, inputDrawer, inspector, deskNav, modelPicker, workbench,
+  onBackClick, onStageSelect, onOpenModuleSettings, distBottom, scrollToBottom, updateJump,
+  updateComposerControls, renderAll, softSync, stickThreshold,
 }) {
-  els.backBtn.addEventListener('click', () => actions.leaveToLobby());
+  els.backBtn.addEventListener('click', () => onBackClick());
   els.closeBtn.addEventListener('click', () => overlays.openCloseDialog());
   els.paletteBtn.addEventListener('click', () => overlays.openPalette());
   els.moreBtn.addEventListener('click', () => overlays.openMobileSheet());
@@ -12,19 +14,43 @@ export function bindAppEvents({
   els.modelBtn.addEventListener('click', () => modelPicker.open());
   els.jumpBottom.addEventListener('click', scrollToBottom);
 
+  els.stageTabs?.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-stage]');
+    if (btn) onStageSelect(btn.dataset.stage);
+  });
+  els.moduleSettingsBtn?.addEventListener('click', () => onOpenModuleSettings());
+  els.excerptRemove?.addEventListener('click', () => drafts.clearExcerpt());
+
   els.main.addEventListener('scroll', () => {
     store.stickToBottom = distBottom() <= stickThreshold;
     updateJump();
   }, { passive: true });
 
-  els.content.addEventListener('click', e => {
-    const ref = e.target.closest('button[data-source-ref]');
-    if (!ref || !store.state?.module || store.authRequired || store.state.approval || store.state.mode === 'EXAM' || store.state.examRequest) return;
+  const insertSourceRefToDraft = rawRef => {
     const inp = els.messageInput, st = inp.selectionStart ?? inp.value.length, en = inp.selectionEnd ?? st;
-    const q = (st && !/\s$/u.test(inp.value.slice(0, st)) ? ' ' : '') + ref.dataset.sourceRef + ' ';
+    const q = (st && !/\s$/u.test(inp.value.slice(0, st)) ? ' ' : '') + rawRef + ' ';
     inp.setRangeText(q, st, en, 'end');
     inp.dispatchEvent(new Event('input'));
     inp.focus({ preventScroll: true });
+  };
+
+  els.content.addEventListener('click', async e => {
+    const refBtn = e.target.closest('button[data-source-ref]');
+    if (!refBtn || !store.state?.module || store.authRequired || store.state.approval || store.state.mode === 'EXAM' || store.state.examRequest) return;
+    const rawRef = refBtn.dataset.sourceRef;
+    const canResolveInPlace = Boolean(
+      window.innerWidth >= 840 && store.state.clientRole !== 'phone' && store.state.capabilities?.readResources,
+    );
+    if (canResolveInPlace) {
+      try {
+        const resolved = await resolveRef(store.state.module, rawRef);
+        await inspector.openResolvedRef(store.state.module, rawRef, resolved);
+        return;
+      } catch {
+        // Unregistered ref (404) or transient error: fall back cleanly to draft insertion.
+      }
+    }
+    insertSourceRefToDraft(rawRef);
   });
 
   els.pickImageBtn.addEventListener('click', () => els.imageInput.click());
@@ -89,9 +115,10 @@ export function bindAppEvents({
     if (e.key === 'Escape') {
       if (inputDrawer.isOpen) { e.preventDefault(); inputDrawer.close({ restoreFocus: true }); return; }
       if (overlays.active) { e.preventDefault(); overlays.closeAll(); return; }
+      if (inspector.isOpen && inspector.tab === 'input') { e.preventDefault(); inspector.close({ restoreFocus: true }); return; }
       return;
     }
-    if (!store.state || store.state.module || store.authRequired || overlays.active || e.target.matches('input,textarea,button,summary')) return;
+    if (!store.state || store.navView !== 'home' || store.authRequired || overlays.active || e.target.matches('input,textarea,button,summary,select')) return;
     const cards = [...els.content.querySelectorAll('.module-card')];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -105,18 +132,22 @@ export function bindAppEvents({
   });
 
   const syncViewport = () => {
-    const vv = window.visualViewport; if (!vv) return;
-    const h = Math.round(vv.height), top = Math.round(vv.offsetTop);
-    if (h < window.innerHeight - 2 || top > 0) {
-      els.app.style.setProperty('--vv-height', `${Math.min(h, window.innerHeight)}px`);
-      els.app.style.setProperty('--vv-top', `${Math.max(0, top)}px`);
-    } else {
-      els.app.style.removeProperty('--vv-height');
-      els.app.style.removeProperty('--vv-top');
+    const vv = window.visualViewport;
+    if (vv) {
+      const h = Math.round(vv.height), top = Math.round(vv.offsetTop);
+      if (h < window.innerHeight - 2 || top > 0) {
+        els.app.style.setProperty('--vv-height', `${Math.min(h, window.innerHeight)}px`);
+        els.app.style.setProperty('--vv-top', `${Math.max(0, top)}px`);
+      } else {
+        els.app.style.removeProperty('--vv-height');
+        els.app.style.removeProperty('--vv-top');
+      }
+      els.app.classList.toggle('kbd-open', window.innerHeight - h > 120);
     }
-    els.app.classList.toggle('kbd-open', window.innerHeight - h > 120);
+    deskNav.syncResize(Boolean(store.state && !store.authRequired && store.state.mode !== 'EXAM' && !store.state.examRequest));
+    inspector.sync();
     drafts.updateComposerHeightVar();
-    if (!workbench.reviewing && store.stickToBottom && store.state?.module) requestAnimationFrame(scrollToBottom);
+    if (!workbench.reviewing && store.stickToBottom && store.state?.module && store.stageTab === 'discuss') requestAnimationFrame(scrollToBottom);
   };
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncViewport);

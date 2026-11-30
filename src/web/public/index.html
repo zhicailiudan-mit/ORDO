@@ -13,20 +13,23 @@
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
   <link rel="stylesheet" href="/styles/tokens.css">
-  <link rel="stylesheet" href="/styles/base.css">
-  <link rel="stylesheet" href="/styles/lobby.css">
+  <link rel="stylesheet" href="/styles/titlebar.css">
+  <link rel="stylesheet" href="/styles/desk.css">
+  <link rel="stylesheet" href="/styles/home.css">
   <link rel="stylesheet" href="/styles/notebook.css">
   <link rel="stylesheet" href="/styles/markdown.css">
-  <link rel="stylesheet" href="/styles/composer.css">
+  <link rel="stylesheet" href="/styles/studio.css">
   <link rel="stylesheet" href="/styles/overlays.css">
-  <link rel="stylesheet" href="/styles/views.css">
 </head>
 <body>
   <div id="app" class="app-shell">
     <header id="topbar" class="topbar" aria-label="顶栏">
       <div class="topbar-inner">
         <div class="topbar-left">
-          <button id="back-btn" class="icon-btn back-btn" type="button" hidden aria-label="返回大厅（暂离不收尾）" title="返回大厅（不结束本次）">
+          <button id="nav-toggle" class="icon-btn nav-toggle-btn" type="button" aria-label="切换左侧栏" title="折叠 / 展开左侧栏">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+          </button>
+          <button id="back-btn" class="icon-btn back-btn" type="button" hidden aria-label="返回我的书桌（暂离不收尾）" title="返回我的书桌（暂离，不结束本次）">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
           </button>
           <span id="brand-mark" class="brand-mark">ORDO</span>
@@ -47,6 +50,9 @@
           <button id="methods-btn" class="ghost-btn desktop-only" type="button" hidden>方法变化</button>
           <button id="exam-btn" class="ghost-btn" type="button" aria-haspopup="dialog" hidden>闭卷自测</button>
           <button id="close-btn" class="ghost-btn desktop-only" type="button" hidden>收尾</button>
+          <button id="inspector-toggle" class="icon-btn desktop-only" type="button" hidden aria-label="切换右侧依据栏" title="展开 / 收起右栏">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
+          </button>
           <button id="palette-btn" class="ghost-btn desktop-only" type="button" aria-label="打开命令面板">
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
             <span class="kbd">Ctrl K</span>
@@ -62,67 +68,108 @@
 
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
 
-    <div class="stage-wrap">
-      <main id="main" class="main-scroll" aria-live="polite">
-        <div class="change-host"><button type="button" id="latest-change" class="change-strip" hidden></button></div>
-        <div id="content" class="container"></div>
-        <section id="method-view" class="container view-col" aria-label="方法怎样改变" hidden></section>
-        <section id="route-view" class="container route-col" aria-label="学习路线" hidden></section>
-      </main>
-      <nav id="turn-ruler" class="turn-ruler" aria-label="当前模块的对话轮次" hidden></nav>
-      <div id="ruler-tip" class="ruler-tip" aria-hidden="true"></div>
-    </div>
+    <div id="desk-grid" class="desk-grid">
+      <aside id="desk-nav" class="desk-nav" aria-label="书桌导航" hidden></aside>
 
-    <button id="jump-bottom" class="jump-bottom" type="button" hidden aria-label="滚动到最新消息">↓ 最新</button>
-
-    <footer id="composer-wrap" class="composer-wrap" hidden>
-      <div class="composer-inner">
-        <div id="approval-bar" class="approval-bar" hidden>
-          <div id="revise-panel" class="revise-panel" hidden>
-            <textarea id="revise-input" class="composer-input" rows="2" placeholder="输入修改要求…" enterkeyhint="send"></textarea>
-            <div class="revise-actions">
-              <button id="revise-cancel" class="btn btn-ghost" type="button">取消</button>
-              <button id="revise-submit" class="btn btn-brass" type="button">提交修改</button>
-            </div>
-          </div>
-          <div id="approval-actions" class="approval-actions">
-            <button id="approve-btn" class="btn btn-clean" type="button">批准写入</button>
-            <button id="revise-btn" class="btn btn-ghost" type="button">修改</button>
-            <button id="reject-btn" class="btn btn-danger-ghost" type="button">放弃</button>
+      <div id="desk-center" class="desk-center">
+        <div id="module-bar" class="module-bar" hidden>
+          <nav id="stage-tabs" class="stage-tabs" aria-label="模块工作区">
+            <button type="button" data-stage="discuss" aria-pressed="true">讨论</button>
+            <button type="button" data-stage="read" aria-pressed="false">阅读</button>
+            <button type="button" data-stage="notes" aria-pressed="false">我的笔记</button>
+          </nav>
+          <div class="module-bar-right">
+            <span id="module-engine-pill" class="module-pill" hidden></span>
+            <button type="button" id="module-settings-btn" class="ghost-btn" hidden>模块设置</button>
           </div>
         </div>
 
-        <form id="composer-form" class="composer-card" novalidate>
-          <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/*" hidden>
-          <div id="attachment-bar" class="attachment-bar" hidden>
-            <img id="attachment-thumb" class="attachment-thumb" alt="待发送图片预览">
-            <div class="attachment-meta">
-              <span id="attachment-name" class="attachment-name"></span>
-              <span id="attachment-size" class="attachment-size"></span>
+        <div class="stage-wrap">
+          <main id="main" class="main-scroll" aria-live="polite">
+            <div class="change-host"><button type="button" id="latest-change" class="change-strip" hidden></button></div>
+            <div id="content" class="container"></div>
+            <section id="method-view" class="container view-col" aria-label="方法怎样改变" hidden></section>
+            <section id="route-view" class="container route-col" aria-label="学习路线" hidden></section>
+            <section id="studio-view" class="studio-view" aria-label="研究工作区" hidden></section>
+          </main>
+          <nav id="turn-ruler" class="turn-ruler" aria-label="当前模块的对话轮次" hidden></nav>
+          <div id="ruler-tip" class="ruler-tip" aria-hidden="true"></div>
+        </div>
+
+        <button id="jump-bottom" class="jump-bottom" type="button" hidden aria-label="滚动到最新消息">↓ 最新</button>
+
+        <footer id="composer-wrap" class="composer-wrap" hidden>
+          <div class="composer-inner">
+            <div id="approval-bar" class="approval-bar" hidden>
+              <div id="revise-panel" class="revise-panel" hidden>
+                <textarea id="revise-input" class="composer-input" rows="2" placeholder="输入修改要求…" enterkeyhint="send"></textarea>
+                <div class="revise-actions">
+                  <button id="revise-cancel" class="btn btn-ghost" type="button">取消</button>
+                  <button id="revise-submit" class="btn btn-brass" type="button">提交修改</button>
+                </div>
+              </div>
+              <div id="approval-actions" class="approval-actions">
+                <button id="approve-btn" class="btn btn-clean" type="button">批准写入</button>
+                <button id="revise-btn" class="btn btn-ghost" type="button">修改</button>
+                <button id="reject-btn" class="btn btn-danger-ghost" type="button">放弃</button>
+              </div>
             </div>
-            <button id="attachment-remove" class="icon-btn remove-btn" type="button" aria-label="移除图片">×</button>
+
+            <form id="composer-form" class="composer-card" novalidate>
+              <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/*" hidden>
+              <div id="excerpt-bar" class="excerpt-bar" hidden>
+                <div class="excerpt-meta">
+                  <span id="excerpt-source" class="excerpt-source"></span>
+                  <span id="excerpt-quote" class="excerpt-quote"></span>
+                </div>
+                <button id="excerpt-remove" class="icon-btn remove-btn" type="button" aria-label="移除摘录">×</button>
+              </div>
+              <div id="attachment-bar" class="attachment-bar" hidden>
+                <img id="attachment-thumb" class="attachment-thumb" alt="待发送图片预览">
+                <div class="attachment-meta">
+                  <span id="attachment-name" class="attachment-name"></span>
+                  <span id="attachment-size" class="attachment-size"></span>
+                </div>
+                <button id="attachment-remove" class="icon-btn remove-btn" type="button" aria-label="移除图片">×</button>
+              </div>
+              <textarea id="message-input" class="composer-input" rows="1" placeholder="接着问，或先说说你是怎么理解的…" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+              <div class="composer-row">
+                <button id="pick-image-btn" class="icon-btn attach-btn" type="button" aria-label="从相册选择图片" title="添加图片">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l5.5-5.5a2.3 2.3 0 0 1 3.3 3.3L6.4 11.2a1.2 1.2 0 0 1-1.7-1.7L9.5 4.7"/></svg>
+                </button>
+                <button id="model-btn" class="model-chip" type="button" aria-haspopup="dialog" aria-controls="model-dialog" hidden>
+                  <span id="model-label" class="model-chip-value">跟随 Codex</span>
+                  <span id="model-hint" class="model-chip-hint" aria-hidden="true">▾</span>
+                </button>
+                <span class="spacer"></span>
+                <span class="composer-hint"><span class="kbd">↵</span>发送<span class="kbd">Shift ↵</span>换行</span>
+                <button id="cancel-btn" class="action-circle is-stop" type="button" hidden aria-label="中止生成" title="中止">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>
+                </button>
+                <button id="send-btn" class="action-circle is-send" type="submit" disabled aria-label="发送">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
+                </button>
+              </div>
+            </form>
           </div>
-          <textarea id="message-input" class="composer-input" rows="1" placeholder="接着问，或先说说你是怎么理解的…" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
-          <div class="composer-row">
-            <button id="pick-image-btn" class="icon-btn attach-btn" type="button" aria-label="从相册选择图片" title="添加图片">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l5.5-5.5a2.3 2.3 0 0 1 3.3 3.3L6.4 11.2a1.2 1.2 0 0 1-1.7-1.7L9.5 4.7"/></svg>
-            </button>
-            <button id="model-btn" class="model-chip" type="button" aria-haspopup="dialog" aria-controls="model-dialog" hidden>
-              <span id="model-label" class="model-chip-value">跟随 Codex</span>
-              <span id="model-hint" class="model-chip-hint" aria-hidden="true">▾</span>
-            </button>
-            <span class="spacer"></span>
-            <span class="composer-hint"><span class="kbd">↵</span>发送<span class="kbd">Shift ↵</span>换行</span>
-            <button id="cancel-btn" class="action-circle is-stop" type="button" hidden aria-label="中止生成" title="中止">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>
-            </button>
-            <button id="send-btn" class="action-circle is-send" type="submit" disabled aria-label="发送">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
-            </button>
-          </div>
-        </form>
+        </footer>
       </div>
-    </footer>
+
+      <div id="inspector-resizer" class="inspector-resizer" role="separator" aria-orientation="vertical" aria-label="拖拽调整右栏宽度" tabindex="0" hidden></div>
+      <aside id="desk-inspector" class="desk-inspector" aria-label="右侧依据与资产栏" hidden>
+        <div class="inspector-head">
+          <nav id="inspector-tabs" class="inspector-tabs" aria-label="右栏功能">
+            <button type="button" data-itab="source" aria-pressed="false">对照</button>
+            <button type="button" data-itab="route" aria-pressed="false">路线</button>
+            <button type="button" data-itab="memory" aria-pressed="false">记忆</button>
+            <button type="button" data-itab="methods" aria-pressed="false">方法</button>
+            <button type="button" data-itab="input" aria-pressed="false">输入</button>
+          </nav>
+          <button id="inspector-close" class="icon-btn" type="button" aria-label="收起右栏">×</button>
+        </div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </aside>
+    </div>
 
     <div id="scrim" class="scrim" hidden></div>
 
@@ -152,11 +199,11 @@
         <li>沉淀值得长期记住的经验</li>
         <li>如有新方法或冲突修订，会先征求你的同意</li>
       </ul>
-      <p class="confirm-fine">原话已保存。只想暂时离开请选「只回大厅」，下次 0 秒续接。</p>
+      <p class="confirm-fine">原话已保存。只想暂时离开请选「只回书桌」，下次直接接续。</p>
       <div class="confirm-actions">
         <button id="close-cancel" class="btn btn-ghost" type="button">取消</button>
-        <button id="close-leave" class="btn btn-ghost" type="button">只回大厅</button>
-        <button id="close-confirm" class="btn btn-brass" type="button">收尾并回大厅</button>
+        <button id="close-leave" class="btn btn-ghost" type="button">只回书桌</button>
+        <button id="close-confirm" class="btn btn-brass" type="button">收尾并回书桌</button>
       </div>
     </div>
 
@@ -168,6 +215,16 @@
       <p class="drawer-sub">仅展示 ORDO 交给模型的内容，不代表模型已读取全部索引。</p>
       <section id="input-drawer-body" class="input-record"></section>
     </aside>
+
+    <dialog id="modal-dialog" class="model-sheet is-wide" aria-labelledby="modal-title">
+      <div class="sheet-card">
+        <header class="sheet-head">
+          <h2 id="modal-title" class="sheet-title"></h2>
+          <button id="modal-close" class="icon-btn sheet-close" aria-label="关闭" type="button">×</button>
+        </header>
+        <div id="modal-body" class="sheet-body"></div>
+      </div>
+    </dialog>
 
     <dialog id="exam-dialog" class="model-sheet" aria-labelledby="exam-title">
       <div class="sheet-card">

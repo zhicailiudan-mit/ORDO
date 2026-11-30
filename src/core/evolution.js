@@ -75,7 +75,7 @@ export function previewEvolution(pending) {
 // then lock only the short publish transaction. A second terminal may finish in between.
 export async function reflectModule({ workspace, directory, turns, sessionId, ask, privateModule = false, attempt }) {
   if (!sessionId || !turns.length) return {notice:''};
-  const freshTurns = turns.filter(t => t.session === sessionId && t.status === 'complete' && t.mode !== 'EXAM');
+  const freshTurns = turns.filter(t => t.session === sessionId && t.status === 'complete' && t.mode !== 'EXAM' && !t.evolvePaused);
   if (!freshTurns.length) return {notice:''};
   privateModule ||= await privateDirectory(directory);
   const previous = await withModuleLock(directory, () => recoverEvolution(directory));

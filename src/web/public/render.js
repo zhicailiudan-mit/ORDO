@@ -2,7 +2,7 @@ import { drawBrief, drawLearningFocus } from './turn-details.js';
 import { drawTurnChange, resolveTurnChange } from './change-record.js';
 import { renderMarkdown } from './markdown.js';
 
-export { renderLobby } from './lobby.js';
+export { renderDeskHome } from './desk-home.js';
 export { parseHygiene, hasCloseSupport, renderTopbar } from './topbar.js';
 
 const chipPattern = /(\[(?:image|doc|file|paste) #\d+(?: · [^\]]+)?\])/gu;
@@ -33,13 +33,16 @@ function buildUserEntry(text, { pending = false, turnId = '', turnLabel = '' } =
 function fillAssistantMeta(meta, streaming = false, provider = 'codex', checking = false) {
   meta.className = streaming && checking ? 'entry-meta is-checking' : 'entry-meta';
   meta.textContent = '';
-  const name = provider === 'agy' ? 'AGY' : 'CODEX';
+  const name = provider === 'agy' ? 'AGY' : provider === 'claude' ? 'CLAUDE' : 'CODEX';
   if (!streaming) { meta.textContent = name; return; }
   const dot = document.createElement('span'); dot.className = 'pulse-dot'; dot.textContent = '▪';
   meta.append(dot, document.createTextNode(checking ? `${name} · 复盘校准` : `${name} · 生成中`));
 }
 
-function buildAssistantEntry(entry, { streaming = false, provider = 'codex', checking = false, state = null, turnLabel = '', onOpenInput = null, onCopy = null } = {}) {
+function buildAssistantEntry(entry, {
+  streaming = false, provider = 'codex', checking = false, state = null, turnLabel = '',
+  onOpenInput = null, onCopy = null, onSaveNote = null,
+} = {}) {
   const wrap = document.createElement('article');
   wrap.className = streaming ? (checking ? 'entry-assistant is-live is-checking' : 'entry-assistant is-live') : 'entry-assistant';
   const body = document.createElement('div'); body.className = 'md-body';
@@ -54,7 +57,14 @@ function buildAssistantEntry(entry, { streaming = false, provider = 'codex', che
     const copyBtn = document.createElement('button'); copyBtn.type = 'button'; copyBtn.className = 'turn-foot-btn';
     copyBtn.textContent = '复制'; copyBtn.onclick = () => onCopy?.(entry.text);
     foot.append(copyBtn);
-    const canInspect = Boolean(entry.turnId && state && !state.exam && !state.examRequest && state.mode !== 'EXAM' && (state.capabilities?.input || entry.basis));
+    const examLocked = Boolean(state && (state.exam || state.examRequest || state.mode === 'EXAM'));
+    if (entry.turnId && state && !examLocked && onSaveNote) {
+      const noteBtn = document.createElement('button'); noteBtn.type = 'button'; noteBtn.className = 'turn-foot-btn';
+      noteBtn.textContent = '摘到笔记'; noteBtn.dataset.saveTurnNote = entry.turnId;
+      noteBtn.onclick = () => onSaveNote(entry, state.module);
+      foot.append(noteBtn);
+    }
+    const canInspect = Boolean(entry.turnId && state && !examLocked && (state.capabilities?.input || entry.basis));
     if (canInspect && onOpenInput) {
       const basisBtn = document.createElement('button'); basisBtn.type = 'button'; basisBtn.className = 'basis-toggle';
       basisBtn.textContent = '本轮输入'; basisBtn.setAttribute('aria-expanded', 'false'); basisBtn.dataset.turnId = entry.turnId;
@@ -77,9 +87,10 @@ function buildNoticeEntry(text) {
 }
 
 export class ConversationRenderer {
-  constructor({ onOpenInput = null, onCopy = null } = {}) {
+  constructor({ onOpenInput = null, onCopy = null, onSaveNote = null } = {}) {
     this.onOpenInput = onOpenInput;
     this.onCopy = onCopy;
+    this.onSaveNote = onSaveNote;
     this.reset();
   }
 
@@ -123,7 +134,10 @@ export class ConversationRenderer {
         if (turnLabel) lastTurnLabel = turnLabel;
         node = buildUserEntry(item.text, { turnId: item.turnId, turnLabel });
       } else if (item.role === 'assistant') {
-        node = buildAssistantEntry(item, { provider: state.provider, state, turnLabel: lastTurnLabel, onOpenInput: this.onOpenInput, onCopy: this.onCopy });
+        node = buildAssistantEntry(item, {
+          provider: state.provider, state, turnLabel: lastTurnLabel,
+          onOpenInput: this.onOpenInput, onCopy: this.onCopy, onSaveNote: this.onSaveNote,
+        });
       } else node = buildNoticeEntry(item.text);
       this.streamEl.append(node);
       this.committed.push({ key: keyOf(item), node });
