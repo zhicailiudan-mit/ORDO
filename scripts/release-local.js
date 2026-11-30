@@ -33,9 +33,13 @@ async function verifyShortcut() {
 }
 
 async function servedBuild(status) {
-  const res = await fetch(status.url + '/', { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(5000) });
-  if (!res.ok) throw Error('宿主工作台未通过 HTTP 健康检查。');
-  return res.headers.get('x-ordo-shell');
+  // The pre-1.0.1 resident serves the workbench via GET but does not support HEAD.
+  const res = await fetch(status.url + '/', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+  const page = await res.text();
+  if (!res.ok || !page.includes('id="app"')) throw Error('宿主工作台未通过 HTTP 健康检查。');
+  const build = res.headers.get('x-ordo-shell');
+  if (build && !page.includes(`name="ordo-build" content="${build}"`)) throw Error('宿主返回的构建号与工作台页面不一致。');
+  return build;
 }
 
 async function release() {
