@@ -53,6 +53,43 @@ test('普通轮直接提炼两段真实经历，不等收尾；保留逐条来�
   } finally {await p.shutdown();}
 }));
 
+test('长期反馈可归并已有同义散句；旧资产出处不冒充新原话，下一轮实投并可撤回',()=>withWorkspace(async workspace=>{
+  const directory=join(workspace,'modules/os'),hard='禁止用虚构片段替代原始代码。';
+  const memory='- 陌生设备先画对象。\n- 陌生内核先画输入输出。\n- '+hard+'\n';
+  await writeFile(join(directory,'memory.md'),memory);
+  let delivered,reviews=0;
+  const p=await createPresenter(workspace,{initialModule:'os',refreshEvery:0,connect:async o=>{
+    assert.match(o.stewardContext,/已有结构化规则已经覆盖且仅漏执行/);
+    assert.match(o.stewardContext,/existing_memory.*不证明本人在本轮说过/u);
+    delivered=o.context;
+    return {close(){},refreshContext(c){delivered=c;},
+      send(_text,emit){emit('直接解释当前局部问题。');return '直接解释当前局部问题。';},
+      steward(text){
+        if(++reviews>1)return stewardReply();
+        const t=JSON.parse(text.slice(text.indexOf('\n')+1));
+        const existing=quote=>({turn:'existing_memory',role:'user',quote});
+        return stewardReply({evolution:{basis:'durable_feedback',memories:[],proposal:null,globalPromotion:null,consolidation:{
+          reason:'明确反馈重申旧规则，整理同义散句而非再追加一条。',
+          axioms:[{when:'进入陌生机制时',structure:'画出对象与输入输出关系，再沿当前请求追踪交接。',
+            whenNot:'局部追问不重复完整地图。',evidence:[{turn:t.turnId,role:'user',quote:t.user},existing('陌生设备先画对象。'),existing('陌生内核先画输入输出。')]}],
+          guardrails:[{rule:hard,evidence:[existing(hard)]}],graduated:[],counterfactual:{
+            positive:{turn:t.turnId,quote:t.user,action:'先画对象关系'},
+            negative:{turn:t.turnId,quote:t.assistant,vetoed:'对局部追问重复完整地图'}}}}});
+      }};
+  }});
+  try {
+    await p.submit('以后遇到陌生机制，先建立对象关系，再沿请求追踪。');
+    const h=(await readEvolution(directory)).history.at(-1);
+    assert.equal(h.kind,'consolidation');assert.equal(h.axioms[0].evidence.filter(e=>e.turn==='existing_memory').length,2);
+    const after=await readFile(join(directory,'memory.md'),'utf8');
+    assert.match(after,/When NOT：局部追问/u);assert.ok(after.includes(hard));
+    await p.submit('只解释这个字段。');
+    assert.ok(delivered.includes(after.trim()));assert.equal(await readFile(join(directory,'memory.md'),'utf8'),after);
+    assert.equal(reviews,2,'每轮仅原有一次 Steward，没有额外提炼模型');
+    await p.submit('/evolve undo');assert.equal(await readFile(join(directory,'memory.md'),'utf8'),memory);
+  } finally {await p.shutdown();}
+}));
+
 test('跨模块共性在普通轮自动提出，只有本人确认才写全局',()=>withWorkspace(async workspace=>{
   const directory=join(workspace,'modules/os'),quote='以后先给对象和输入输出，再讲当前路径。';
   await writeFile(join(workspace,'modules/ops/memory.md'),'- 定位问题时先核对输入输出与对象边界。\n');
