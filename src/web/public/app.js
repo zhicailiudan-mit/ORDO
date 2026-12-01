@@ -27,6 +27,7 @@ import { createGoalPlanner } from './goal-planner.js';
 
 const els = queryEls();
 const readerPositions = new Map();
+const noteDrafts = new Map();
 const STICK_THRESHOLD = 72;
 const store = {
   state: null, hasConnectedOnce: false, authRequired: false, authExpired: false, authRecheckBusy: false,
@@ -67,7 +68,8 @@ const modelGate = () => gateReason(store.authRequired || !store.state || !Object
 const closeGate = () => gateReason(store.authRequired || !store.state?.module, true);
 const leaveGate = () => gateReason(store.authRequired || !store.state?.module, false);
 
-const drafts = createDraftManager({ els, getState: () => store.state, onUpdate: () => updateComposerControls() });
+const drafts = createDraftManager({ els, getState: () => store.state, onUpdate: () => updateComposerControls(),
+  onOpenExcerpt: excerpt => { if (excerpt.anchor) inspector.pinSource(pinFromAnchor(excerpt.moduleId, excerpt.anchor, excerpt.label)); } });
 store.clearUploadedImageIds = () => drafts.clearUploadedImageIds();
 const ruler = bindRuler(document.getElementById('turn-ruler'), els.main, document.getElementById('ruler-tip'));
 
@@ -106,12 +108,8 @@ const inspector = createInspector({
     if(store.state?.module!==moduleId)await actions.enterModule(moduleId);
     return store.state?.closeRevision;
   },
-  onSendExcerpt: async excerpt => {
-    drafts.setExcerpt(excerpt);
-    if(store.state?.module!==excerpt.moduleId)await actions.enterModule(excerpt.moduleId);
-    setStage('discuss');
-    requestAnimationFrame(()=>els.messageInput.focus());
-  },
+  onSendExcerpt: stageExcerpt,
+  onNoteCreated: note => openExcerptNote(store.browseModuleId || store.state?.module, note),
   onReviewLedger: async moduleId => {
     if(workbench.gate?.())return;
     if(moduleId && store.state.module!==moduleId)await actions.enterModule(moduleId);
@@ -122,6 +120,29 @@ const inspector = createInspector({
   onPlanGoal: (id, content) => openGoalPlanner(id, content),
   showToast: msg => overlays.showToast(msg),
 });
+
+function pinFromAnchor(moduleId, anchor, label) {
+  return { moduleId, resourceId: anchor.resourceId, entry: anchor.entry || '', kind: anchor.kind,
+    label: label || anchor.entry || '摘录原文', filename: anchor.entry || label || '', page: anchor.page || 1,
+    startLine: Math.max(1, (anchor.startLine || 1) - 60),
+    highlightLines: anchor.kind === 'text' ? [anchor.startLine, anchor.endLine || anchor.startLine] : undefined };
+}
+async function stageExcerpt(excerpt) {
+  if (isExamLocked(store.state)) return;
+  if (store.state?.module !== excerpt.moduleId) await actions.enterModule(excerpt.moduleId);
+  if (store.state?.module !== excerpt.moduleId || isExamLocked(store.state)) return;
+  drafts.setExcerpt(excerpt);
+  if (excerpt.anchor) inspector.pinSource(pinFromAnchor(excerpt.moduleId, excerpt.anchor, excerpt.label));
+  setStage('discuss'); requestAnimationFrame(() => els.messageInput.focus());
+}
+function openExcerptNote(moduleId, note) {
+  if (!note || !moduleId || isExamLocked(store.state)) return;
+  store.noteJumpId = note.id;
+  if (note.anchor && note.anchor.kind !== 'turn') inspector.pinSource(pinFromAnchor(moduleId, note.anchor, note.sourceLabel));
+  clearStudio();
+  setStage('notes');
+  overlays.showToast('已摘录到「我的笔记」');
+}
 
 async function saveTurnAsNote(entry, moduleId) {
   if (!entry?.turnId || !moduleId) return;
@@ -214,6 +235,7 @@ function openModuleView(moduleId, stage = 'discuss') {
 function setStage(stage) {
   if (isExamLocked(store.state) && stage !== 'discuss') return;
   workbench.backToStream();
+  if (stage === 'read' && inspector.tab === 'source') inspector.close();
   store.stageTab = stage;
   renderAll();
 }
@@ -504,14 +526,13 @@ function renderAll({ snapBottom = false } = {}) {
         if (store.state?.module !== targetMod) await actions.enterModule(targetMod);
         return store.state?.closeRevision;
       },
-      onSendExcerpt: async ex => {
-        drafts.setExcerpt(ex);
+      onSendExcerpt: stageExcerpt,
+      onPinSource: async pin => {
         if (store.state?.module !== modId) await actions.enterModule(modId);
-        setStage('discuss');
-        requestAnimationFrame(() => els.messageInput.focus());
+        if ((store.browseModuleId || store.state?.module) !== modId || isExamLocked(store.state)) return;
+        inspector.pinSource(pin); setStage('discuss');
       },
-      onPinSource: pin => inspector.pinSource(pin),
-      onNoteCreated: () => {},
+      onNoteCreated: note => openExcerptNote(modId, note),
       showToast: msg => overlays.showToast(msg),
     }));
   }
@@ -519,7 +540,9 @@ function renderAll({ snapBottom = false } = {}) {
   if (store.stageTab === 'notes') {
     conversation.reset(); updateComposerControls(); updateJump();
     const initialNoteId = store.noteJumpId; store.noteJumpId = null;
+    if (!noteDrafts.has(modId)) noteDrafts.set(modId, {});
     return mountStudio(`notes:${modId}`, root => renderNotesStudio(root, {
+      state: noteDrafts.get(modId),
       moduleId: modId, initialNoteId, isPrivateLife: modMeta?.recipe === 'private-life',
       onJumpSource: anchor => {
         if (anchor.kind === 'turn') {
@@ -535,6 +558,7 @@ function renderAll({ snapBottom = false } = {}) {
           clearStudio(); setStage('read');
         }
       },
+      onCompareSource: anchor => inspector.pinSource(pinFromAnchor(modId, anchor)),
       showToast: msg => overlays.showToast(msg),
     }));
   }

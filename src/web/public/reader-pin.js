@@ -3,7 +3,7 @@ import { el } from './detail-ui.js';
 import { renderTextDocument } from './reader-text.js';
 import { renderPdfDoc } from './reader-pdf.js';
 
-export function renderPinnedSource(container, pin, { onClear, onJumpReader, onInsertDraft, onExternalOpen, getCloseRevision, onSendExcerpt, showToast } = {}) {
+export function renderPinnedSource(container, pin, { onClear, onJumpReader, onInsertDraft, onExternalOpen, getCloseRevision, onSendExcerpt, onNoteCreated, showToast } = {}) {
   container.textContent = '';
   if (!pin) {
     container.append(el('p', 'basis-empty', '还没有固定的对照资料'));
@@ -25,7 +25,7 @@ export function renderPinnedSource(container, pin, { onClear, onJumpReader, onIn
 
   const bar = el('div', 'studio-bar');
   if (onJumpReader) {
-    const jb = el('button', 'ghost-btn', '转到主阅读区'); jb.type = 'button'; jb.dataset.pinAction = 'jump-reader';
+    const jb = el('button', 'ghost-btn', '专注阅读'); jb.type = 'button'; jb.dataset.pinAction = 'jump-reader';
     jb.onclick = () => onJumpReader({...pin,...pin.position});
     bar.append(jb);
   }
@@ -46,7 +46,7 @@ export function renderPinnedSource(container, pin, { onClear, onJumpReader, onIn
 
   const host = el('div', 'pinned-document');
   container.append(host);
-  const common={moduleId:pin.moduleId,entry:pin.entry || '',state:pin.position,getCloseRevision,onSendExcerpt,showToast};
+  const common={moduleId:pin.moduleId,entry:pin.entry || '',state:pin.position,getCloseRevision,onSendExcerpt,onNoteCreated,showToast};
   if(pin.kind==='pdf') {
     const cleanup=renderPdfDoc(host,{...common,res:{id:pin.resourceId},targetName:pin.label,page:pin.position.page || pin.page || 1,
       signal:ctl.signal,isCurrent:()=>!ctl.signal.aborted,onState:position=>{

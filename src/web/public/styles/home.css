@@ -181,7 +181,7 @@
 .auth-cmd { font-family: var(--mono); font-size: 0.9em; color: var(--sand); background: var(--raise-2); padding: 1px 6px; border-radius: 5px; }
 .pair-form { display: flex; gap: 8px; flex-wrap: wrap; }
 .text-field { flex: none; min-width: 0; width: 100%; height: 36px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--bg); color: var(--t1); font-size: 14px; }
-.pair-form > .text-field, .studio-bar > .text-field, .excerpt-tray-row > .text-field { flex: 1 1 160px; width: 0; }
+.pair-form > .text-field, .studio-bar > .text-field { flex: 1 1 160px; width: 0; }
 .text-field:focus { border-color: var(--brass); outline: none; }
 .text-field::placeholder, .field-textarea::placeholder { color: var(--t3); opacity: 1; }
 .panel-actions { display: flex; gap: 8px; margin-bottom: 12px; }

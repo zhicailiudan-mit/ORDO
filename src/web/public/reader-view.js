@@ -151,7 +151,7 @@ export function renderReaderStudio(root, {
     topBar.append(manage);
   }
 
-  async function openResource(res, { entry = '', startLine = 1, page = 1 } = {}) {
+  async function openResource(res, { entry = '', startLine, page } = {}) {
     const request = ++fileRequest;
     ++directoryRequest;
     activeEntry = ''; entries = [];
@@ -236,7 +236,7 @@ export function renderReaderStudio(root, {
     }
   }
 
-  async function loadFile(res, entry = '', { startLine = 1, page = 1 } = {}) {
+  async function loadFile(res, entry = '', { startLine, page } = {}) {
     const request = ++fileRequest;
     const isCurrent = () => !ctl.signal.aborted && request === fileRequest;
     activeEntry = entry;
@@ -253,13 +253,13 @@ export function renderReaderStudio(root, {
     const key = res.id + ':' + entry;
     const state = documents[key] ??= {};
     const showPdf = () => { cleanupDocument=renderPdfDoc(mainEl, {
-      moduleId, res, entry, targetName, page, signal: ctl.signal, isCurrent,
+      moduleId, res, entry, targetName, page: page ?? state.page ?? 1, signal: ctl.signal, isCurrent,
       getCloseRevision, onSendExcerpt, onPinSource, onNoteCreated, showToast,
       state, onState: position => { readingState.target = {resourceId:res.id,entry,...position}; },
     });return cleanupDocument;};
     if (isPdf) return showPdf();
     cleanupDocument = renderTextDocument(mainEl, {
-      moduleId, resourceId:res.id, entry, filename:targetName, startLine, highlightLines, state,
+      moduleId, resourceId:res.id, entry, filename:targetName, startLine: startLine ?? state.startLine ?? 1, highlightLines, state,
       getCloseRevision, onSendExcerpt, onPinSource, onNoteCreated, showToast, onPdf:showPdf,
       onState:position=>{readingState.target={resourceId:res.id,entry,...position};},
     });

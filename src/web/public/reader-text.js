@@ -2,6 +2,7 @@ import { uid } from './api.js';
 import { createNote, listNotes, loadCodeMirror, previewExcerpt, readTextPage } from './api-v1.js';
 import { button, el } from './detail-ui.js';
 import { renderMarkdown } from './markdown.js';
+import { createReaderSelection } from './reader-selection.js';
 
 // One document reader is shared by the main stage and the adjacent source pane.
 export function renderTextDocument(root, {
@@ -11,7 +12,7 @@ export function renderTextDocument(root, {
   const ctl = new AbortController();
   let viewer, source, request = 0, selection = null, drawing = 0;
   let mode = state.mode || (/\.(md|markdown)$/iu.test(filename) && !highlightLines ? 'reading' : 'source');
-  let noteOpen = Boolean(state.judgment), judgment = state.judgment || '';
+  let judgment = state.judgment || '', dock, pending = false;
   const markdown = /\.(md|markdown)$/iu.test(filename);
   root.classList.add('text-document');
   const bar = el('div', 'reader-doc-bar');
@@ -66,7 +67,7 @@ export function renderTextDocument(root, {
       toggle.dataset.readerMode = key; toggle.setAttribute('aria-pressed', String(mode === key)); bar.append(toggle);
     }
     if (onPinSource) {
-      const pin = button('钉到右栏对照', () => onPinSource({ moduleId, resourceId, entry, filename, label: filename, kind: 'text', startLine: source.startLine,
+      const pin = button('边读边聊', () => onPinSource({ moduleId, resourceId, entry, filename, label: filename, kind: 'text', startLine: source.startLine,
         doc: source.lines.join('\n'), highlightLines: range() ? [range().startLine, range().endLine] : highlightLines }), 'ghost-btn');
       pin.dataset.readerAction = 'pin-source'; bar.append(pin);
     }
@@ -115,44 +116,33 @@ export function renderTextDocument(root, {
     const quote = source.lines.slice(a - source.startLine, b - source.startLine + 1).join('\n').trim();
     return quote ? { startLine: a, endLine: b, quote } : null;
   }
-  let status, ask, note;
   function syncSelection(hint) {
     const selected = range();
-    if (!status) return;
-    status.textContent = selected ? `第 ${selected.startLine}${selected.startLine !== selected.endLine ? '–' + selected.endLine : ''} 行` : hint || '选择文字摘录 · Ctrl F 搜索当前页';
-    ask.disabled = note.disabled = !selected;
+    dock?.update({ text: selected?.quote || '', busy: pending, hint: selected ? '' : hint || '',
+      sourceLabel: selected ? `第 ${selected.startLine}${selected.startLine !== selected.endLine ? '–' + selected.endLine : ''} 行` : '' });
   }
   function drawTray() {
-    tray.replaceChildren();
-    const row = el('div', 'excerpt-tray-row');
-    status = el('span', 'studio-sub reader-selection'); status.setAttribute('role', 'status');
-    ask = button('用这段问', () => submit(true), 'btn btn-brass is-sm'); ask.dataset.readerAction = 'ask-excerpt';
-    note = button('摘到笔记', () => { noteOpen = !noteOpen; panel.hidden = !noteOpen; if (noteOpen) input.focus(); }, 'btn btn-ghost is-sm'); note.dataset.readerAction = 'open-note-tray';
-    const panel = el('div', 'pair-form'); panel.hidden = !noteOpen;
-    const input = el('textarea', 'text-field reader-judgment'); input.rows = 2; input.value = judgment;
-    input.placeholder = '我的判断、反例或质疑'; input.setAttribute('aria-label', '我的判断'); input.dataset.readerInput = 'note-judgment';
-    input.oninput = () => { judgment = input.value; remember(); };
-    const save = button('保存摘录笔记', () => submit(false, input, panel), 'btn btn-brass is-sm'); save.dataset.readerAction = 'save-note';
-    panel.append(input, save); row.append(status, ask, note); tray.append(row, panel); syncSelection();
+    dock = createReaderSelection(tray, { onAsk: () => submit(true), onNote: () => submit(false) }); syncSelection();
   }
-  async function submit(asking, input, panel) {
-    const selected = range(); if (!selected) return;
+  async function submit(asking) {
+    const selected = range(); if (!selected || pending) return;
     const version = source.version, own = judgment;
     const anchor = { kind: 'text', resourceId, entry, sourceVersion: version, startLine: selected.startLine, endLine: selected.endLine };
-    for (const b of tray.querySelectorAll('button')) b.disabled = true;
+    pending = true; syncSelection();
     try {
       if (asking) {
         const closeRevision = await getCloseRevision?.(moduleId);
         const preview = await previewExcerpt(moduleId, { closeRevision, anchor, quote: selected.quote });
-        if (!ctl.signal.aborted) onSendExcerpt?.({ moduleId, token: preview.excerptToken, quote: preview.quote, label: preview.sourceLabel });
+        if (!ctl.signal.aborted) onSendExcerpt?.({ moduleId, token: preview.excerptToken, quote: preview.quote, label: preview.sourceLabel, anchor });
       } else {
         const notes = await listNotes(moduleId, ctl.signal);
-        await createNote(moduleId, { id: uid(), expectedVersion: notes.version, anchor, quote: selected.quote, judgment: own.trim() });
-        if (own === judgment) { judgment = ''; state.judgment = ''; if (input) input.value = ''; noteOpen = false; if (panel) panel.hidden = true; }
-        showToast?.('已摘录到「我的笔记」'); onNoteCreated?.();
+        const result = await createNote(moduleId, { id: uid(), expectedVersion: notes.version, anchor, quote: selected.quote, judgment: own.trim() });
+        if (ctl.signal.aborted) return;
+        if (own === judgment) judgment = state.judgment = '';
+        showToast?.('已摘录到「我的笔记」'); onNoteCreated?.({ ...result.item, sourceLabel: filename });
       }
     } catch (error) { if (!ctl.signal.aborted) showToast?.(error.message || '摘录未保存，草稿仍保留'); }
-    finally { for (const b of tray.querySelectorAll('button')) b.disabled = false; syncSelection(); remember(); }
+    finally { pending = false; syncSelection(); remember(); }
   }
   window.addEventListener('ordo:theme', () => viewer?.setTheme(document.documentElement.dataset.theme!=='light'), { signal: ctl.signal });
   void load(startLine, highlightLines);

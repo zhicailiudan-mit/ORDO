@@ -1,5 +1,5 @@
 import { basicSetup, minimalSetup } from 'codemirror';
-import { Compartment, EditorState, StateField } from '@codemirror/state';
+import { Compartment, EditorState, StateField, Prec } from '@codemirror/state';
 import { EditorView, Decoration, keymap, lineNumbers, placeholder as placeholderText } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -140,9 +140,18 @@ export function createCodeViewer(parent, { doc = '', filename = '', startLine = 
   return { ...handle, scrollToLine };
 }
 
-export function createCodeEditor(parent, { doc = '', filename = '', dark, placeholder = '', onChange } = {}) {
+export function createCodeEditor(parent, { doc = '', filename = '', dark, placeholder = '', onChange, lineWrapping = false, prose = false } = {}) {
   const palette=new Compartment();
   const extensions = [basicSetup, language(filename), palette.of(theme(isDark(parent, dark))), placeholderText(placeholder),
+    ...(lineWrapping ? [EditorView.lineWrapping] : []),
+    ...(prose ? [Prec.highest(EditorView.theme({
+      '&': { backgroundColor: 'var(--raise)', minHeight: '0' },
+      '.cm-scroller': { fontFamily: 'var(--sans)', fontSize: '15px', lineHeight: '1.85' },
+      '.cm-content': { padding: '24px 0', maxWidth: '80ch' },
+      '.cm-line': { padding: '0 24px' },
+      '.cm-gutters': { backgroundColor: 'var(--raise)', border: 'none', fontFamily: 'var(--mono)', fontSize: '11px' },
+      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'transparent' },
+    }))] : []),
     keymap.of([indentWithTab]), EditorView.updateListener.of(update => { if (update.docChanged) onChange?.(update.state.doc.toString()); })];
   const scope = mount(parent), view = new EditorView({ parent: scope.root, root: scope.root, doc, extensions });
   return editorHandle(view, scope, extensions,undefined,palette);

@@ -5,9 +5,9 @@ export function twoPagePdf() {
   const objects=[
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-    ...[6,7].map(id=>`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 260] /Resources << /Font << /F1 5 0 R >> >> /Contents ${id} 0 R >>`),
+    ...[6,7].map(id=>`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 180] /Resources << /Font << /F1 5 0 R >> >> /Contents ${id} 0 R >>`),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    ...[1,2].map(page=>{const text=`BT /F1 10 Tf 14 220 Td (PDF page ${page} original text) Tj ET`;return `<< /Length ${text.length} >>\nstream\n${text}\nendstream`;}),
+    ...[1,2].map(page=>{const text=`BT /F1 10 Tf 14 140 Td (PDF page ${page} original text) Tj ET`;return `<< /Length ${text.length} >>\nstream\n${text}\nendstream`;}),
   ];
   let file='%PDF-1.4\n';
   const offsets=objects.map((object,i)=>{const offset=file.length;file+=`${i+1} 0 obj\n${object}\nendobj\n`;return `${String(offset).padStart(10,'0')} 00000 n \n`;});

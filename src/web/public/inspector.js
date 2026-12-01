@@ -15,7 +15,7 @@ const MAX_W = 560;
 export function createInspector({
   gridEl, panelEl, resizerEl, tabsEl, bodyEl, closeBtn, toggleBtn,
   getState, getBrowseModuleId, onPutDraft, onOpenExam, onJumpReader, onExternalOpen,
-  onReviewLedger, onAuthRequired, onRefresh, onPlanGoal, showToast, getCloseRevision, onSendExcerpt,
+  onReviewLedger, onAuthRequired, onRefresh, onPlanGoal, showToast, getCloseRevision, onSendExcerpt, onNoteCreated,
 }) {
   let open = false;
   let tab = 'route'; // 'source' | 'route' | 'memory' | 'methods' | 'input'
@@ -105,7 +105,7 @@ export function createInspector({
         onJumpReader: pin => onJumpReader?.(pin),
         onInsertDraft: ref => onPutDraft?.(ref),
         onExternalOpen: ref => onExternalOpen?.(ref),
-          getCloseRevision, onSendExcerpt, showToast,
+          getCloseRevision, onSendExcerpt, onNoteCreated, showToast,
       }) || (() => {});
     } else if (tab === 'memory') {
       if(!memoryDrafts.has(modId))memoryDrafts.set(modId,new Map());

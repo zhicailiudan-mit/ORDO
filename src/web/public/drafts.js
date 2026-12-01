@@ -18,7 +18,7 @@ export function draftFingerprint(moduleId, text, attachment, excerptToken = '') 
   return `${moduleId || ''}\0${text}\0${fileSig}\0${excerptToken}`;
 }
 
-export function createDraftManager({ els, getState, onUpdate }) {
+export function createDraftManager({ els, getState, onUpdate, onOpenExcerpt }) {
   const parkedDrafts = new Map();
   let attached = null; // { file, url, imageId }
   let excerpt = null; // { token, label, quote, moduleId }
@@ -41,7 +41,11 @@ export function createDraftManager({ els, getState, onUpdate }) {
     excerpt = next;
     if (els.excerptBar) {
       els.excerptBar.hidden = !next;
-      if (els.excerptSource) els.excerptSource.textContent = next ? `摘录 · ${next.label || ''}` : '';
+      if (els.excerptSource) {
+        els.excerptSource.textContent = next ? `摘录 · ${next.label || ''}` : '';
+        els.excerptSource.disabled = !next?.anchor;
+        els.excerptSource.onclick = () => { if (excerpt?.anchor) onOpenExcerpt?.(excerpt); };
+      }
       if (els.excerptQuote) els.excerptQuote.textContent = next ? next.quote || '' : '';
     }
     onUpdate?.();
